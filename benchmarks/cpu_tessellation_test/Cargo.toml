@@ -1,0 +1,8 @@
+[package]
+name = "cpu_tessellation_test"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+epaint = "0.29.1"
+egui = "0.29.1"

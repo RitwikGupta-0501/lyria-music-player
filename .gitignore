@@ -26,3 +26,6 @@ TASKS.md
 # Benchmarking artifacts
 benchmarks/baseline.json
 /reports/
+
+# Rust build artifacts
+/target/
