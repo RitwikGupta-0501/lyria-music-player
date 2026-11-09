@@ -94,6 +94,15 @@ impl Default for VirtualizedTrackTable {
 }
 
 impl VirtualizedTrackTable {
+    pub fn len(&self) -> usize {
+        self.tracks.len()
+    }
+
+    #[allow(dead_code)]
+    pub fn is_empty(&self) -> bool {
+        self.tracks.is_empty()
+    }
+
     pub fn set_tracks(&mut self, tracks: Vec<LocalTrack>, generation: u64) {
         self.permutations = TablePermutations::compute(&tracks, generation);
         self.tracks = tracks;

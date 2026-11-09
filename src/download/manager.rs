@@ -79,6 +79,15 @@ impl DownloadManager {
         }
     }
 
+    /// Returns the number of currently active in-flight downloads
+    pub fn active_downloads_count(&self) -> usize {
+        if let Ok(tokens) = self.cancellation_tokens.try_lock() {
+            tokens.len()
+        } else {
+            0
+        }
+    }
+
     /// Enqueues and begins a single track download
     #[allow(clippy::too_many_arguments)]
     pub async fn enqueue_track_download(

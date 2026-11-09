@@ -4,6 +4,7 @@ version = "0.3.0"
 edition = "2021"
 authors = ["Ritwik Gupta <ritwikg.0501@gmail.com>"]
 description = "Minimal, algorithmically-driven local desktop audio player"
+default-run = "lyria"
 
 [lib]
 name = "lyria_core"

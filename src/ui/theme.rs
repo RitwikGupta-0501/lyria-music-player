@@ -15,6 +15,18 @@ pub const PLAYING_CORAL: Color32 = Color32::from_rgb(242, 114, 94);
 pub const RAIL_GROOVE: Color32 = Color32::from_rgb(30, 30, 36);
 
 pub fn apply_theme(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        "inter_tight".to_owned(),
+        egui::FontData::from_static(include_bytes!("../../assets/fonts/InterTight-Regular.ttf")),
+    );
+    fonts
+        .families
+        .entry(egui::FontFamily::Proportional)
+        .or_default()
+        .insert(0, "inter_tight".to_owned());
+    ctx.set_fonts(fonts);
+
     let mut style = Style::default();
 
     let mut visuals = Visuals::dark();

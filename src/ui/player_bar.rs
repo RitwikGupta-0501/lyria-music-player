@@ -3,6 +3,7 @@ use lyria_core::AppState;
 use lyria_core::audio::AudioCommand;
 use lyria_core::queue::{QueueMode, QueueTrack, RepeatMode, TrackSourceInfo};
 use super::seekbar::{audio_seekbar, format_timestamp, SeekbarState};
+use super::sidebar::ActiveTab;
 use super::theme::{
     ACCENT_AMBER, ACCENT_AMBER_MUTED, BORDER_SUBTLE, PLAYING_CORAL, SURFACE_ACTIVE,
     SURFACE_ELEVATED, TEXT_MUTED, TEXT_PRIMARY,
@@ -14,6 +15,7 @@ pub fn render_player_bar(
     seekbar_state: &mut SeekbarState,
     volume: &mut f32,
     is_muted: &mut bool,
+    active_tab: &mut ActiveTab,
 ) {
     let is_playing = state.shared_audio.is_playing.load(std::sync::atomic::Ordering::Relaxed);
     let pos_ms = state.shared_audio.position_ms.load(std::sync::atomic::Ordering::Relaxed);
@@ -21,11 +23,11 @@ pub fn render_player_bar(
     let current_secs = pos_ms as f64 / 1000.0;
     let duration_secs = dur_ms as f64 / 1000.0;
 
-    let (current_track, repeat_mode, shuffle_enabled) = {
+    let (current_track, repeat_mode, shuffle_enabled, queue_len) = {
         if let Ok(q) = state.queue.lock() {
-            (q.current_track().cloned(), q.repeat_mode, q.mode == QueueMode::Shuffle)
+            (q.current_track().cloned(), q.repeat_mode, q.mode == QueueMode::Shuffle, q.length())
         } else {
-            (None, RepeatMode::Off, false)
+            (None, RepeatMode::Off, false, 0)
         }
     };
 
@@ -65,7 +67,7 @@ pub fn render_player_bar(
         });
 
         // 2. Center Section: Transport Controls & Seekbar (Remaining center space)
-        let right_controls_w = 200.0;
+        let right_controls_w = 230.0;
         let center_w = (ui.available_width() - right_controls_w).max(240.0);
         ui.allocate_ui(vec2(center_w, 64.0), |ui| {
             ui.vertical_centered(|ui| {
@@ -187,6 +189,38 @@ pub fn render_player_bar(
                     let _ = tx.send(AudioCommand::SetMute(*is_muted));
                 }
             }
+
+            // Queue Toggle Button (matching SvelteKit PlayerBar ListNumbers)
+            let is_queue = *active_tab == ActiveTab::Queue;
+            let queue_color = if is_queue { ACCENT_AMBER } else { TEXT_PRIMARY };
+            let queue_resp = if queue_len > 0 {
+                let (rect, resp) = ui.allocate_exact_size(vec2(36.0, 26.0), Sense::click());
+                if ui.is_rect_visible(rect) {
+                    let is_hovered = resp.hovered();
+                    let bg = if is_hovered || is_queue { SURFACE_ACTIVE } else { Color32::TRANSPARENT };
+                    ui.painter().rect_filled(rect, 4.0, bg);
+                    if is_queue {
+                        ui.painter().rect_stroke(rect, 4.0, egui::Stroke::new(1.0_f32, ACCENT_AMBER_MUTED));
+                    }
+                    ui.painter().text(
+                        rect.center(),
+                        Align2::CENTER_CENTER,
+                        format!("≡{queue_len}"),
+                        egui::FontId::proportional(11.0),
+                        queue_color,
+                    );
+                }
+                resp
+            } else {
+                icon_btn(ui, "≡", queue_color)
+            };
+            if queue_resp.on_hover_text("Up Next / Queue").clicked() {
+                if is_queue {
+                    *active_tab = ActiveTab::Library;
+                } else {
+                    *active_tab = ActiveTab::Queue;
+                }
+            }
         });
     });
 }
@@ -224,7 +258,7 @@ pub fn play_queue_track(state: &AppState, track: &QueueTrack) {
         }
         TrackSourceInfo::Remote { stream_url, .. } => {
             if let Some(url_str) = stream_url {
-                if let Ok(url) = url::Url::parse(url_str) {
+                if let Ok(url) = url::Url::parse(url_str.as_str()) {
                     lyria_core::audio::TrackSource::Remote(url, None)
                 } else {
                     return;
@@ -238,7 +272,7 @@ pub fn play_queue_track(state: &AppState, track: &QueueTrack) {
     let title = track.title.clone();
     let artist = track.artist.clone();
     let duration_hint = match &track.source {
-        TrackSourceInfo::Remote { duration_ms, .. } => *duration_ms,
+        TrackSourceInfo::Remote { duration_ms, .. } => duration_ms.as_ref().copied(),
         _ => None,
     };
 
