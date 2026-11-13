@@ -1,0 +1,251 @@
+use std::time::Instant;
+use egui::{vec2, Color32, FontId, Pos2, Rect, Rounding, ScrollArea, Stroke, Ui};
+
+use lyria_core::{AppState, ProviderInfo};
+use crate::ui::theme::{
+    ACCENT_AMBER, ACCENT_AMBER_TINT_05, ACCENT_AMBER_TINT_15, ECHO_BORDER, ECHO_BORDER_MEDIUM,
+    TEXT_MUTED, TEXT_PRIMARY,
+};
+use crate::ui::components::{danger_button, BentoCard, StatusBadge};
+use super::icons::ExtensionsIcons;
+use super::state::{ExtensionsViewState, IntegrityStatus};
+
+pub fn render_details_tab(
+    ui: &mut Ui,
+    _state: &AppState,
+    ext_state: &mut ExtensionsViewState,
+    icons: &ExtensionsIcons,
+    provider: &ProviderInfo,
+) {
+    ScrollArea::vertical()
+        .id_salt("extension_details_scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing = vec2(0.0, 20.0);
+
+            // ── 1. Details Header ──
+            ui.horizontal(|ui| {
+                // Large 48x48 icon in rounded container
+                let box_size = 76.0;
+                let (box_rect, _) = ui.allocate_exact_size(vec2(box_size, box_size), egui::Sense::hover());
+                if ui.is_rect_visible(box_rect) {
+                    let painter = ui.painter();
+                    painter.rect(
+                        box_rect,
+                        Rounding::same(16.0),
+                        ACCENT_AMBER_TINT_05,
+                        Stroke::new(1.0_f32, ACCENT_AMBER_TINT_15),
+                    );
+
+                    let icon_tex = icons.get_provider_icon(provider.icon.as_deref());
+                    let icon_size = 44.0;
+                    let icon_rect = Rect::from_center_size(box_rect.center(), vec2(icon_size, icon_size));
+                    painter.image(
+                        icon_tex.id(),
+                        icon_rect,
+                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                        ACCENT_AMBER,
+                    );
+                }
+
+                ui.add_space(16.0);
+
+                // Title + Version + Author + Homepage
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(&provider.name)
+                                .size(24.0)
+                                .strong()
+                                .color(TEXT_PRIMARY),
+                        );
+                        ui.add_space(8.0);
+                        StatusBadge::neutral(ui, &format!("v{}", provider.version));
+                    });
+
+                    ui.add_space(4.0);
+
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new("by")
+                                .size(13.5)
+                                .color(TEXT_MUTED),
+                        );
+                        ui.label(
+                            egui::RichText::new(&provider.author)
+                                .size(13.5)
+                                .strong()
+                                .color(TEXT_PRIMARY),
+                        );
+
+                        if let Some(ref hp) = provider.homepage {
+                            ui.label(
+                                egui::RichText::new("•")
+                                    .size(13.5)
+                                    .color(TEXT_MUTED),
+                            );
+
+                            if ui.link(egui::RichText::new("Website ↗").size(13.0).color(ACCENT_AMBER)).clicked() {
+                                ui.ctx().open_url(egui::OpenUrl::new_tab(hp));
+                            }
+                        }
+                    });
+                });
+            });
+
+            // ── 2. Description ──
+            if let Some(ref desc) = provider.description {
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(desc)
+                        .size(14.0)
+                        .color(TEXT_MUTED),
+                );
+            }
+
+            // ── 3. Capabilities Section ──
+            ui.add_space(6.0);
+            ui.vertical(|ui| {
+                ui.label(
+                    egui::RichText::new("Capabilities")
+                        .size(15.0)
+                        .strong()
+                        .color(TEXT_PRIMARY),
+                );
+                ui.add_space(10.0);
+
+                let caps = provider.capabilities.as_deref().unwrap_or(&[]);
+                if caps.is_empty() {
+                    ui.label(
+                        egui::RichText::new("None declared")
+                            .size(13.0)
+                            .color(TEXT_MUTED),
+                    );
+                } else {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                        for cap in caps {
+                            render_capability_tag(ui, icons, cap);
+                        }
+                    });
+                }
+            });
+
+            // ── 4. System Info Bento Grid (2 Cards) ──
+            ui.add_space(6.0);
+            ui.vertical(|ui| {
+                ui.label(
+                    egui::RichText::new("System Info")
+                        .size(15.0)
+                        .strong()
+                        .color(TEXT_PRIMARY),
+                );
+                ui.add_space(12.0);
+
+                ui.columns(2, |cols| {
+                    // Card 1: Local Path
+                    let path_str = provider.file_path.clone();
+                    let open_resp = BentoCard::render(
+                        &mut cols[0],
+                        &icons.map_pin,
+                        "Local Path",
+                        &path_str,
+                        false,
+                        Some(&icons.folder_open),
+                        "Open in Explorer",
+                        false,
+                        false,
+                    );
+                    if open_resp.clicked() {
+                        let _ = lyria_core::open_in_file_explorer(path_str);
+                    }
+
+                    // Card 2: Security Hash
+                    let hash_str = provider.checksum.as_deref().unwrap_or("N/A");
+                    let (act_label, act_icon, is_verifying, is_disabled) = match ext_state.integrity_status {
+                        IntegrityStatus::Verifying(_) => ("Verifying...", None, true, true),
+                        IntegrityStatus::Verified(_) => ("Verified", Some(&icons.check_circle), false, false),
+                        IntegrityStatus::Idle => ("Run Integrity Test", Some(&icons.puzzle_regular), false, provider.checksum.is_none()),
+                    };
+
+                    let integrity_resp = BentoCard::render(
+                        &mut cols[1],
+                        &icons.shield_check,
+                        "Security Hash",
+                        hash_str,
+                        true,
+                        act_icon,
+                        act_label,
+                        is_verifying,
+                        is_disabled,
+                    );
+                    if integrity_resp.clicked() && ext_state.integrity_status == IntegrityStatus::Idle {
+                        ext_state.integrity_status = IntegrityStatus::Verifying(Instant::now());
+                    }
+                });
+            });
+
+            // ── 5. Danger Zone / Uninstall Extension Button ──
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                let uninstall_resp = danger_button(
+                    ui,
+                    Some(&icons.trash),
+                    "Uninstall Extension",
+                    false,
+                    ext_state.is_deleting,
+                );
+                if uninstall_resp.clicked() {
+                    ext_state.show_delete_modal = true;
+                }
+            });
+
+            ui.add_space(20.0);
+        });
+}
+
+fn render_capability_tag(ui: &mut Ui, icons: &ExtensionsIcons, cap: &str) {
+    let icon = match cap {
+        "search" => &icons.magnifying_glass,
+        "stream" => &icons.play_circle,
+        _ => &icons.puzzle_regular,
+    };
+
+    let font_id = FontId::proportional(12.5);
+    let capitalized = {
+        let mut c = cap.chars();
+        match c.next() {
+            None => String::new(),
+            Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+        }
+    };
+
+    let galley = ui.painter().layout_no_wrap(capitalized, font_id, TEXT_PRIMARY);
+    let icon_size = 14.0;
+    let padding = vec2(10.0, 6.0);
+    let size = vec2(icon_size + 6.0 + galley.size().x + padding.x * 2.0, galley.size().y + padding.y * 2.0);
+
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        Rounding::same(8.0),
+        ECHO_BORDER,
+        Stroke::new(1.0_f32, ECHO_BORDER_MEDIUM),
+    );
+
+    let icon_rect = Rect::from_center_size(Pos2::new(rect.min.x + padding.x + icon_size / 2.0, rect.center().y), vec2(icon_size, icon_size));
+    painter.image(
+        icon.id(),
+        icon_rect,
+        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+        TEXT_MUTED,
+    );
+
+    let text_pos = Pos2::new(rect.min.x + padding.x + icon_size + 6.0, rect.center().y - galley.size().y / 2.0);
+    painter.galley(text_pos, galley, Color32::TRANSPARENT);
+}
