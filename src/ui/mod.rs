@@ -1,4 +1,5 @@
 pub mod theme;
+pub mod glass;
 pub mod chrome;
 pub mod sidebar;
 pub mod seekbar;
@@ -7,13 +8,45 @@ pub mod track_table;
 pub mod queue;
 pub mod diagnostics;
 pub mod views;
+pub mod settings;
+pub mod library;
+pub mod album_card;
+pub mod explore;
+
+pub mod components;
+pub mod extensions;
 
 pub use sidebar::{ActiveTab, SidebarIcons, render_sidebar};
 pub use chrome::render_window_chrome;
 pub use seekbar::SeekbarState;
 pub use track_table::VirtualizedTrackTable;
 pub use diagnostics::DiagnosticsView;
+#[allow(unused_imports)]
+pub use settings::{SettingsTab, SettingsViewState};
+#[allow(unused_imports)]
+pub use library::{LibrarySubTab, LibraryViewState};
+#[allow(unused_imports)]
+pub use album_card::{AlbumCard, AlbumCardResponse};
+#[allow(unused_imports)]
+pub use glass::{
+    is_ambient_glass_enabled, set_ambient_glass_enabled, collect_glass_surface_shapes,
+    paint_glass_surface, GlassFrame, GlassStyle, UiGlassExt,
+};
+#[allow(unused_imports)]
+pub use player_bar::{
+    ArtworkCache, FullscreenOverlay, FullscreenOverlayResponse, PlayerBar, PlayerBarIcons,
+    PlayerBarResponse, PlayerBarState, render_floating_player_bar,
+};
+pub use explore::{
+    render_explore_view, ExploreIcons, ExploreState, RemoteImageCache,
+};
+pub use extensions::{
+    render_extensions_view, ExtensionsIcons, ExtensionsViewState,
+};
+#[allow(unused_imports)]
+pub use extensions::ExtensionTab;
+#[allow(unused_imports)]
 pub use views::{
-    render_home_view, render_explore_view, render_downloads_view, render_extensions_view,
+    render_home_view, render_downloads_view,
     render_settings_view,
 };

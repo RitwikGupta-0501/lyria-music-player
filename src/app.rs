@@ -5,13 +5,14 @@ use lyria_core::AppState;
 use lyria_core::db::DbRequest;
 use lyria_core::LocalTrack;
 
-use crate::ui::player_bar::render_player_bar;
 use crate::ui::queue::render_queue_view;
 use crate::ui::theme;
 use crate::ui::{
     render_downloads_view, render_explore_view, render_extensions_view, render_home_view,
-    render_settings_view, render_sidebar, render_window_chrome, ActiveTab, DiagnosticsView,
-    SeekbarState, SidebarIcons, VirtualizedTrackTable,
+    render_sidebar, render_window_chrome, ActiveTab, ArtworkCache,
+    DiagnosticsView, ExploreIcons, ExploreState, ExtensionsIcons, ExtensionsViewState,
+    LibraryViewState, PlayerBarIcons, PlayerBarState, RemoteImageCache, SeekbarState, SettingsViewState,
+    SidebarIcons, VirtualizedTrackTable, render_floating_player_bar,
 };
 
 pub struct LyriaApp {
@@ -19,9 +20,19 @@ pub struct LyriaApp {
     pub active_tab: ActiveTab,
     pub sidebar_expanded: bool,
     pub sidebar_icons: SidebarIcons,
+    pub player_icons: PlayerBarIcons,
+    pub artwork_cache: ArtworkCache,
+    pub player_bar_state: PlayerBarState,
     pub seekbar_state: SeekbarState,
     pub track_table: VirtualizedTrackTable,
+    pub library_state: LibraryViewState,
     pub diagnostics: DiagnosticsView,
+    pub settings_state: SettingsViewState,
+    pub explore_icons: ExploreIcons,
+    pub explore_state: ExploreState,
+    pub explore_image_cache: RemoteImageCache,
+    pub extensions_icons: ExtensionsIcons,
+    pub extensions_state: ExtensionsViewState,
     pub volume: f32,
     pub is_muted: bool,
     pending_library_rx: Option<tokio::sync::oneshot::Receiver<Result<Vec<LocalTrack>, String>>>,
@@ -32,6 +43,16 @@ impl LyriaApp {
     pub fn new(cc: &eframe::CreationContext<'_>, state: AppState) -> Self {
         theme::apply_theme(&cc.egui_ctx);
         let sidebar_icons = SidebarIcons::new(&cc.egui_ctx);
+        let player_icons = PlayerBarIcons::new(&cc.egui_ctx);
+        let artwork_cache = ArtworkCache::default();
+        let player_bar_state = PlayerBarState::new(&state);
+        let settings_state = SettingsViewState::new(&state);
+        let library_state = LibraryViewState::new(&state);
+        let explore_icons = ExploreIcons::new(&cc.egui_ctx);
+        let explore_state = ExploreState::default();
+        let explore_image_cache = RemoteImageCache::default();
+        let extensions_icons = ExtensionsIcons::new(&cc.egui_ctx);
+        let extensions_state = ExtensionsViewState::new(&state);
 
         // Initiate background load of local library tracks
         let (tx, rx) = tokio::sync::oneshot::channel();
@@ -46,9 +67,19 @@ impl LyriaApp {
             active_tab: ActiveTab::Library,
             sidebar_expanded: false,
             sidebar_icons,
+            player_icons,
+            artwork_cache,
+            player_bar_state,
             seekbar_state: SeekbarState::default(),
             track_table: VirtualizedTrackTable::default(),
+            library_state,
             diagnostics: DiagnosticsView::default(),
+            settings_state,
+            explore_icons,
+            explore_state,
+            explore_image_cache,
+            extensions_icons,
+            extensions_state,
             volume: 1.0,
             is_muted: false,
             pending_library_rx: Some(rx),
@@ -90,6 +121,11 @@ impl eframe::App for LyriaApp {
 
         let active_dl_count = self.state.download_manager.active_downloads_count();
 
+        // Register ambient glass setting for this frame
+        let is_glassy = self.settings_state.get_bool_setting("glassy_ui", false)
+            || self.settings_state.get_bool_setting("glassy_player_bar", false);
+        crate::ui::glass::set_ambient_glass_enabled(ctx, is_glassy);
+
         // 2. Navigation Sidebar (Full Height 100vh Left Rail with Cubic Bezier Ease-In-Ease-Out)
         let expand_anim = ctx.animate_bool_with_time_and_easing(
             egui::Id::new("sidebar_expand_anim"),
@@ -130,36 +166,23 @@ impl eframe::App for LyriaApp {
                 render_window_chrome(ui, self.active_tab);
             });
 
-        // 4. Bottom Player Bar (Metadata, Transport controls, Seekbar, Volume, Queue)
-        TopBottomPanel::bottom("player_bar")
-            .exact_height(68.0)
-            .frame(
-                egui::Frame::none()
-                    .fill(theme::BG_APP)
-                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE)),
-            )
-            .show(ctx, |ui| {
-                render_player_bar(
-                    ui,
-                    &self.state,
-                    &mut self.seekbar_state,
-                    &mut self.volume,
-                    &mut self.is_muted,
-                    &mut self.active_tab,
-                );
-            });
-
-        // 5. Central Content Panel (Tab Routing)
+        // 4. Central Content Panel (Tab Routing)
         CentralPanel::default().show(ctx, |ui| {
             match self.active_tab {
                 ActiveTab::Home => {
                     render_home_view(ui, &self.state, self.track_table.len());
                 }
                 ActiveTab::Explore => {
-                    render_explore_view(ui, &self.state);
+                    render_explore_view(
+                        ui,
+                        &self.state,
+                        &mut self.explore_state,
+                        &self.explore_icons,
+                        &mut self.explore_image_cache,
+                    );
                 }
                 ActiveTab::Library => {
-                    self.track_table.render(ui, &self.state);
+                    self.library_state.render(ui, &self.state, &mut self.active_tab);
                 }
                 ActiveTab::Queue => {
                     render_queue_view(ui, &self.state);
@@ -168,21 +191,42 @@ impl eframe::App for LyriaApp {
                     render_downloads_view(ui, &self.state);
                 }
                 ActiveTab::Extensions => {
-                    render_extensions_view(ui, &self.state);
+                    render_extensions_view(
+                        ui,
+                        &self.state,
+                        &mut self.extensions_state,
+                        &self.extensions_icons,
+                    );
                 }
                 ActiveTab::Diagnostics => {
                     self.diagnostics.render(ui);
                 }
                 ActiveTab::Settings => {
-                    render_settings_view(ui, &self.state);
+                    self.settings_state.render(ui, &self.state, &mut self.active_tab);
                 }
             }
         });
 
+        // 5. Floating Capsule Player Bar (SvelteKit 1:1 Port)
+        render_floating_player_bar(
+            ctx,
+            &self.state,
+            &self.player_icons,
+            &mut self.artwork_cache,
+            &mut self.player_bar_state,
+            &mut self.seekbar_state,
+            &mut self.volume,
+            &mut self.is_muted,
+            &mut self.active_tab,
+            sidebar_width,
+        );
+
         // 6. Adaptive Repaint Scheduling
         let is_playing = self.state.shared_audio.is_playing.load(Ordering::Relaxed);
-        if self.seekbar_state.is_scrubbing {
-            ctx.request_repaint(); // 60 FPS during seekbar scrub drag
+        if self.seekbar_state.is_scrubbing || self.player_bar_state.volume_scrubbing {
+            ctx.request_repaint(); // 60 FPS during seekbar scrub drag or volume scrub
+        } else if self.pending_library_rx.is_some() || self.library_state.has_in_flight() {
+            ctx.request_repaint_after(Duration::from_millis(50)); // Repaint when async DB operations are in flight
         } else if is_playing {
             ctx.request_repaint_after(Duration::from_millis(100)); // 10 Hz during audio playback
         }

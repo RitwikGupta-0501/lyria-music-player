@@ -1,6 +1,6 @@
-use egui::{pos2, vec2, Align, Color32, Layout, Rect, Response, RichText, Sense, Stroke, Ui, ViewportCommand};
+use egui::{pos2, vec2, Align, Color32, Layout, Rect, Response, Sense, Stroke, Ui, ViewportCommand};
 use super::sidebar::ActiveTab;
-use super::theme::{ACCENT_AMBER, SURFACE_ACTIVE, TEXT_MUTED, TEXT_PRIMARY};
+use super::theme::{SURFACE_ACTIVE, TEXT_MUTED, TEXT_PRIMARY};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowControlAction {
@@ -11,7 +11,7 @@ pub enum WindowControlAction {
 
 pub fn render_window_chrome(
     ui: &mut Ui,
-    active_tab: ActiveTab,
+    _active_tab: ActiveTab,
 ) {
     let ctx = ui.ctx().clone();
     let is_maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
@@ -19,19 +19,7 @@ pub fn render_window_chrome(
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
 
-        // 1. Logo Brand Glyph & Breadcrumb
-        ui.add_space(8.0);
-        ui.label(
-            RichText::new("LYRIA")
-                .size(12.5)
-                .strong()
-                .color(ACCENT_AMBER),
-        );
-        ui.label(RichText::new("•").size(11.0).color(Color32::from_rgb(60, 60, 70)));
-        ui.label(RichText::new(active_tab.label()).size(11.5).color(TEXT_MUTED));
-        ui.add_space(8.0);
-
-        // 2. Central Draggable Titlebar Region
+        // 1. Draggable Titlebar Region
         let remaining_w = (ui.available_width() - 96.0).max(10.0);
         let (_drag_rect, drag_resp) = ui.allocate_exact_size(
             vec2(remaining_w, 30.0),
@@ -45,7 +33,7 @@ pub fn render_window_chrome(
             ctx.send_viewport_cmd(ViewportCommand::Maximized(!is_maximized));
         }
 
-        // 3. Window Control Buttons (Right-aligned)
+        // 2. Window Control Buttons (Right-aligned)
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.add_space(6.0);
 

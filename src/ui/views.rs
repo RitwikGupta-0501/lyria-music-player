@@ -68,45 +68,7 @@ pub fn render_home_view(ui: &mut Ui, state: &AppState, track_count: usize) {
     });
 }
 
-pub fn render_explore_view(ui: &mut Ui, _state: &AppState) {
-    ui.vertical(|ui| {
-        ui.add_space(16.0);
-        ui.horizontal(|ui| {
-            ui.add_space(20.0);
-            ui.vertical(|ui| {
-                ui.label(
-                    RichText::new("Explore")
-                        .size(22.0)
-                        .strong()
-                        .color(TEXT_PRIMARY),
-                );
-                ui.label(
-                    RichText::new("Discover tracks across local libraries and sandboxed providers")
-                        .size(12.0)
-                        .color(TEXT_MUTED),
-                );
-            });
-        });
-
-        ui.add_space(20.0);
-
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.add_space(20.0);
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(0.0, 16.0);
-
-                    section_card(ui, "Discovery Pipelines", |ui| {
-                        info_row(ui, "Providers", "Extism WASM provider network");
-                        info_row(ui, "Attestation", "Out-of-process WebKit sandbox helper IPC");
-                        info_row(ui, "Fallback", "Local Markov model with continuous Gaussian duration scoring");
-                    });
-                });
-                ui.add_space(20.0);
-            });
-        });
-    });
-}
+// Legacy explore stub removed in favor of `crate::ui::explore::render_explore_view`
 
 pub fn render_downloads_view(ui: &mut Ui, state: &AppState) {
     ui.vertical(|ui| {
@@ -153,47 +115,8 @@ pub fn render_downloads_view(ui: &mut Ui, state: &AppState) {
     });
 }
 
-pub fn render_extensions_view(ui: &mut Ui, _state: &AppState) {
-    ui.vertical(|ui| {
-        ui.add_space(16.0);
-        ui.horizontal(|ui| {
-            ui.add_space(20.0);
-            ui.vertical(|ui| {
-                ui.label(
-                    RichText::new("Extensions")
-                        .size(22.0)
-                        .strong()
-                        .color(TEXT_PRIMARY),
-                );
-                ui.label(
-                    RichText::new("Sandboxed WASM plugins and provider runtime")
-                        .size(12.0)
-                        .color(TEXT_MUTED),
-                );
-            });
-        });
 
-        ui.add_space(20.0);
-
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.add_space(20.0);
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(0.0, 16.0);
-
-                    section_card(ui, "Extism WASM Sandbox", |ui| {
-                        info_row(ui, "Runtime Engine", "Extism 1.0 Embedded");
-                        info_row(ui, "Sandbox Policy", "Strict memory limits + execution bounding");
-                        info_row(ui, "Network Access", "Async reqwest host capabilities");
-                        info_row(ui, "Attestation Helper", "Out-of-process WebKit sandbox (lyria-sandbox-helper)");
-                    });
-                });
-                ui.add_space(20.0);
-            });
-        });
-    });
-}
-
+#[allow(dead_code)]
 pub fn render_settings_view(ui: &mut Ui, _state: &AppState) {
     ui.vertical(|ui| {
         ui.add_space(16.0);
