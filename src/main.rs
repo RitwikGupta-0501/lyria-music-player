@@ -10,6 +10,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .enable_all()
         .build()?;
 
+    let _tokio_guard = tokio_runtime.enter();
+
     let state = lyria_core::init_app_state(tokio_runtime.handle().clone())
         .map_err(|e| format!("Failed to initialize Lyria core: {e}"))?;
 
@@ -34,6 +36,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let native_options = eframe::NativeOptions {
         viewport,
+        multisampling: 4,
         ..Default::default()
     };
 

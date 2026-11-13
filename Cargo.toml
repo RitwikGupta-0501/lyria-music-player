@@ -63,6 +63,7 @@ lru = "0.12"
 # System, Fonts & Memory Mapping
 font-kit = "0.14"
 memmap2 = "0.9"
+rfd = "0.18"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 walkdir = "2.5.0"
 dirs = "6.0"

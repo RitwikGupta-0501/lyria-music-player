@@ -31,7 +31,7 @@ pub struct Album {
     pub cover_art_path: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct LocalTrack {
     pub id: i64,
     pub title: String,
