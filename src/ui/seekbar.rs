@@ -7,12 +7,11 @@ pub struct SeekbarState {
     pub scrub_time_secs: f64,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct SeekbarOutcome {
-    #[allow(dead_code)]
     pub display_time_secs: f64,
     pub committed_seek_secs: Option<f64>,
-    #[allow(dead_code)]
     pub is_active: bool,
 }
 
@@ -23,6 +22,7 @@ pub fn format_timestamp(secs: f64) -> String {
     format!("{:02}:{:02}", minutes, seconds)
 }
 
+#[allow(dead_code)]
 pub fn audio_seekbar(
     ui: &mut Ui,
     state: &mut SeekbarState,
