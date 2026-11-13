@@ -7,19 +7,19 @@ use super::theme::{
     ACCENT_AMBER, PLAYING_CORAL, SURFACE_ELEVATED, SURFACE_HOVER, TEXT_MUTED, TEXT_PRIMARY,
 };
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SortColumn {
     #[default]
     Title,
     Artist,
-    #[allow(dead_code)]
     Album,
     Duration,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Default)]
 pub struct TablePermutations {
-    #[allow(dead_code)]
     pub generation: u64,
     pub perm_title: Vec<usize>,
     pub perm_artist: Vec<usize>,
@@ -69,6 +69,7 @@ impl TablePermutations {
     }
 }
 
+#[allow(dead_code)]
 pub struct VirtualizedTrackTable {
     pub tracks: Vec<LocalTrack>,
     pub permutations: TablePermutations,
@@ -135,6 +136,7 @@ impl VirtualizedTrackTable {
         }
     }
 
+    #[allow(dead_code)]
     pub fn render(&mut self, ui: &mut Ui, state: &AppState) {
         ui.vertical(|ui| {
             // Search / Filter Header Bar
@@ -235,11 +237,18 @@ impl VirtualizedTrackTable {
 
             // Virtualized Viewport Rendering (O(visible) time, ~0.15ms per frame)
             let mut double_clicked_track_idx = None;
+            let extra_clearance_rows = (96.0_f32 / self.row_height).ceil() as usize;
+            let display_rows = if total_rows > 0 { total_rows + extra_clearance_rows } else { 0 };
 
             ScrollArea::vertical()
                 .auto_shrink([false, false])
-                .show_rows(ui, self.row_height, total_rows, |ui, row_range| {
+                .show_rows(ui, self.row_height, display_rows, |ui, row_range| {
                     for row_idx in row_range {
+                        if row_idx >= total_rows {
+                            ui.allocate_exact_size(vec2(ui.available_width(), self.row_height), Sense::hover());
+                            continue;
+                        }
+
                         let track_idx = if !self.search_query.is_empty() {
                             self.filtered_indices[row_idx]
                         } else if self.sort_descending {
@@ -361,6 +370,7 @@ impl VirtualizedTrackTable {
         });
     }
 
+    #[allow(dead_code)]
     fn toggle_sort(&mut self, col: SortColumn) {
         if self.active_sort == col {
             self.sort_descending = !self.sort_descending;
@@ -371,6 +381,7 @@ impl VirtualizedTrackTable {
     }
 }
 
+#[allow(dead_code)]
 fn header_col_btn(ui: &mut Ui, label: &str, is_active: bool, is_desc: bool, width: f32) -> bool {
     let arrow = if is_active {
         if is_desc { " ▼" } else { " ▲" }
@@ -388,6 +399,7 @@ fn header_col_btn(ui: &mut Ui, label: &str, is_active: bool, is_desc: bool, widt
     ui.add(btn).clicked()
 }
 
+#[allow(dead_code)]
 fn truncate_str(s: &str, max_chars: usize) -> String {
     if s.chars().count() > max_chars {
         let mut truncated: String = s.chars().take(max_chars.saturating_sub(1)).collect();
