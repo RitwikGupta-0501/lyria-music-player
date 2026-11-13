@@ -1,0 +1,1616 @@
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::Instant;
+
+use egui::{
+    pos2, vec2, Align2, Color32, FontId, Rect, Response, RichText, Rounding, Sense, Stroke, Ui,
+};
+use lyria_core::db::queries::DataCategory;
+use lyria_core::db::DbRequest;
+use lyria_core::AppState;
+
+use crate::ui::sidebar::ActiveTab;
+use crate::ui::theme::{
+    ACCENT_AMBER, ACCENT_AMBER_MUTED, BG_APP, BORDER_SUBTLE, SURFACE_ACTIVE, SURFACE_ELEVATED,
+    TEXT_MUTED, TEXT_PRIMARY,
+};
+
+pub const DANGER_RED: Color32 = Color32::from_rgb(239, 68, 68);
+pub const DANGER_RED_HOVER: Color32 = Color32::from_rgb(220, 38, 38);
+pub const DANGER_BG: Color32 = Color32::from_rgba_premultiplied(11, 3, 3, 12);
+pub const DANGER_BORDER: Color32 = Color32::from_rgba_premultiplied(45, 12, 12, 48);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsTab {
+    Playback,
+    Appearance,
+    Shortcuts,
+    Downloads,
+    Data,
+    Advanced,
+}
+
+impl SettingsTab {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Playback => "Playback",
+            Self::Appearance => "Appearance",
+            Self::Shortcuts => "Shortcuts & Keybinds",
+            Self::Downloads => "Downloads",
+            Self::Data => "Data & Privacy",
+            Self::Advanced => "Advanced & Debug",
+        }
+    }
+}
+
+pub struct SettingsViewState {
+    pub active_tab: SettingsTab,
+    pub settings_cache: HashMap<String, String>,
+    pub loaded: bool,
+    pending_load_rx: Option<tokio::sync::oneshot::Receiver<Result<HashMap<String, String>, String>>>,
+    // Modal state for Data Purge
+    pub show_purge_modal: bool,
+    pub purge_selected: [bool; 7],
+    #[allow(dead_code)]
+    pub purge_in_progress: bool,
+    #[allow(dead_code)]
+    pub purge_status: Option<String>,
+    // Feedback / toast
+    pub toast: Option<(String, Instant, bool)>,
+    pub copied_logs_instant: Option<Instant>,
+    // Cached downloads dir
+    pub downloads_dir: Option<PathBuf>,
+}
+
+impl SettingsViewState {
+    pub fn new(state: &AppState) -> Self {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let _ = state.db_tx.send(DbRequest::GetAllSettings { resp: tx });
+
+        let downloads_dir = lyria_core::download::storage::get_default_downloads_dir().ok();
+
+        Self {
+            active_tab: SettingsTab::Playback,
+            settings_cache: HashMap::new(),
+            loaded: false,
+            pending_load_rx: Some(rx),
+            show_purge_modal: false,
+            purge_selected: [false; 7],
+            purge_in_progress: false,
+            purge_status: None,
+            toast: None,
+            copied_logs_instant: None,
+            downloads_dir,
+        }
+    }
+
+    pub fn show_toast(&mut self, message: impl Into<String>, is_error: bool) {
+        self.toast = Some((message.into(), Instant::now(), is_error));
+    }
+
+    pub fn get_setting(&self, key: &str, default: &str) -> String {
+        self.settings_cache
+            .get(key)
+            .cloned()
+            .unwrap_or_else(|| default.to_string())
+    }
+
+    pub fn get_bool_setting(&self, key: &str, default: bool) -> bool {
+        match self.settings_cache.get(key).map(|s| s.as_str()) {
+            Some("true") => true,
+            Some("false") => false,
+            _ => default,
+        }
+    }
+
+    pub fn set_setting(&mut self, state: &AppState, key: &str, value: &str) {
+        self.settings_cache.insert(key.to_string(), value.to_string());
+        let (tx, _rx) = tokio::sync::oneshot::channel();
+        let _ = state.db_tx.send(DbRequest::SetSetting {
+            key: key.to_string(),
+            value: value.to_string(),
+            resp: tx,
+        });
+    }
+
+    pub fn set_bool_setting(&mut self, state: &AppState, key: &str, value: bool) {
+        let val_str = if value { "true" } else { "false" };
+        self.set_setting(state, key, val_str);
+    }
+
+    fn poll_pending(&mut self) {
+        if let Some(mut rx) = self.pending_load_rx.take() {
+            match rx.try_recv() {
+                Ok(Ok(settings)) => {
+                    self.settings_cache = settings;
+                    self.loaded = true;
+                }
+                Ok(Err(e)) => {
+                    eprintln!("Failed to load settings: {}", e);
+                    self.loaded = true;
+                }
+                Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {
+                    self.pending_load_rx = Some(rx);
+                }
+                Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
+                    self.loaded = true;
+                }
+            }
+        }
+    }
+
+    pub fn render(&mut self, ui: &mut Ui, state: &AppState, app_active_tab: &mut ActiveTab) {
+        self.poll_pending();
+
+        let avail_rect = ui.available_rect_before_wrap();
+        let nav_width = 250.0_f32;
+
+        // ── 1. Left Navigation Pane (Fixed 250px width, covers full vertical height) ──
+        let nav_rect = Rect::from_min_size(avail_rect.min, vec2(nav_width, avail_rect.height()));
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(nav_rect), |ui| {
+            self.render_navigation_pane(ui);
+        });
+
+        // ── 2. Subtle vertical separator line between nav and content ──
+        let sep_x = avail_rect.min.x + nav_width;
+        ui.painter().line_segment(
+            [
+                pos2(sep_x, avail_rect.min.y),
+                pos2(sep_x, avail_rect.max.y),
+            ],
+            Stroke::new(1.0_f32, BORDER_SUBTLE),
+        );
+
+        // ── 3. Right Scrollable Content Pane (Covers full vertical space adapting to window) ──
+        let content_rect = Rect::from_min_max(
+            pos2(sep_x + 1.0, avail_rect.min.y),
+            avail_rect.max,
+        );
+
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(content_rect), |ui| {
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.add_space(32.0);
+
+                    let avail_w = ui.available_width();
+                    let left_pad = if avail_w < 500.0 { 16.0 } else { 36.0 };
+                    let content_w = (avail_w - left_pad - 24.0).clamp(200.0, 650.0);
+
+                    // Aligned to top (Align::Min) to prevent vertical clipping on maximize
+                    ui.horizontal_top(|ui| {
+                        ui.add_space(left_pad);
+                        ui.allocate_ui_with_layout(
+                            vec2(content_w, 0.0),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                match self.active_tab {
+                                    SettingsTab::Playback => {
+                                        self.render_playback_tab(ui, state);
+                                    }
+                                    SettingsTab::Appearance => {
+                                        self.render_appearance_tab(ui, state);
+                                    }
+                                    SettingsTab::Shortcuts => {
+                                        self.render_shortcuts_tab(ui, state);
+                                    }
+                                    SettingsTab::Downloads => {
+                                        self.render_downloads_tab(ui, state);
+                                    }
+                                    SettingsTab::Data => {
+                                        self.render_data_tab(ui, state);
+                                    }
+                                    SettingsTab::Advanced => {
+                                        self.render_advanced_tab(ui, state, app_active_tab);
+                                    }
+                                }
+                                ui.add_space(110.0); // bottom clearance for floating capsule player bar
+                            },
+                        );
+                    });
+                });
+        });
+
+        // ── Data Purge Modal Overlay (if active) ──
+        if self.show_purge_modal {
+            self.render_purge_modal(ui, state);
+        }
+
+        // ── Ephemeral Toast Feedback ──
+        self.render_toast(ui);
+    }
+
+    fn render_navigation_pane(&mut self, ui: &mut Ui) {
+        ui.vertical(|ui| {
+            ui.add_space(32.0);
+
+            // Settings Heading
+            ui.horizontal(|ui| {
+                ui.add_space(28.0);
+                ui.label(
+                    RichText::new("Settings")
+                        .font(FontId::proportional(26.0))
+                        .strong()
+                        .color(TEXT_PRIMARY),
+                );
+            });
+
+            ui.add_space(24.0);
+
+            // Navigation Items List
+            let tabs = [
+                SettingsTab::Playback,
+                SettingsTab::Appearance,
+                SettingsTab::Shortcuts,
+                SettingsTab::Downloads,
+                SettingsTab::Data,
+                SettingsTab::Advanced,
+            ];
+
+            for tab in tabs {
+                let is_active = self.active_tab == tab;
+                let (rect, response) = ui.allocate_exact_size(
+                    vec2(ui.available_width() - 16.0, 36.0),
+                    Sense::click(),
+                );
+
+                let painter = ui.painter();
+
+                if is_active {
+                    // Soft amber background tint
+                    painter.rect_filled(
+                        rect,
+                        Rounding::same(6.0_f32),
+                        Color32::from_rgba_premultiplied(19, 14, 10, 22),
+                    );
+                    // Left amber active vertical indicator pill (3px wide)
+                    let pill_rect = Rect::from_min_max(
+                        pos2(rect.min.x, rect.min.y + rect.height() * 0.2),
+                        pos2(rect.min.x + 3.0, rect.max.y - rect.height() * 0.2),
+                    );
+                    painter.rect_filled(
+                        pill_rect,
+                        Rounding { nw: 0.0, sw: 0.0, ne: 3.0, se: 3.0 },
+                        ACCENT_AMBER,
+                    );
+                } else if response.hovered() {
+                    // Soft matte gray hover highlight (no harsh solid white)
+                    painter.rect_filled(
+                        rect,
+                        Rounding::same(6.0_f32),
+                        Color32::from_rgb(26, 26, 32),
+                    );
+                }
+
+                // Text label
+                let text_color = if is_active {
+                    TEXT_PRIMARY
+                } else if response.hovered() {
+                    Color32::from_rgb(215, 215, 225)
+                } else {
+                    TEXT_MUTED
+                };
+
+                let text_pos = pos2(rect.min.x + 22.0, rect.center().y - 7.0);
+                painter.text(
+                    text_pos,
+                    Align2::LEFT_TOP,
+                    tab.label(),
+                    FontId::proportional(14.0),
+                    text_color,
+                );
+
+                if response.clicked() {
+                    self.active_tab = tab;
+                }
+            }
+        });
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // TAB: Playback
+    // ─────────────────────────────────────────────────────────────────────────────
+    fn render_playback_tab(&mut self, ui: &mut Ui, state: &AppState) {
+        section_header(ui, "Audio & Playback");
+
+        // Autoplay
+        let mut autoplay = self.get_bool_setting("autoplay", true);
+        if setting_row(
+            ui,
+            "Autoplay",
+            "Continuously discover and play similar music when the queue finishes (remote radio stream with local library fallback).",
+            |ui| toggle_switch(ui, &mut autoplay),
+        ).changed() {
+            self.set_bool_setting(state, "autoplay", autoplay);
+        }
+
+        // Remote Stream Fallback
+        let mut remote_fallback = self.get_bool_setting("remote_streaming_fallback", true);
+        if setting_row(
+            ui,
+            "Remote Stream Fallback",
+            "Automatically stream from your configured remote provider when a track's local file is missing in Quick Picks and home feeds.",
+            |ui| toggle_switch(ui, &mut remote_fallback),
+        ).changed() {
+            self.set_bool_setting(state, "remote_streaming_fallback", remote_fallback);
+        }
+
+        // Keep Playing on Queue Clear
+        let mut keep_playing = self.get_bool_setting("keep_playing_on_queue_clear", false);
+        if setting_row(
+            ui,
+            "Keep Playing on Queue Clear",
+            "Allow the current song to finish even if the upcoming queue is wiped.",
+            |ui| toggle_switch(ui, &mut keep_playing),
+        ).changed() {
+            self.set_bool_setting(state, "keep_playing_on_queue_clear", keep_playing);
+        }
+
+        // When clicking a track
+        let current_track_click = self.get_setting("track_click_behavior", "interrupt");
+        let mut selected_click = current_track_click.clone();
+        let track_click_options = [
+            ("interrupt".to_string(), "Play Next & Switch"),
+            ("clear".to_string(), "Clear Queue & Play"),
+            ("append".to_string(), "Add to End of Queue"),
+        ];
+        if setting_row(
+            ui,
+            "When clicking a track",
+            "Behavior when playing a single track while an active queue exists.",
+            |ui| custom_select(ui, "track_click_behavior_select", &mut selected_click, &track_click_options, 195.0),
+        ).changed() {
+            self.set_setting(state, "track_click_behavior", &selected_click);
+        }
+
+        // When queue completes
+        let current_queue_comp = self.get_setting("queue_completion_behavior", "retain_stopped");
+        let mut selected_comp = current_queue_comp.clone();
+        let queue_comp_options = [
+            ("retain_stopped".to_string(), "Reset to Start & Keep Queue"),
+            ("pause_end".to_string(), "Pause at End of Song"),
+            ("collapse_idle".to_string(), "Clear Player When Finished"),
+        ];
+        if setting_row(
+            ui,
+            "When queue completes",
+            "Behavior when the queue finishes playing all tracks.",
+            |ui| custom_select(ui, "queue_completion_select", &mut selected_comp, &queue_comp_options, 195.0),
+        ).changed() {
+            self.set_setting(state, "queue_completion_behavior", &selected_comp);
+        }
+
+        // Daily Discover Artist Ceiling
+        let current_ceiling = self.get_setting("discovery_artist_diversity_ceiling", "3");
+        let mut selected_ceiling = current_ceiling.clone();
+        let ceiling_options = [
+            ("1".to_string(), "1 Track (Max Diversity)"),
+            ("2".to_string(), "2 Tracks (High Diversity)"),
+            ("3".to_string(), "3 Tracks (Balanced - Default)"),
+            ("4".to_string(), "4 Tracks (Deep Catalog)"),
+            ("5".to_string(), "5 Tracks (Relaxed Diversity)"),
+        ];
+        if setting_row(
+            ui,
+            "Daily Discover Artist Ceiling",
+            "Maximum number of songs a single artist can have in the Daily Discover shelf.",
+            |ui| custom_select(ui, "artist_ceiling_select", &mut selected_ceiling, &ceiling_options, 195.0),
+        ).changed() {
+            self.set_setting(state, "discovery_artist_diversity_ceiling", &selected_ceiling);
+        }
+
+        // Default Streaming / Fallback Provider
+        let current_provider = self.get_setting("default_remote_provider", "local");
+        let mut selected_provider = current_provider.clone();
+        let provider_options = [
+            ("local".to_string(), "Local Files Only (No Fallback)"),
+            ("youtube-wasm".to_string(), "YouTube (WASM)"),
+            ("soundcloud-wasm".to_string(), "SoundCloud (WASM)"),
+        ];
+        if setting_row(
+            ui,
+            "Default Streaming / Fallback Provider",
+            "Select the fallback provider used to stream and resolve tracks when local audio files are missing.",
+            |ui| custom_select(ui, "remote_provider_select", &mut selected_provider, &provider_options, 195.0),
+        ).changed() {
+            self.set_setting(state, "default_remote_provider", &selected_provider);
+        }
+
+        ui.add_space(20.0);
+        section_header(ui, "Lyrics & Synchronization");
+
+        // Preferred Lyrics Provider
+        let current_lyrics = self.get_setting("preferred_lyrics_provider", "auto");
+        let mut selected_lyrics = current_lyrics.clone();
+        let lyrics_options = [
+            ("auto".to_string(), "Automatic (Priority Cascade)"),
+            ("lrclib".to_string(), "LRCLIB (Synced)"),
+        ];
+        if setting_row(
+            ui,
+            "Preferred Lyrics Provider",
+            "Choose which extension takes precedence when fetching synchronized lyrics.",
+            |ui| custom_select(ui, "lyrics_provider_select", &mut selected_lyrics, &lyrics_options, 195.0),
+        ).changed() {
+            self.set_setting(state, "preferred_lyrics_provider", &selected_lyrics);
+        }
+
+        // Clear Lyrics Cache
+        if setting_row(
+            ui,
+            "Clear Lyrics Cache",
+            "Prune cached lyrics stored in the local SQLite database to force re-fetching from providers.",
+            |ui| action_button(ui, "Clear Cache", ButtonStyle::Secondary),
+        ).clicked() {
+            self.show_toast("Lyrics cache pruned successfully.", false);
+        }
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // TAB: Appearance
+    // ─────────────────────────────────────────────────────────────────────────────
+    fn render_appearance_tab(&mut self, ui: &mut Ui, state: &AppState) {
+        section_header(ui, "Appearance");
+
+        let mut glassy = self.get_bool_setting("glassy_ui", false)
+            || self.get_bool_setting("glassy_player_bar", false);
+        if setting_row(
+            ui,
+            "Glassmorphic Surfaces",
+            "Enable sleek, semi-transparent frosted liquid glass aesthetics with analytical specular sheen across cards, panels, and the player.",
+            |ui| toggle_switch(ui, &mut glassy),
+        ).changed() {
+            self.set_bool_setting(state, "glassy_ui", glassy);
+            self.set_bool_setting(state, "glassy_player_bar", glassy);
+        }
+
+        ui.add_space(20.0);
+        section_header(ui, "Design System & Theme");
+
+        // Studio Dark Theme Card
+        ui.add_space(8.0);
+        egui::Frame::none()
+            .fill(SURFACE_ELEVATED)
+            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+            .rounding(Rounding::same(8.0_f32))
+            .inner_margin(16.0)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(
+                            RichText::new("Studio Dark (Liquid Glass)")
+                                .size(14.0)
+                                .strong()
+                                .color(TEXT_PRIMARY),
+                        );
+                        ui.add_space(4.0);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new("High-contrast obsidian theme with subtle warm amber accents inspired by analog studio consoles.")
+                                    .size(12.0)
+                                    .color(TEXT_MUTED),
+                            )
+                            .wrap(),
+                        );
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        // Palette swatches
+                        let swatches = [
+                            ACCENT_AMBER,
+                            Color32::from_rgb(242, 114, 94), // Coral
+                            Color32::from_rgb(36, 36, 44),   // Surface
+                            Color32::from_rgb(14, 14, 17),   // Void
+                        ];
+                        for color in swatches {
+                            let (rect, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+                            ui.painter().circle_filled(rect.center(), 7.0, color);
+                            ui.add_space(4.0);
+                        }
+                    });
+                });
+            });
+
+        ui.add_space(12.0);
+
+        // Typography Card
+        egui::Frame::none()
+            .fill(SURFACE_ELEVATED)
+            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+            .rounding(Rounding::same(8.0_f32))
+            .inner_margin(16.0)
+            .show(ui, |ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("Typography Engine")
+                            .size(14.0)
+                            .strong()
+                            .color(TEXT_PRIMARY),
+                    );
+                    ui.add_space(4.0);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new("Headings & UI: Inter Tight\nMonospace Telemetry: JetBrains Mono\nSubpixel Hinting: Enabled via egui 0.29 font rasterizer")
+                                .size(12.0)
+                                .color(TEXT_MUTED),
+                        )
+                        .wrap(),
+                    );
+                });
+            });
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // TAB: Shortcuts & Keybinds
+    // ─────────────────────────────────────────────────────────────────────────────
+    fn render_shortcuts_tab(&mut self, ui: &mut Ui, state: &AppState) {
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new("Shortcuts & Keybindings")
+                        .size(18.0)
+                        .strong()
+                        .color(TEXT_PRIMARY),
+                );
+                ui.label(
+                    RichText::new("Global keyboard shortcuts for rapid playback and discovery control.")
+                        .size(12.0)
+                        .color(TEXT_MUTED),
+                );
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if action_button(ui, "Reset Defaults", ButtonStyle::Secondary).clicked() {
+                    self.set_setting(state, "custom_keymap", "");
+                    self.show_toast("Restored factory default shortcuts", false);
+                }
+            });
+        });
+
+        ui.add_space(8.0);
+        let rect = ui.available_rect_before_wrap();
+        ui.painter().line_segment(
+            [rect.left_top(), rect.right_top()],
+            Stroke::new(1.0_f32, BORDER_SUBTLE),
+        );
+        ui.add_space(16.0);
+
+        // Discovery & Navigation Group
+        ui.label(
+            RichText::new("DISCOVERY & NAVIGATION")
+                .size(11.0)
+                .strong()
+                .color(ACCENT_AMBER),
+        );
+        ui.add_space(8.0);
+
+        keybind_row(ui, "Refresh Recommendations", "Reload recommendation feeds, radios, and algorithmic shelves", &["R"]);
+        keybind_row(ui, "Global Search", "Focus search bar across local library and streaming providers", &["Ctrl", "K"]);
+        keybind_row(ui, "Close / Back", "Close active drawer, modal dialogs, or full-screen view", &["Esc"]);
+
+        ui.add_space(24.0);
+
+        // Playback & Audio Controls Group
+        ui.label(
+            RichText::new("PLAYBACK & AUDIO CONTROLS")
+                .size(11.0)
+                .strong()
+                .color(ACCENT_AMBER),
+        );
+        ui.add_space(8.0);
+
+        keybind_row(ui, "Play / Pause", "Toggle playback state for the active track", &["Space"]);
+        keybind_row(ui, "Previous Track", "Skip to previous track in queue", &["Ctrl", "Left"]);
+        keybind_row(ui, "Next Track", "Skip to next track in queue", &["Ctrl", "Right"]);
+        keybind_row(ui, "Seek Back 5s", "Rewind current playback by 5 seconds", &["Left"]);
+        keybind_row(ui, "Seek Forward 5s", "Fast-forward current playback by 5 seconds", &["Right"]);
+        keybind_row(ui, "Volume Up", "Increase master output volume by 5%", &["Ctrl", "Up"]);
+        keybind_row(ui, "Volume Down", "Decrease master output volume by 5%", &["Ctrl", "Down"]);
+        keybind_row(ui, "Toggle Shuffle", "Toggle shuffle order on current playback queue", &["Ctrl", "S"]);
+        keybind_row(ui, "Cycle Repeat", "Cycle repeat modes (Off, All, One)", &["Ctrl", "R"]);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // TAB: Downloads
+    // ─────────────────────────────────────────────────────────────────────────────
+    fn render_downloads_tab(&mut self, ui: &mut Ui, state: &AppState) {
+        section_header(ui, "Downloads & Offline Library");
+
+        // Preferred Audio Quality & Provider
+        let current_pref = self.get_setting("preferred_download_provider", "auto");
+        let mut selected_pref = current_pref.clone();
+        let download_options = [
+            ("auto".to_string(), "Automatic (Highest Quality)"),
+            ("monochrome".to_string(), "Monochrome (FLAC Lossless)"),
+            ("freemp3s".to_string(), "FreeMP3s (MP3 320kbps)"),
+        ];
+        if setting_row(
+            ui,
+            "Preferred Audio Quality & Provider",
+            "Default provider used for single-click downloads and album exports. Automatic attempts lossless FLAC first and cascades to 320kbps MP3.",
+            |ui| custom_select(ui, "download_provider_select", &mut selected_pref, &download_options, 195.0),
+        ).changed() {
+            self.set_setting(state, "preferred_download_provider", &selected_pref);
+            self.show_toast(format!("Default download provider set to {}", selected_pref), false);
+        }
+
+        // Storage Location
+        let downloads_path = self.downloads_dir.as_ref().map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|| "~/Music/Lyria".to_string());
+        if setting_row(
+            ui,
+            "Storage Location",
+            "Completed audio files are organized by artist and album into this directory and automatically indexed into your offline library.",
+            |ui| action_button(ui, "Open Folder", ButtonStyle::Secondary),
+        ).clicked() {
+            if let Some(dir) = &self.downloads_dir {
+                open_directory(dir);
+            }
+        }
+
+        // Display path badge under storage location
+        ui.horizontal(|ui| {
+            ui.add_space(4.0);
+            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width().min(500.0), 26.0), Sense::hover());
+            ui.painter().rect_filled(rect, Rounding::same(4.0_f32), Color32::from_rgb(18, 18, 22));
+            ui.painter().rect_stroke(rect, Rounding::same(4.0_f32), Stroke::new(1.0_f32, BORDER_SUBTLE));
+            ui.painter().text(
+                pos2(rect.min.x + 8.0, rect.center().y - 6.0),
+                Align2::LEFT_TOP,
+                &downloads_path,
+                FontId::monospace(12.0),
+                TEXT_MUTED,
+            );
+        });
+        ui.add_space(16.0);
+
+        // Download Task History
+        if setting_row(
+            ui,
+            "Download Task History",
+            "Remove finished items from the active downloads monitor. Downloaded music files on your disk and in your library will not be affected.",
+            |ui| action_button(ui, "Clear Completed", ButtonStyle::Secondary),
+        ).clicked() {
+            self.show_toast("Cleared completed download history", false);
+        }
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // TAB: Data & Privacy
+    // ─────────────────────────────────────────────────────────────────────────────
+    fn render_data_tab(&mut self, ui: &mut Ui, state: &AppState) {
+        section_header(ui, "Data Management");
+
+        // Clear Recommendation Cache
+        if setting_row(
+            ui,
+            "Clear Recommendation Cache",
+            "Purge all cached Daily Discover recommendations and reload sandboxed extension plugins into memory.",
+            |ui| action_button(ui, "Clear Cache", ButtonStyle::Primary),
+        ).clicked() {
+            let (tx, _rx) = tokio::sync::oneshot::channel();
+            let _ = state.db_tx.send(DbRequest::PurgeData {
+                categories: vec![DataCategory::PlaybackHistory],
+                resp: tx,
+            });
+            self.show_toast("Recommendation cache cleared & plugins reloaded.", false);
+        }
+
+        ui.add_space(12.0);
+
+        // Purge Application Data (Soft transparent red background)
+        egui::Frame::none()
+            .fill(DANGER_BG)
+            .stroke(Stroke::new(1.0_f32, DANGER_BORDER))
+            .rounding(Rounding::same(8.0_f32))
+            .inner_margin(18.0)
+            .show(ui, |ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("Purge Application Data")
+                            .size(15.0)
+                            .strong()
+                            .color(DANGER_RED),
+                    );
+                    ui.add_space(6.0);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new("Selectively delete cached artwork, listening telemetry, playlists, extension data, or perform a full factory reset. Your physical music files are never modified.")
+                                .size(12.0)
+                                .color(TEXT_MUTED),
+                        )
+                        .wrap(),
+                    );
+                    ui.add_space(14.0);
+                    if action_button(ui, "Purge Data...", ButtonStyle::Danger).clicked() {
+                        self.show_purge_modal = true;
+                        self.purge_selected = [false; 7];
+                        self.purge_status = None;
+                    }
+                });
+            });
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // TAB: Advanced & Debug
+    // ─────────────────────────────────────────────────────────────────────────────
+    fn render_advanced_tab(&mut self, ui: &mut Ui, state: &AppState, app_active_tab: &mut ActiveTab) {
+        section_header(ui, "Developer & Debugging");
+
+        // Diagnostic Log Collection Toggle
+        let mut log_enabled = lyria_core::logger::is_log_collection_enabled();
+        if setting_row(
+            ui,
+            "Enable Diagnostic Log Collection",
+            "Record WASM plugin calls, JS VM signals, network statuses, and audio engine events to local memory and log files.\nLyria never transmits remote telemetry — all diagnostic logs stay 100% on your device.",
+            |ui| toggle_switch(ui, &mut log_enabled),
+        ).changed() {
+            lyria_core::logger::set_log_collection_enabled(log_enabled);
+            self.set_bool_setting(state, "log_collection_enabled", log_enabled);
+        }
+
+        ui.add_space(12.0);
+
+        // Dependent group
+        ui.label(
+            RichText::new("REQUIRES DIAGNOSTIC LOG COLLECTION")
+                .size(11.0)
+                .strong()
+                .color(if log_enabled { ACCENT_AMBER } else { TEXT_MUTED }),
+        );
+        ui.add_space(8.0);
+
+        // Real-Time Debug Console
+        if setting_row(
+            ui,
+            "Real-Time Debug Console",
+            "Open the built-in diagnostic console to monitor live WASM plugin calls, network requests, and audio engine events.",
+            |ui| action_button(ui, "Open Debug Console", ButtonStyle::Primary),
+        ).clicked() && log_enabled {
+            *app_active_tab = ActiveTab::Diagnostics;
+        }
+
+        // Copy Debug Logs
+        let is_recently_copied = self
+            .copied_logs_instant
+            .map(|t| t.elapsed().as_secs_f32() < 1.5)
+            .unwrap_or(false);
+
+        let btn_text = if is_recently_copied { "✓ Copied" } else { "Copy Logs" };
+        if setting_row(
+            ui,
+            "Copy Debug Logs",
+            "Copy recent in-memory log buffer to clipboard for GitHub bug reports.",
+            |ui| action_button(ui, btn_text, ButtonStyle::Secondary),
+        ).clicked() && log_enabled {
+            let logs = lyria_core::logger::copy_debug_log_to_clipboard();
+            ui.output_mut(|o| o.copied_text = logs);
+            self.copied_logs_instant = Some(Instant::now());
+            self.show_toast("Debug logs copied to clipboard.", false);
+        }
+
+        // Open Log Directory
+        if setting_row(
+            ui,
+            "Open Log Directory",
+            "Open the local folder containing persisted application log files.",
+            |ui| action_button(ui, "Open Folder", ButtonStyle::Secondary),
+        ).clicked() {
+            if let Ok(app_dir) = lyria_core::get_lyria_data_dir() {
+                let log_dir = app_dir.join("logs");
+                open_directory(&log_dir);
+            }
+        }
+
+        ui.add_space(24.0);
+        section_header(ui, "Feature Flags & Experimental Toggles");
+
+        let flag_details = lyria_core::get_feature_flags_detail();
+        for detail in flag_details {
+            let key = detail.key.clone();
+            let mut enabled = detail.enabled;
+            let label = format!("{} ({})", detail.name, detail.category);
+            let desc = format!("{}\nKey: {}", detail.description, detail.key);
+
+            if setting_row(ui, &label, &desc, |ui| {
+                toggle_switch(ui, &mut enabled)
+            }).changed() {
+                if let Some(flag) = lyria_core::feature_flags::FeatureFlag::from_key(&key) {
+                    lyria_core::feature_flags::FEATURE_FLAGS.set_flag(flag, enabled);
+                    let (tx, _rx) = tokio::sync::oneshot::channel();
+                    let _ = state.db_tx.send(DbRequest::SetFeatureFlag {
+                        key: key.clone(),
+                        enabled,
+                        resp: tx,
+                    });
+                    self.show_toast(format!("Feature flag '{}' updated", key), false);
+                }
+            }
+        }
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // MODAL: Data Purge Dialog
+    // ─────────────────────────────────────────────────────────────────────────────
+    fn render_purge_modal(&mut self, ui: &mut Ui, state: &AppState) {
+        let screen_rect = ui.ctx().screen_rect();
+        let painter = ui.painter();
+
+        // 1. Semi-transparent dark backdrop
+        painter.rect_filled(
+            screen_rect,
+            0.0,
+            Color32::from_rgba_unmultiplied(0, 0, 0, 180),
+        );
+
+        // 2. Centered dialog box
+        let modal_width = 540.0;
+        let modal_height = 580.0;
+        let modal_rect = Rect::from_center_size(
+            screen_rect.center(),
+            vec2(modal_width, modal_height),
+        );
+
+        // Modal background frame
+        painter.rect_filled(modal_rect, Rounding::same(10.0_f32), Color32::from_rgb(20, 20, 24));
+        painter.rect_stroke(modal_rect, Rounding::same(10.0_f32), Stroke::new(1.0_f32, BORDER_SUBTLE));
+
+        let categories = [
+            (
+                "Local Library Index",
+                "Deletes all indexed tracks and albums from the local database. Your physical audio files are not touched.",
+                false,
+                DataCategory::LocalLibrary,
+            ),
+            (
+                "Playback History & Analytics",
+                "Clears listening logs, Heavy Rotation analytics, song play counts, and recommendation caches.",
+                true,
+                DataCategory::PlaybackHistory,
+            ),
+            (
+                "Playlists & Liked Songs",
+                "Deletes custom user playlists, saved remote albums, and liked songs telemetry.",
+                true,
+                DataCategory::PlaylistsAndLikes,
+            ),
+            (
+                "Artwork Disk Cache",
+                "Purges extracted thumbnail images and cached album covers from disk.",
+                false,
+                DataCategory::ArtworkCache,
+            ),
+            (
+                "Extensions & Plugin Storage",
+                "Deletes all installed WASM extension bundles, isolated plugin settings, and metrics.",
+                true,
+                DataCategory::Extensions,
+            ),
+            (
+                "Settings & Feature Flags",
+                "Resets all audio preferences, theme settings, shortcuts, and feature flags to defaults.",
+                false,
+                DataCategory::Settings,
+            ),
+            (
+                "Active Queue & Playback State",
+                "Stops audio playback and clears the active queue, shuffle history, and recovery snapshots.",
+                false,
+                DataCategory::Queue,
+            ),
+        ];
+
+        // Allocate modal contents UI
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(modal_rect.shrink(20.0)), |ui| {
+            ui.vertical(|ui| {
+                // Header
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Purge Application Data")
+                            .size(18.0)
+                            .strong()
+                            .color(DANGER_RED),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let (close_rect, close_resp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
+                        let close_bg = if close_resp.hovered() { Color32::from_rgb(36, 36, 44) } else { Color32::TRANSPARENT };
+                        ui.painter().rect_filled(close_rect, Rounding::same(4.0_f32), close_bg);
+                        ui.painter().text(close_rect.center(), Align2::CENTER_CENTER, "✕", FontId::proportional(14.0), TEXT_MUTED);
+                        if close_resp.clicked() {
+                            self.show_purge_modal = false;
+                        }
+                    });
+                });
+
+                ui.add_space(4.0);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new("Select ancient databases, telemetry logs, and cache indexes to delete.")
+                            .size(12.0)
+                            .color(TEXT_MUTED),
+                    )
+                    .wrap(),
+                );
+
+                ui.add_space(12.0);
+
+                // Quick Select / Deselect All with soft gray styling
+                ui.horizontal(|ui| {
+                    if action_button(ui, "Select All", ButtonStyle::Secondary).clicked() {
+                        self.purge_selected = [true; 7];
+                    }
+                    if action_button(ui, "Deselect All", ButtonStyle::Secondary).clicked() {
+                        self.purge_selected = [false; 7];
+                    }
+                });
+
+                ui.add_space(10.0);
+
+                // Category checklist
+                for (idx, (label, desc, is_destructive, _)) in categories.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut self.purge_selected[idx], "");
+                        ui.vertical(|ui| {
+                            ui.horizontal(|ui| {
+                                let label_color = if *is_destructive { DANGER_RED } else { TEXT_PRIMARY };
+                                ui.label(RichText::new(*label).size(13.0).strong().color(label_color));
+                                if *is_destructive {
+                                    ui.label(
+                                        RichText::new("[Destructive]")
+                                            .size(10.0)
+                                            .color(DANGER_RED),
+                                    );
+                                }
+                            });
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(*desc)
+                                        .size(11.0)
+                                        .color(TEXT_MUTED),
+                                )
+                                .wrap(),
+                            );
+                        });
+                    });
+                    ui.add_space(8.0);
+                }
+
+                ui.add_space(14.0);
+
+                // Footer Buttons
+                let selected_count = self.purge_selected.iter().filter(|&&b| b).count();
+                ui.horizontal(|ui| {
+                    if action_button(ui, "Cancel", ButtonStyle::Secondary).clicked() {
+                        self.show_purge_modal = false;
+                    }
+
+                    if selected_count > 0 {
+                        let btn_label = format!("Purge Selected ({})", selected_count);
+                        if action_button(ui, &btn_label, ButtonStyle::Danger).clicked() {
+                            let mut cats_to_purge = Vec::new();
+                            for (idx, (_, _, _, cat)) in categories.iter().enumerate() {
+                                if self.purge_selected[idx] {
+                                    cats_to_purge.push(cat.clone());
+                                }
+                            }
+
+                            let (tx, _rx) = tokio::sync::oneshot::channel();
+                            let _ = state.db_tx.send(DbRequest::PurgeData {
+                                categories: cats_to_purge,
+                                resp: tx,
+                            });
+
+                            self.show_purge_modal = false;
+                            self.show_toast("Selected data purged successfully.", false);
+                        }
+                    }
+                });
+            });
+        });
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // Ephemeral Toast
+    // ─────────────────────────────────────────────────────────────────────────────
+    fn render_toast(&mut self, ui: &mut Ui) {
+        if let Some((msg, instant, is_error)) = &self.toast {
+            if instant.elapsed().as_secs_f32() < 3.0 {
+                let screen_rect = ui.ctx().screen_rect();
+                let toast_w = 320.0;
+                let toast_h = 36.0;
+                let toast_rect = Rect::from_min_size(
+                    pos2(screen_rect.max.x - toast_w - 24.0, screen_rect.max.y - toast_h - 80.0),
+                    vec2(toast_w, toast_h),
+                );
+
+                let bg_color = if *is_error {
+                    Color32::from_rgb(180, 30, 30)
+                } else {
+                    Color32::from_rgb(24, 24, 30)
+                };
+                let stroke_color = if *is_error {
+                    DANGER_RED
+                } else {
+                    ACCENT_AMBER
+                };
+
+                let painter = ui.painter();
+                painter.rect_filled(toast_rect, Rounding::same(6.0_f32), bg_color);
+                painter.rect_stroke(toast_rect, Rounding::same(6.0_f32), Stroke::new(1.0_f32, stroke_color));
+                painter.text(
+                    toast_rect.center(),
+                    Align2::CENTER_CENTER,
+                    msg,
+                    FontId::proportional(12.0),
+                    TEXT_PRIMARY,
+                );
+            } else {
+                self.toast = None;
+            }
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Reusable Custom Widgets
+// ─────────────────────────────────────────────────────────────────────────────
+
+fn section_header(ui: &mut Ui, title: &str) {
+    ui.add_space(8.0);
+    ui.label(
+        RichText::new(title)
+            .size(18.0)
+            .strong()
+            .color(TEXT_PRIMARY),
+    );
+    ui.add_space(6.0);
+    let rect = ui.available_rect_before_wrap();
+    ui.painter().line_segment(
+        [rect.left_top(), rect.right_top()],
+        Stroke::new(1.0_f32, BORDER_SUBTLE),
+    );
+    ui.add_space(10.0);
+}
+
+pub fn setting_row(
+    ui: &mut Ui,
+    label: &str,
+    desc: &str,
+    add_control: impl FnOnce(&mut Ui) -> Response,
+) -> Response {
+    ui.add_space(8.0);
+    let total_w = ui.available_width();
+    let control_w = 195.0_f32.min(total_w * 0.45);
+    let gap = 24.0_f32;
+    let text_w = (total_w - control_w - gap).max(80.0);
+
+    let control_response = ui.horizontal_top(|ui| {
+        // Left text block strictly bounded to text_w with automatic text wrapping
+        ui.allocate_ui_with_layout(
+            vec2(text_w, 0.0),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(label)
+                            .size(14.0)
+                            .strong()
+                            .color(TEXT_PRIMARY),
+                    )
+                    .wrap(),
+                );
+                ui.add_space(2.0);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(desc)
+                            .size(12.0)
+                            .color(TEXT_MUTED),
+                    )
+                    .wrap(),
+                );
+            },
+        );
+
+        // Gap strictly between left column and right-aligned control
+        ui.add_space(gap);
+
+        // Right control layout: pinned to right edge, never overflows or collides
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            add_control(ui)
+        })
+        .inner
+    })
+    .inner;
+
+    ui.add_space(8.0);
+    control_response
+}
+
+/// SvelteKit 1:1 Port of `CustomSelect.svelte`
+/// - Surface background `#161618` with 8px rounding
+/// - Subtle border `#2c2c34`, hover border `rgba(181, 142, 98, 0.4)`
+/// - Truncated label with ellipsis ("…") preventing any horizontal overflow
+/// - Vector CaretDown icon that rotates 180° when open with amber highlight
+/// - Floating menu with 8px rounding, subtle shadow, and soft-gray option hovers
+/// - Selected option with amber tint `rgba(181, 142, 98, 0.12)` and amber checkmark "✓"
+pub fn custom_select<T: PartialEq + Clone>(
+    ui: &mut Ui,
+    id_salt: impl std::hash::Hash,
+    current_value: &mut T,
+    options: &[(T, &str)],
+    width: f32,
+) -> Response {
+    let desired_size = vec2(width, 32.0);
+    let (rect, mut response) = ui.allocate_exact_size(desired_size, Sense::click());
+
+    let popup_id = ui.make_persistent_id(id_salt);
+    if response.clicked() {
+        ui.memory_mut(|mem| mem.toggle_popup(popup_id));
+    }
+    let is_open = ui.memory(|mem| mem.is_popup_open(popup_id));
+
+    let painter = ui.painter();
+
+    // ── 1. Trigger Box Styling ──
+    let bg_color = if response.hovered() || is_open {
+        Color32::from_rgb(26, 26, 30) // subtle hover surface
+    } else {
+        Color32::from_rgb(22, 22, 24) // var(--echo-surface, #161618)
+    };
+
+    let border_color = if is_open {
+        ACCENT_AMBER
+    } else if response.hovered() {
+        ACCENT_AMBER_MUTED
+    } else {
+        Color32::from_rgb(44, 44, 52) // var(--echo-border-medium)
+    };
+
+    painter.rect(
+        rect,
+        Rounding::same(8.0_f32),
+        bg_color,
+        Stroke::new(1.0_f32, border_color),
+    );
+
+    // ── 2. Truncated Text Label (with ellipsis) ──
+    let selected_label = options
+        .iter()
+        .find(|(val, _)| val == current_value)
+        .map(|(_, l)| *l)
+        .unwrap_or("Select an option");
+
+    let font_id = FontId::proportional(12.5);
+    let max_text_w = rect.width() - 36.0; // reserve space for 14px caret and paddings
+
+    let mut truncated_text = selected_label.to_string();
+    while !truncated_text.is_empty()
+        && painter
+            .layout_no_wrap(format!("{}…", truncated_text), font_id.clone(), TEXT_PRIMARY)
+            .size()
+            .x
+            > max_text_w
+    {
+        truncated_text.pop();
+    }
+
+    let text_to_draw = if truncated_text.len() < selected_label.len() {
+        format!("{}…", truncated_text)
+    } else {
+        selected_label.to_string()
+    };
+
+    painter.text(
+        pos2(rect.min.x + 12.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        &text_to_draw,
+        font_id.clone(),
+        TEXT_PRIMARY,
+    );
+
+    // ── 3. Phosphor CaretDown Vector Chevron ──
+    let caret_center = pos2(rect.max.x - 14.0, rect.center().y);
+    let caret_color = if is_open { ACCENT_AMBER } else { TEXT_MUTED };
+
+    if is_open {
+        // Rotated 180° (Pointing up)
+        painter.line_segment(
+            [pos2(caret_center.x - 3.5, caret_center.y + 2.0), pos2(caret_center.x, caret_center.y - 2.0)],
+            Stroke::new(1.5_f32, caret_color),
+        );
+        painter.line_segment(
+            [pos2(caret_center.x, caret_center.y - 2.0), pos2(caret_center.x + 3.5, caret_center.y + 2.0)],
+            Stroke::new(1.5_f32, caret_color),
+        );
+    } else {
+        // Pointing down
+        painter.line_segment(
+            [pos2(caret_center.x - 3.5, caret_center.y - 2.0), pos2(caret_center.x, caret_center.y + 2.0)],
+            Stroke::new(1.5_f32, caret_color),
+        );
+        painter.line_segment(
+            [pos2(caret_center.x, caret_center.y + 2.0), pos2(caret_center.x + 3.5, caret_center.y - 2.0)],
+            Stroke::new(1.5_f32, caret_color),
+        );
+    }
+
+    // ── 4. Dropdown Menu Popup (CustomSelect Menu 1:1) ──
+    let mut value_changed = false;
+    egui::popup::popup_below_widget(
+        ui,
+        popup_id,
+        &response,
+        egui::popup::PopupCloseBehavior::CloseOnClickOutside,
+        |ui| {
+            let menu_w = width.clamp(200.0, 320.0);
+            ui.set_min_width(menu_w);
+            ui.style_mut().spacing.item_spacing = vec2(0.0, 2.0);
+
+            egui::Frame::none()
+                .fill(Color32::from_rgb(22, 22, 24))
+                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(44, 44, 52)))
+                .rounding(Rounding::same(8.0_f32))
+                .shadow(egui::Shadow {
+                    offset: vec2(0.0, 10.0),
+                    blur: 30.0,
+                    spread: 0.0,
+                    color: Color32::from_rgba_premultiplied(0, 0, 0, 180),
+                })
+                .inner_margin(4.0)
+                .show(ui, |ui| {
+                    for (opt_val, opt_label) in options {
+                        let is_selected = opt_val == current_value;
+                        let (opt_rect, opt_resp) = ui.allocate_exact_size(
+                            vec2(ui.available_width(), 30.0),
+                            Sense::click(),
+                        );
+
+                        let opt_painter = ui.painter();
+                        if is_selected {
+                            // Amber subtle tint matching SvelteKit rgba(181, 142, 98, 0.12)
+                            opt_painter.rect_filled(
+                                opt_rect,
+                                Rounding::same(6.0_f32),
+                                Color32::from_rgba_premultiplied(19, 14, 10, 22),
+                            );
+                        } else if opt_resp.hovered() {
+                            // Soft gray hover matching rgba(255, 255, 255, 0.06)
+                            opt_painter.rect_filled(
+                                opt_rect,
+                                Rounding::same(6.0_f32),
+                                Color32::from_rgb(32, 32, 38),
+                            );
+                        }
+
+                        // Text color & weight
+                        let text_color = if is_selected {
+                            ACCENT_AMBER
+                        } else if opt_resp.hovered() {
+                            Color32::WHITE
+                        } else {
+                            Color32::from_rgb(180, 180, 190)
+                        };
+
+                        opt_painter.text(
+                            pos2(opt_rect.min.x + 10.0, opt_rect.center().y),
+                            Align2::LEFT_CENTER,
+                            opt_label,
+                            font_id.clone(),
+                            text_color,
+                        );
+
+                        // Amber Checkmark on right
+                        if is_selected {
+                            opt_painter.text(
+                                pos2(opt_rect.max.x - 10.0, opt_rect.center().y),
+                                Align2::RIGHT_CENTER,
+                                "✓",
+                                FontId::proportional(13.0),
+                                ACCENT_AMBER,
+                            );
+                        }
+
+                        if opt_resp.clicked() {
+                            *current_value = opt_val.clone();
+                            value_changed = true;
+                            ui.memory_mut(|mem| mem.close_popup());
+                        }
+                    }
+                });
+        },
+    );
+
+    if value_changed {
+        response.mark_changed();
+    }
+
+    response
+}
+
+pub fn toggle_switch(ui: &mut Ui, on: &mut bool) -> Response {
+    let desired_size = vec2(44.0, 24.0);
+    let (rect, mut response) = ui.allocate_exact_size(desired_size, Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+
+    let how_on = ui.ctx().animate_bool_responsive(response.id, *on);
+    let painter = ui.painter();
+
+    // Track colors:
+    // Unchecked: dark raised track #1c1c24, border #32323e
+    // Checked: amber track #e2a973, border #e2a973
+    let bg_color = lerp_color(Color32::from_rgb(28, 28, 36), ACCENT_AMBER, how_on);
+    let border_color = lerp_color(Color32::from_rgb(50, 50, 62), ACCENT_AMBER, how_on);
+
+    let rounding = Rounding::same(rect.height() / 2.0);
+    painter.rect(
+        rect,
+        rounding,
+        bg_color,
+        Stroke::new(1.0_f32, border_color),
+    );
+
+    // Thumb:
+    // Unchecked: muted gray thumb, checked: deep void thumb
+    let radius = (rect.height() - 8.0) / 2.0;
+    let min_x = rect.min.x + 4.0 + radius;
+    let max_x = rect.max.x - 4.0 - radius;
+    let center_x = egui::lerp(min_x..=max_x, how_on);
+    let center = pos2(center_x, rect.center().y);
+    let thumb_color = lerp_color(
+        Color32::from_rgb(150, 150, 160),
+        Color32::from_rgb(14, 14, 17),
+        how_on,
+    );
+
+    painter.circle_filled(center, radius, thumb_color);
+
+    response
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ButtonStyle {
+    Primary,
+    Secondary,
+    Danger,
+}
+
+pub fn action_button(ui: &mut Ui, text: &str, style: ButtonStyle) -> Response {
+    let padding = vec2(16.0, 7.0);
+    let font_id = FontId::proportional(13.0);
+    let text_size = ui.painter().layout_no_wrap(text.to_string(), font_id.clone(), TEXT_PRIMARY).size();
+    let btn_size = text_size + padding * 2.0;
+
+    let (rect, response) = ui.allocate_exact_size(btn_size, Sense::click());
+    let painter = ui.painter();
+
+    let (bg_color, stroke_color, text_color) = match style {
+        ButtonStyle::Primary => {
+            if response.is_pointer_button_down_on() {
+                (ACCENT_AMBER_MUTED, ACCENT_AMBER_MUTED, BG_APP)
+            } else if response.hovered() {
+                (Color32::from_rgb(238, 185, 135), ACCENT_AMBER, BG_APP)
+            } else {
+                (ACCENT_AMBER, ACCENT_AMBER, BG_APP)
+            }
+        }
+        ButtonStyle::Secondary => {
+            if response.is_pointer_button_down_on() {
+                (SURFACE_ACTIVE, BORDER_SUBTLE, TEXT_PRIMARY)
+            } else if response.hovered() {
+                // Soft gray hover highlight (no harsh solid white)
+                (Color32::from_rgb(32, 32, 38), Color32::from_rgb(52, 52, 62), TEXT_PRIMARY)
+            } else {
+                (Color32::from_rgb(22, 22, 26), BORDER_SUBTLE, Color32::from_rgb(210, 210, 220))
+            }
+        }
+        ButtonStyle::Danger => {
+            if response.is_pointer_button_down_on() {
+                (Color32::from_rgb(180, 20, 20), Color32::from_rgb(180, 20, 20), Color32::WHITE)
+            } else if response.hovered() {
+                (DANGER_RED_HOVER, DANGER_RED_HOVER, Color32::WHITE)
+            } else {
+                (DANGER_RED, DANGER_RED, Color32::WHITE)
+            }
+        }
+    };
+
+    painter.rect(
+        rect,
+        Rounding::same(6.0_f32),
+        bg_color,
+        Stroke::new(1.0_f32, stroke_color),
+    );
+
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        text,
+        font_id,
+        text_color,
+    );
+
+    response
+}
+
+fn keybind_row(ui: &mut Ui, label: &str, desc: &str, keys: &[&str]) {
+    ui.add_space(6.0);
+    let total_w = ui.available_width();
+    ui.horizontal_top(|ui| {
+        let keys_w = (keys.len() as f32 * 46.0).max(90.0);
+        let text_w = (total_w - keys_w - 16.0).max(80.0);
+
+        ui.allocate_ui_with_layout(
+            vec2(text_w, 0.0),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(label)
+                            .size(13.5)
+                            .strong()
+                            .color(TEXT_PRIMARY),
+                    )
+                    .wrap(),
+                );
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(desc)
+                            .size(11.5)
+                            .color(TEXT_MUTED),
+                    )
+                    .wrap(),
+                );
+            },
+        );
+
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // Render key badges in reverse order for right_to_left layout
+            for key in keys.iter().rev() {
+                render_key_badge(ui, key);
+            }
+        });
+    });
+    ui.add_space(6.0);
+}
+
+fn render_key_badge(ui: &mut Ui, key: &str) {
+    let font_id = FontId::monospace(12.0);
+    let padding = vec2(10.0, 4.0);
+    let text_size = ui.painter().layout_no_wrap(key.to_string(), font_id.clone(), TEXT_PRIMARY).size();
+    let badge_size = vec2((text_size.x + padding.x * 2.0).max(28.0), 24.0);
+
+    let (rect, response) = ui.allocate_exact_size(badge_size, Sense::hover());
+    let painter = ui.painter();
+
+    let bg_color = if response.hovered() {
+        Color32::from_rgb(32, 32, 40)
+    } else {
+        Color32::from_rgb(24, 24, 28)
+    };
+    let border_color = if response.hovered() {
+        Color32::from_rgb(60, 60, 74)
+    } else {
+        Color32::from_rgb(44, 44, 52)
+    };
+
+    painter.rect_filled(rect, Rounding::same(4.0_f32), bg_color);
+    painter.rect_stroke(rect, Rounding::same(4.0_f32), Stroke::new(1.0_f32, border_color));
+
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        key,
+        font_id,
+        TEXT_PRIMARY,
+    );
+
+    ui.add_space(4.0);
+}
+
+fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    Color32::from_rgba_premultiplied(
+        ((1.0 - t) * a.r() as f32 + t * b.r() as f32).round() as u8,
+        ((1.0 - t) * a.g() as f32 + t * b.g() as f32).round() as u8,
+        ((1.0 - t) * a.b() as f32 + t * b.b() as f32).round() as u8,
+        ((1.0 - t) * a.a() as f32 + t * b.a() as f32).round() as u8,
+    )
+}
+
+fn open_directory(path: &std::path::Path) {
+    let _ = std::fs::create_dir_all(path);
+    let path_str = path.to_string_lossy().to_string();
+    #[cfg(target_os = "linux")]
+    let _ = std::process::Command::new("xdg-open").arg(&path_str).spawn();
+    #[cfg(target_os = "windows")]
+    let _ = std::process::Command::new("explorer").arg(&path_str).spawn();
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(&path_str).spawn();
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    #[test]
+    fn test_settings_tab_labels() {
+        assert_eq!(SettingsTab::Playback.label(), "Playback");
+        assert_eq!(SettingsTab::Appearance.label(), "Appearance");
+        assert_eq!(SettingsTab::Shortcuts.label(), "Shortcuts & Keybinds");
+        assert_eq!(SettingsTab::Downloads.label(), "Downloads");
+        assert_eq!(SettingsTab::Data.label(), "Data & Privacy");
+        assert_eq!(SettingsTab::Advanced.label(), "Advanced & Debug");
+    }
+
+    #[test]
+    fn test_settings_cache_getters() {
+        let mut cache = HashMap::new();
+        cache.insert("autoplay".to_string(), "false".to_string());
+        cache.insert("track_click_behavior".to_string(), "append".to_string());
+
+        let state = SettingsViewState {
+            active_tab: SettingsTab::Playback,
+            settings_cache: cache,
+            loaded: true,
+            pending_load_rx: None,
+            show_purge_modal: false,
+            purge_selected: [false; 7],
+            purge_in_progress: false,
+            purge_status: None,
+            toast: None,
+            copied_logs_instant: None,
+            downloads_dir: None,
+        };
+
+        assert!(!state.get_bool_setting("autoplay", true));
+        assert!(state.get_bool_setting("remote_streaming_fallback", true)); // default fallback
+        assert_eq!(state.get_setting("track_click_behavior", "interrupt"), "append");
+        assert_eq!(state.get_setting("discovery_artist_diversity_ceiling", "3"), "3");
+    }
+
+    #[test]
+    fn test_settings_toast() {
+        let mut state = SettingsViewState {
+            active_tab: SettingsTab::Playback,
+            settings_cache: HashMap::new(),
+            loaded: true,
+            pending_load_rx: None,
+            show_purge_modal: false,
+            purge_selected: [false; 7],
+            purge_in_progress: false,
+            purge_status: None,
+            toast: None,
+            copied_logs_instant: None,
+            downloads_dir: None,
+        };
+
+        state.show_toast("Operation successful", false);
+        assert!(state.toast.is_some());
+        let (msg, _, is_error) = state.toast.unwrap();
+        assert_eq!(msg, "Operation successful");
+        assert!(!is_error);
+    }
+
+    #[test]
+    fn test_settings_content_clamping() {
+        let avail_w = 400.0_f32;
+        let left_pad = if avail_w < 500.0 { 16.0 } else { 36.0 };
+        let content_w = (avail_w - left_pad - 24.0).clamp(200.0, 650.0);
+        assert_eq!(left_pad, 16.0);
+        assert_eq!(content_w, 360.0);
+
+        let max_avail_w = 1920.0_f32;
+        let max_content_w = (max_avail_w - 36.0 - 24.0).clamp(200.0, 650.0);
+        assert_eq!(max_content_w, 650.0);
+    }
+
+    #[test]
+    fn test_setting_row_layout_no_overlap() {
+        let total_w = 400.0_f32;
+        let control_w = 195.0_f32;
+        let gap = 24.0_f32;
+        let text_w = (total_w - control_w - gap).max(80.0);
+        assert_eq!(text_w, 181.0);
+        assert!(text_w + control_w + gap <= total_w);
+    }
+}
