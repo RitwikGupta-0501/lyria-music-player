@@ -1,4 +1,4 @@
-use egui::{vec2, Color32, FontId, Pos2, Rounding, Stroke, Ui};
+use egui::{vec2, Color32, CornerRadius, FontId, Pos2, Stroke, Ui};
 use crate::ui::theme::{ECHO_BORDER, ECHO_BORDER_MEDIUM, STATUS_SUCCESS, TEXT_MUTED, TEXT_PRIMARY};
 
 pub const SUCCESS_GREEN: Color32 = STATUS_SUCCESS;
@@ -20,9 +20,10 @@ impl StatusBadge {
         let painter = ui.painter();
         painter.rect(
             rect,
-            Rounding::same(10.0),
+            CornerRadius::same(10),
             bg_color,
             Stroke::NONE,
+            egui::StrokeKind::Inside,
         );
 
         let text_pos = Pos2::new(rect.min.x + padding.x, rect.center().y - galley.size().y / 2.0);

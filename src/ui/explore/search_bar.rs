@@ -15,7 +15,7 @@ pub fn render_discovery_search_bar(
     let available_w = ui.available_width();
     let (rect, _response) = ui.allocate_exact_size(vec2(available_w, bar_height), Sense::hover());
 
-    let is_focused = ui.memory(|m| m.has_focus(ui.id().with("discovery_search_input")));
+    let is_focused = ui.memory(|m| m.has_focus(ui.scope_id().with("discovery_search_input")));
     let bg_color = if is_focused {
         Color32::from_rgb(25, 25, 28)
     } else {
@@ -29,14 +29,14 @@ pub fn render_discovery_search_bar(
     };
 
     ui.painter().rect_filled(rect, 8.0, bg_color);
-    ui.painter().rect_stroke(rect, 8.0, Stroke::new(1.0_f32, border_color));
+    ui.painter().rect_stroke(rect, 8.0, Stroke::new(1.0_f32, border_color), egui::StrokeKind::Inside);
 
     let icon_size = 18.0_f32;
     let icon_rect = Rect::from_center_size(
         egui::pos2(rect.left() + 20.0, rect.center().y),
         vec2(icon_size, icon_size),
     );
-    paint_icon(ui.painter(), &icons.search, icon_rect, Color32::from_rgb(181, 142, 98));
+    paint_icon(ui.painter(), icons.search, icon_rect, Color32::from_rgb(181, 142, 98));
 
     // Right action buttons width (Clear + Refresh)
     let has_query = !explore_state.search_query.trim().is_empty();
@@ -50,10 +50,10 @@ pub fn render_discovery_search_bar(
     let prev_query = explore_state.search_query.clone();
 
     let edit = TextEdit::singleline(&mut explore_state.search_query)
-        .id(ui.id().with("discovery_search_input"))
+        .id(ui.scope_id().with("discovery_search_input"))
         .hint_text("Search songs, albums, artists, or providers...")
         .text_color(Color32::from_rgb(240, 240, 245))
-        .frame(false)
+        .frame(egui::Frame::NONE)
         .font(egui::FontId::proportional(14.0));
 
     let edit_resp = search_ui.add_sized(input_rect.size(), edit);
@@ -80,7 +80,7 @@ pub fn render_discovery_search_bar(
         egui::pos2(right_cursor_x, rect.center().y),
         vec2(28.0, 28.0),
     );
-    let refresh_resp = ui.interact(refresh_rect, ui.id().with("exp_refresh_btn"), Sense::click());
+    let refresh_resp = ui.interact(refresh_rect, ui.scope_id().with("exp_refresh_btn"), Sense::click());
     if refresh_resp.hovered() {
         ui.painter().circle_filled(refresh_rect.center(), 14.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18));
     }
@@ -91,7 +91,7 @@ pub fn render_discovery_search_bar(
     } else {
         Color32::from_rgba_unmultiplied(255, 255, 255, 160)
     };
-    paint_icon(ui.painter(), &icons.refresh, Rect::from_center_size(refresh_rect.center(), vec2(16.0, 16.0)), refresh_tint);
+    paint_icon(ui.painter(), icons.refresh, Rect::from_center_size(refresh_rect.center(), vec2(16.0, 16.0)), refresh_tint);
 
     if refresh_resp.clicked() {
         if has_query {
@@ -118,12 +118,12 @@ pub fn render_discovery_search_bar(
             egui::pos2(right_cursor_x, rect.center().y),
             vec2(28.0, 28.0),
         );
-        let clear_resp = ui.interact(clear_rect, ui.id().with("exp_clear_btn"), Sense::click());
+        let clear_resp = ui.interact(clear_rect, ui.scope_id().with("exp_clear_btn"), Sense::click());
         if clear_resp.hovered() {
             ui.painter().circle_filled(clear_rect.center(), 14.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18));
         }
         let clear_tint = if clear_resp.hovered() { Color32::from_rgb(181, 142, 98) } else { Color32::from_rgba_unmultiplied(255, 255, 255, 160) };
-        paint_icon(ui.painter(), &icons.close, Rect::from_center_size(clear_rect.center(), vec2(14.0, 14.0)), clear_tint);
+        paint_icon(ui.painter(), icons.close, Rect::from_center_size(clear_rect.center(), vec2(14.0, 14.0)), clear_tint);
 
         if clear_resp.clicked() {
             explore_state.search_query.clear();

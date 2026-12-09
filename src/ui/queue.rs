@@ -72,7 +72,7 @@ pub fn render_queue_view(ui: &mut Ui, state: &AppState) {
             .show(ui, |ui| {
                 for (row_idx, track) in tracks.iter().enumerate() {
                     let is_current = current_instance_id.as_deref() == Some(&track.instance_id);
-                    let _row_id = Id::new("queue_row").with(row_idx);
+                    let _row_id = Id::unique("queue_row").with(row_idx);
 
                     let (rect, row_resp) = ui.allocate_exact_size(
                         vec2(ui.available_width(), row_height),
@@ -122,7 +122,7 @@ pub fn render_queue_view(ui: &mut Ui, state: &AppState) {
                         };
 
                         let inner_rect = rect.shrink2(vec2(6.0, 2.0));
-                        ui.painter().rect(inner_rect, 4.0, bg_color, border_stroke);
+                        ui.painter().rect(inner_rect, 4.0, bg_color, border_stroke, egui::StrokeKind::Inside);
 
                         // Drag handle glyph (⋮⋮)
                         ui.painter().text(
@@ -181,7 +181,7 @@ pub fn render_queue_view(ui: &mut Ui, state: &AppState) {
                             pos2(inner_rect.right() - 65.0, inner_rect.top() + 6.0),
                             vec2(55.0, 22.0),
                         );
-                        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(action_rect), |ui| {
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(action_rect), |ui| {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
                                 if !is_current && ui.small_button(RichText::new("▶").size(10.0).color(ACCENT_AMBER)).clicked() {

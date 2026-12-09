@@ -13,7 +13,7 @@
 //!
 //! Sizes map to `Sm` (font 11.5, pad 10×5) and `Md` (font 14, pad 14×7).
 
-use egui::{vec2, Color32, FontId, Pos2, Rounding, Sense, Stroke, Ui};
+use egui::{vec2, Color32, CornerRadius, FontId, Pos2, Sense, Stroke, Ui};
 
 use crate::ui::theme::{ACCENT_AMBER, ACCENT_AMBER_TINT_10, TEXT_MUTED};
 
@@ -44,8 +44,8 @@ impl TabBarSize {
         }
     }
 
-    fn rounding(self) -> f32 {
-        8.0
+    fn corner_radius(self) -> u8 {
+        8
     }
 }
 
@@ -165,7 +165,7 @@ fn render_pill(ui: &mut Ui, label: &str, is_active: bool, size: TabBarSize) -> b
     };
 
     let painter = ui.painter();
-    painter.rect(rect, Rounding::same(size.rounding()), bg_color, Stroke::NONE);
+    painter.rect(rect, CornerRadius::same(size.corner_radius()), bg_color, Stroke::NONE, egui::StrokeKind::Inside);
 
     // Vertically centre the text inside the pill.
     let text_pos = Pos2::new(

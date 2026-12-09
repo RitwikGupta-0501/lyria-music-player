@@ -1,7 +1,6 @@
 use std::collections::HashSet;
-use std::path::PathBuf;
 use egui::{
-    emath::lerp, pos2, vec2, Align2, Color32, FontId, Id, Pos2, Rect, Sense, Stroke,
+    emath::lerp, pos2, vec2, Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, Sense, Stroke,
     TextureHandle, TextureOptions,
 };
 use lofty::file::TaggedFileExt;
@@ -28,58 +27,57 @@ pub fn format_playback_time(cur_secs: f64, dur_secs: f64) -> String {
 
 // ── Phosphor Vector Icons Loaded from 96x96 RGBA PNGs ──
 
+#[derive(Clone, Copy)]
 pub struct PlayerBarIcons {
-    pub play: TextureHandle,
-    pub pause: TextureHandle,
-    pub skip_back: TextureHandle,
-    pub skip_forward: TextureHandle,
-    pub shuffle: TextureHandle,
-    pub repeat: TextureHandle,
-    pub repeat_once: TextureHandle,
-    pub speaker_high: TextureHandle,
-    pub speaker_x: TextureHandle,
-    pub corners_out: TextureHandle,
-    pub corners_in: TextureHandle,
-    pub microphone_bold: TextureHandle,
-    pub microphone_fill: TextureHandle,
-    pub list_numbers: TextureHandle,
-    pub heart_bold: TextureHandle,
-    pub heart_fill: TextureHandle,
-    pub download: TextureHandle,
-    pub check_circle: TextureHandle,
+    pub play: &'static str,
+    pub pause: &'static str,
+    pub skip_back: &'static str,
+    pub skip_forward: &'static str,
+    pub shuffle: &'static str,
+    pub repeat: &'static str,
+    pub repeat_once: &'static str,
+    pub speaker_high: &'static str,
+    pub speaker_x: &'static str,
+    pub corners_out: &'static str,
+    pub corners_in: &'static str,
+    pub microphone_bold: &'static str,
+    pub microphone_fill: &'static str,
+    pub list_numbers: &'static str,
+    pub heart_bold: &'static str,
+    pub heart_fill: &'static str,
+    pub download: &'static str,
+    pub check_circle: &'static str,
 }
 
-impl PlayerBarIcons {
-    pub fn new(ctx: &egui::Context) -> Self {
+impl Default for PlayerBarIcons {
+    fn default() -> Self {
         Self {
-            play: load_tex(ctx, "pb_play", include_bytes!("../../assets/icons/player/play_fill.png")),
-            pause: load_tex(ctx, "pb_pause", include_bytes!("../../assets/icons/player/pause_fill.png")),
-            skip_back: load_tex(ctx, "pb_skip_back", include_bytes!("../../assets/icons/player/skip_back_fill.png")),
-            skip_forward: load_tex(ctx, "pb_skip_forward", include_bytes!("../../assets/icons/player/skip_forward_fill.png")),
-            shuffle: load_tex(ctx, "pb_shuffle", include_bytes!("../../assets/icons/player/shuffle_bold.png")),
-            repeat: load_tex(ctx, "pb_repeat", include_bytes!("../../assets/icons/player/repeat_bold.png")),
-            repeat_once: load_tex(ctx, "pb_repeat_once", include_bytes!("../../assets/icons/player/repeat_once_bold.png")),
-            speaker_high: load_tex(ctx, "pb_speaker_high", include_bytes!("../../assets/icons/player/speaker_high_bold.png")),
-            speaker_x: load_tex(ctx, "pb_speaker_x", include_bytes!("../../assets/icons/player/speaker_x_bold.png")),
-            corners_out: load_tex(ctx, "pb_corners_out", include_bytes!("../../assets/icons/player/corners_out_bold.png")),
-            corners_in: load_tex(ctx, "pb_corners_in", include_bytes!("../../assets/icons/player/corners_in_bold.png")),
-            microphone_bold: load_tex(ctx, "pb_mic_bold", include_bytes!("../../assets/icons/player/microphone_stage_bold.png")),
-            microphone_fill: load_tex(ctx, "pb_mic_fill", include_bytes!("../../assets/icons/player/microphone_stage_fill.png")),
-            list_numbers: load_tex(ctx, "pb_list_numbers", include_bytes!("../../assets/icons/player/list_numbers_bold.png")),
-            heart_bold: load_tex(ctx, "pb_heart_bold", include_bytes!("../../assets/icons/player/heart_bold.png")),
-            heart_fill: load_tex(ctx, "pb_heart_fill", include_bytes!("../../assets/icons/player/heart_fill.png")),
-            download: load_tex(ctx, "pb_download", include_bytes!("../../assets/icons/player/download_simple_bold.png")),
-            check_circle: load_tex(ctx, "pb_check_circle", include_bytes!("../../assets/icons/player/check_circle_fill.png")),
+            play: egui_phosphor::regular::PLAY,
+            pause: egui_phosphor::regular::PAUSE,
+            skip_back: egui_phosphor::regular::SKIP_BACK,
+            skip_forward: egui_phosphor::regular::SKIP_FORWARD,
+            shuffle: egui_phosphor::regular::SHUFFLE,
+            repeat: egui_phosphor::regular::REPEAT,
+            repeat_once: egui_phosphor::regular::REPEAT_ONCE,
+            speaker_high: egui_phosphor::regular::SPEAKER_HIGH,
+            speaker_x: egui_phosphor::regular::SPEAKER_X,
+            corners_out: egui_phosphor::regular::CORNERS_OUT,
+            corners_in: egui_phosphor::regular::CORNERS_IN,
+            microphone_bold: egui_phosphor::regular::MICROPHONE_STAGE,
+            microphone_fill: egui_phosphor::regular::MICROPHONE_STAGE,
+            list_numbers: egui_phosphor::regular::LIST_NUMBERS,
+            heart_bold: egui_phosphor::regular::HEART,
+            heart_fill: egui_phosphor::regular::HEART,
+            download: egui_phosphor::regular::DOWNLOAD_SIMPLE,
+            check_circle: egui_phosphor::regular::CHECK_CIRCLE,
         }
     }
 }
 
-fn load_tex(ctx: &egui::Context, name: &str, bytes: &[u8]) -> TextureHandle {
-    let img = image::load_from_memory(bytes).expect("Valid embedded PNG icon").to_rgba8();
-    let (w, h) = img.dimensions();
-    let pixels = img.into_raw();
-    let color_img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &pixels);
-    ctx.load_texture(name, color_img, TextureOptions::LINEAR)
+impl PlayerBarIcons {
+    pub fn new(_ctx: &egui::Context) -> Self {
+        Self::default()
+    }
 }
 
 // ── Artwork Cache ──
@@ -371,13 +369,13 @@ impl<'a> PlayerBar<'a> {
 
         // Fluid Width Animation: 340px idle → 720px active (cubic easing)
         let expand_anim = ctx.animate_bool_with_time_and_easing(
-            Id::new("player_pill_expand"),
+            Id::unique("player_pill_expand"),
             has_track,
             0.45,
             egui::emath::easing::cubic_out,
         );
 
-        let screen_rect = ctx.screen_rect();
+        let screen_rect = ctx.viewport_rect();
         let available_w = screen_rect.width() - self.sidebar_width;
         let center_x = self.sidebar_width + available_w / 2.0;
         let bottom_y = screen_rect.bottom() - 32.0; // 32px (2rem) above window bottom
@@ -392,12 +390,12 @@ impl<'a> PlayerBar<'a> {
         let is_glassy = self.is_glassy.unwrap_or_else(|| super::glass::is_ambient_glass_enabled(ctx));
 
         // 1. Unified Foreground Layer Painter (Deep shadows + Liquid Glass Capsule)
-        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::new("player_pill_layer")));
+        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("player_pill_layer")));
         let pill_style = GlassStyle::player_pill(is_glassy, has_track, is_playing);
         paint_glass_surface(&painter, pill_rect, &pill_style);
 
         // 2. Interactive Area for Capsule Controls
-        egui::Area::new(Id::new("player_pill_area"))
+        egui::Area::new(Id::unique("player_pill_area"))
             .order(egui::Order::Foreground)
             .fixed_pos(pill_rect.min)
             .show(ctx, |ui| {
@@ -416,10 +414,10 @@ impl<'a> PlayerBar<'a> {
                         pos2(pill_rect.right() - seek_track_inset, pill_rect.top() + 10.0),
                     );
 
-                    let seek_resp = ui.interact(seek_hitbox, ui.id().with("top_seek"), Sense::click_and_drag());
+                    let seek_resp = ui.interact(seek_hitbox, ui.scope_id().with("top_seek"), Sense::click_and_drag());
                     let is_seek_active = seek_resp.hovered() || seek_resp.dragged() || seekbar_state.is_scrubbing;
                     let seek_hover_anim = ctx.animate_bool_with_time_and_easing(
-                        ui.id().with("seek_anim"),
+                        ui.scope_id().with("seek_anim"),
                         is_seek_active,
                         0.2,
                         egui::emath::easing::cubic_out,
@@ -524,7 +522,7 @@ impl<'a> PlayerBar<'a> {
 
                         let font = FontId::proportional(11.0);
                         let text_color = Color32::from_rgb(255, 235, 205);
-                        let galley = ctx.fonts(|f| f.layout_no_wrap(tip_text, font.clone(), text_color));
+                        let galley = ui.painter().layout_no_wrap(tip_text, font.clone(), text_color);
 
                         let text_w = galley.size().x;
                         let tip_pad_x = 10.0_f32;
@@ -538,18 +536,19 @@ impl<'a> PlayerBar<'a> {
                         let tip_center_y = pill_rect.top() + 21.0;
                         let tip_rect = Rect::from_center_size(pos2(tip_center_x, tip_center_y), vec2(tip_w, tip_h));
 
-                        let tip_painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::new("seek_hover_tip")));
+                        let tip_painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::unique("seek_hover_tip")));
 
                         // Drop shadow
                         let tip_shadow = tip_rect.translate(vec2(0.0, 2.0));
-                        tip_painter.rect_filled(tip_shadow, 6.0, Color32::from_rgba_unmultiplied(0, 0, 0, 130));
+                        tip_painter.rect_filled(tip_shadow, CornerRadius::same(6), Color32::from_rgba_unmultiplied(0, 0, 0, 130));
 
                         // Background & amber border
-                        tip_painter.rect_filled(tip_rect, 6.0, Color32::from_rgba_unmultiplied(16, 16, 20, 250));
+                        tip_painter.rect_filled(tip_rect, CornerRadius::same(6), Color32::from_rgba_unmultiplied(16, 16, 20, 250));
                         tip_painter.rect_stroke(
                             tip_rect,
-                            6.0,
+                            CornerRadius::same(6),
                             Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(245, 203, 153, 180)),
+                            egui::StrokeKind::Inside,
                         );
 
                         // Upward pointer notch pointing to cursor on rail
@@ -582,7 +581,7 @@ impl<'a> PlayerBar<'a> {
                         // Album Artwork
                         let art_rect = Rect::from_center_size(pos2(flank_left + 22.0, pill_rect.center().y), vec2(44.0, 44.0));
                         painter.rect_filled(art_rect, 8.0, Color32::from_rgba_unmultiplied(24, 24, 30, flank_alpha));
-                        painter.rect_stroke(art_rect, 8.0, Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, (flank_alpha as f32 * 0.12) as u8)));
+                        painter.rect_stroke(art_rect, 8.0, Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, (flank_alpha as f32 * 0.12) as u8)), egui::StrokeKind::Inside);
 
                         if let Some(tex) = self.cover_texture {
                             let tint = if is_playing {
@@ -600,7 +599,7 @@ impl<'a> PlayerBar<'a> {
                             // Sleek disc placeholder icon
                             paint_icon(
                                 &painter,
-                                &icons.repeat,
+                                icons.repeat,
                                 Rect::from_center_size(art_rect.center(), vec2(18.0, 18.0)),
                                 if is_playing {
                                     Color32::from_rgba_unmultiplied(240, 240, 245, (flank_alpha as f32 * 0.75) as u8)
@@ -652,26 +651,28 @@ impl<'a> PlayerBar<'a> {
 
                         // Micro Like Button (26x26 circular)
                         let like_rect = Rect::from_center_size(pos2(buttons_x + 13.0, row1_y), vec2(26.0, 26.0));
-                        let like_resp = ui.interact(like_rect, ui.id().with("like_btn"), Sense::click());
+                        let like_resp = ui.interact(like_rect, ui.scope_id().with("like_btn"), Sense::click());
                         if like_resp.clicked() {
                             response.like_clicked = true;
                         }
 
-                        let (like_tex, like_color, like_size) = if self.is_liked {
+                        let (like_tex, like_color, like_size, is_like_fill) = if self.is_liked {
                             (
-                                &icons.heart_fill,
+                                icons.heart_fill,
                                 Color32::from_rgba_unmultiplied(255, 210, 133, flank_alpha),
                                 vec2(18.0, 18.0),
+                                true,
                             )
                         } else if like_resp.hovered() {
                             (
-                                &icons.heart_bold,
+                                icons.heart_bold,
                                 Color32::WHITE,
                                 vec2(18.0, 18.0),
+                                false,
                             )
                         } else {
                             (
-                                &icons.heart_bold,
+                                icons.heart_bold,
                                 Color32::from_rgba_unmultiplied(
                                     255,
                                     255,
@@ -679,18 +680,28 @@ impl<'a> PlayerBar<'a> {
                                     (flank_alpha as f32 * (ctrl_alpha as f32 / 255.0) * 0.75) as u8,
                                 ),
                                 vec2(17.0, 17.0),
+                                false,
                             )
                         };
-                        paint_icon(
-                            &painter,
-                            like_tex,
-                            Rect::from_center_size(like_rect.center(), like_size),
-                            like_color,
-                        );
+                        if is_like_fill {
+                            paint_icon_fill(
+                                &painter,
+                                like_tex,
+                                Rect::from_center_size(like_rect.center(), like_size),
+                                like_color,
+                            );
+                        } else {
+                            paint_icon(
+                                &painter,
+                                like_tex,
+                                Rect::from_center_size(like_rect.center(), like_size),
+                                like_color,
+                            );
+                        }
 
                         // Micro Download Indicator / Button (26x26 circular)
                         let dl_rect = Rect::from_center_size(pos2(buttons_x + 43.0, row1_y), vec2(26.0, 26.0));
-                        let dl_resp = ui.interact(dl_rect, ui.id().with("dl_btn"), Sense::click());
+                        let dl_resp = ui.interact(dl_rect, ui.scope_id().with("dl_btn"), Sense::click());
                         if dl_resp.clicked() {
                             response.download_clicked = true;
                         }
@@ -717,11 +728,11 @@ impl<'a> PlayerBar<'a> {
                         }
 
                         let (dl_tex, dl_color, dl_icon_size) = if self.is_downloaded {
-                            (&icons.check_circle, Color32::from_rgba_unmultiplied(52, 211, 153, flank_alpha), vec2(20.0, 20.0))
+                            (icons.check_circle, Color32::from_rgba_unmultiplied(52, 211, 153, flank_alpha), vec2(20.0, 20.0))
                         } else if dl_resp.hovered() {
-                            (&icons.download, Color32::WHITE, vec2(14.0, 14.0))
+                            (icons.download, Color32::WHITE, vec2(14.0, 14.0))
                         } else {
-                            (&icons.download, Color32::from_rgba_unmultiplied(255, 255, 255, (flank_alpha as f32 * (ctrl_alpha as f32 / 255.0)) as u8), vec2(14.0, 14.0))
+                            (icons.download, Color32::from_rgba_unmultiplied(255, 255, 255, (flank_alpha as f32 * (ctrl_alpha as f32 / 255.0)) as u8), vec2(14.0, 14.0))
                         };
                         paint_icon(&painter, dl_tex, Rect::from_center_size(dl_rect.center(), dl_icon_size), dl_color);
 
@@ -749,7 +760,7 @@ impl<'a> PlayerBar<'a> {
 
                 // Button 1: Shuffle
                 let shuffle_rect = Rect::from_center_size(pos2(center_x - 86.0, center_y), vec2(34.0, 34.0));
-                let shuffle_resp = ui.interact(shuffle_rect, ui.id().with("pb_shuffle"), Sense::click());
+                let shuffle_resp = ui.interact(shuffle_rect, ui.scope_id().with("pb_shuffle"), Sense::click());
                 if shuffle_resp.clicked() {
                     response.shuffle_clicked = true;
                 }
@@ -761,14 +772,14 @@ impl<'a> PlayerBar<'a> {
                 } else {
                     Color32::from_rgba_unmultiplied(255, 255, 255, ctrl_alpha)
                 };
-                paint_icon(&painter, &icons.shuffle, Rect::from_center_size(shuffle_rect.center(), vec2(17.5, 17.5)), shuffle_tint);
+                paint_icon(&painter, icons.shuffle, Rect::from_center_size(shuffle_rect.center(), vec2(17.5, 17.5)), shuffle_tint);
                 if self.shuffle_enabled {
                     painter.circle_filled(pos2(shuffle_rect.center().x, shuffle_rect.bottom() - 4.0), 2.0, Color32::from_rgb(245, 203, 153));
                 }
 
                 // Button 2: Skip Previous
                 let prev_rect = Rect::from_center_size(pos2(center_x - 46.0, center_y), vec2(34.0, 34.0));
-                let prev_resp = ui.interact(prev_rect, ui.id().with("pb_prev"), Sense::click());
+                let prev_resp = ui.interact(prev_rect, ui.scope_id().with("pb_prev"), Sense::click());
                 if prev_resp.clicked() {
                     response.prev_clicked = true;
                 }
@@ -778,11 +789,11 @@ impl<'a> PlayerBar<'a> {
                 } else {
                     Color32::from_rgba_unmultiplied(255, 255, 255, ctrl_alpha)
                 };
-                paint_icon(&painter, &icons.skip_back, Rect::from_center_size(prev_rect.center(), vec2(21.0, 21.0)), prev_tint);
+                paint_icon(&painter, icons.skip_back, Rect::from_center_size(prev_rect.center(), vec2(21.0, 21.0)), prev_tint);
 
                 // Button 3: Large Prominent Play/Pause Button (44x44 circular) with press squish & spring bounce
                 let play_btn_rect = Rect::from_center_size(pos2(center_x, center_y), vec2(44.0, 44.0));
-                let play_resp = ui.interact(play_btn_rect, ui.id().with("pb_play_pause"), Sense::click());
+                let play_resp = ui.interact(play_btn_rect, ui.scope_id().with("pb_play_pause"), Sense::click());
                 if play_resp.clicked() && has_track {
                     bar_state.last_play_click = Some(std::time::Instant::now());
                     response.play_pause_clicked = true;
@@ -814,13 +825,13 @@ impl<'a> PlayerBar<'a> {
                 let icon_dim = 21.5_f32 * total_scale;
 
                 let (play_top_color, play_bottom_color, play_icon_tex) = if !has_track {
-                    (PLAYER_PLAY_BTN_IDLE_TOP, PLAYER_PLAY_BTN_IDLE_BOTTOM, &icons.play)
+                    (PLAYER_PLAY_BTN_IDLE_TOP, PLAYER_PLAY_BTN_IDLE_BOTTOM, icons.play)
                 } else if is_playing {
                     // SvelteKit pill-accent-bg playing: linear-gradient(180deg, #f5cb99 0%, #b58e62 100%)
-                    (PLAYER_PLAY_BTN_PLAYING_TOP, PLAYER_PLAY_BTN_PLAYING_BOTTOM, &icons.pause)
+                    (PLAYER_PLAY_BTN_PLAYING_TOP, PLAYER_PLAY_BTN_PLAYING_BOTTOM, icons.pause)
                 } else {
                     // SvelteKit pill-accent-bg paused: linear-gradient(180deg, #a88258 0%, #6e5232 100%)
-                    (PLAYER_PLAY_BTN_PAUSED_TOP, PLAYER_PLAY_BTN_PAUSED_BOTTOM, &icons.play)
+                    (PLAYER_PLAY_BTN_PAUSED_TOP, PLAYER_PLAY_BTN_PAUSED_BOTTOM, icons.play)
                 };
 
                 // Expanding ripple wave on click
@@ -856,7 +867,7 @@ impl<'a> PlayerBar<'a> {
 
                 // Button 4: Skip Next
                 let next_rect = Rect::from_center_size(pos2(center_x + 46.0, center_y), vec2(34.0, 34.0));
-                let next_resp = ui.interact(next_rect, ui.id().with("pb_next"), Sense::click());
+                let next_resp = ui.interact(next_rect, ui.scope_id().with("pb_next"), Sense::click());
                 if next_resp.clicked() {
                     response.next_clicked = true;
                 }
@@ -866,11 +877,11 @@ impl<'a> PlayerBar<'a> {
                 } else {
                     Color32::from_rgba_unmultiplied(255, 255, 255, ctrl_alpha)
                 };
-                paint_icon(&painter, &icons.skip_forward, Rect::from_center_size(next_rect.center(), vec2(21.0, 21.0)), next_tint);
+                paint_icon(&painter, icons.skip_forward, Rect::from_center_size(next_rect.center(), vec2(21.0, 21.0)), next_tint);
 
                 // Button 5: Repeat Mode Cycle (Off -> All -> One)
                 let repeat_rect = Rect::from_center_size(pos2(center_x + 86.0, center_y), vec2(34.0, 34.0));
-                let repeat_resp = ui.interact(repeat_rect, ui.id().with("pb_repeat"), Sense::click());
+                let repeat_resp = ui.interact(repeat_rect, ui.scope_id().with("pb_repeat"), Sense::click());
                 if repeat_resp.clicked() {
                     response.repeat_clicked = true;
                 }
@@ -884,7 +895,7 @@ impl<'a> PlayerBar<'a> {
                 } else {
                     Color32::from_rgba_unmultiplied(255, 255, 255, ctrl_alpha)
                 };
-                let repeat_tex = if self.repeat_mode == RepeatMode::One { &icons.repeat_once } else { &icons.repeat };
+                let repeat_tex = if self.repeat_mode == RepeatMode::One { icons.repeat_once } else { icons.repeat };
                 paint_icon(&painter, repeat_tex, Rect::from_center_size(repeat_rect.center(), vec2(17.5, 17.5)), repeat_tint);
                 if is_repeat_active {
                     painter.circle_filled(pos2(repeat_rect.center().x, repeat_rect.bottom() - 4.0), 2.0, Color32::from_rgb(245, 203, 153));
@@ -906,7 +917,7 @@ impl<'a> PlayerBar<'a> {
                         let vol_group_left = right_end - vol_total_w;
                         let vol_icon_rect = Rect::from_center_size(pos2(vol_group_left + vol_icon_w / 2.0, center_y), vec2(vol_icon_w, vol_icon_w));
 
-                        let mute_resp = ui.interact(vol_icon_rect, ui.id().with("vol_mute_btn"), Sense::click());
+                        let mute_resp = ui.interact(vol_icon_rect, ui.scope_id().with("vol_mute_btn"), Sense::click());
                         if mute_resp.clicked() {
                             response.mute_toggled = true;
                         }
@@ -916,14 +927,14 @@ impl<'a> PlayerBar<'a> {
                         } else {
                             Color32::from_rgba_unmultiplied(255, 255, 255, (flank_alpha as f32 * (ctrl_alpha as f32 / 255.0)) as u8)
                         };
-                        let vol_tex = if self.is_muted || self.volume <= 0.001 { &icons.speaker_x } else { &icons.speaker_high };
+                        let vol_tex = if self.is_muted || self.volume <= 0.001 { icons.speaker_x } else { icons.speaker_high };
                         paint_icon(&painter, vol_tex, Rect::from_center_size(vol_icon_rect.center(), vec2(16.0, 16.0)), vol_icon_tint);
 
                         // Slider Rail
                         let rail_x = vol_icon_rect.right() + vol_spacing;
                         let rail_rect = Rect::from_min_size(pos2(rail_x, center_y - 1.0), vec2(vol_slider_w, 2.0));
                         let vol_rect = Rect::from_min_size(pos2(rail_x, center_y - 10.0), vec2(vol_slider_w, 20.0));
-                        let vol_resp = ui.interact(vol_rect, ui.id().with("vol_slider"), Sense::click_and_drag());
+                        let vol_resp = ui.interact(vol_rect, ui.scope_id().with("vol_slider"), Sense::click_and_drag());
 
                         bar_state.volume_scrubbing = vol_resp.dragged();
 
@@ -944,7 +955,7 @@ impl<'a> PlayerBar<'a> {
                         painter.rect_filled(fill_rect, 1.0, vol_fill_color);
 
                         // Slider thumb on hover
-                        let vol_thumb_anim = ctx.animate_bool_with_time_and_easing(ui.id().with("vol_thumb_anim"), is_vol_hovered, 0.2, egui::emath::easing::cubic_out);
+                        let vol_thumb_anim = ctx.animate_bool_with_time_and_easing(ui.scope_id().with("vol_thumb_anim"), is_vol_hovered, 0.2, egui::emath::easing::cubic_out);
                         if vol_thumb_anim > 0.05 {
                             let thumb_x = rail_rect.left() + vol_slider_w * cur_vol;
                             let thumb_center = pos2(thumb_x, center_y);
@@ -971,7 +982,7 @@ impl<'a> PlayerBar<'a> {
                         // Queue Button
                         let is_queue_active = self.is_queue_active;
                         let queue_rect = Rect::from_center_size(pos2(queue_center_x, center_y), vec2(34.0, 34.0));
-                        let queue_resp = ui.interact(queue_rect, ui.id().with("pb_queue"), Sense::click());
+                        let queue_resp = ui.interact(queue_rect, ui.scope_id().with("pb_queue"), Sense::click());
                         if queue_resp.clicked() {
                             response.queue_clicked = true;
                         }
@@ -983,7 +994,7 @@ impl<'a> PlayerBar<'a> {
                         } else {
                             Color32::from_rgba_unmultiplied(255, 255, 255, (flank_alpha as f32 * (ctrl_alpha as f32 / 255.0)) as u8)
                         };
-                        paint_icon(&painter, &icons.list_numbers, Rect::from_center_size(queue_rect.center(), vec2(17.5, 17.5)), queue_tint);
+                        paint_icon(&painter, icons.list_numbers, Rect::from_center_size(queue_rect.center(), vec2(17.5, 17.5)), queue_tint);
                         if self.queue_len > 0 && !is_queue_active {
                             painter.text(
                                 pos2(queue_rect.right() - 4.0, queue_rect.top() + 4.0),
@@ -996,7 +1007,7 @@ impl<'a> PlayerBar<'a> {
 
                         // Lyrics Button
                         let lyrics_rect = Rect::from_center_size(pos2(lyrics_center_x, center_y), vec2(34.0, 34.0));
-                        let lyrics_resp = ui.interact(lyrics_rect, ui.id().with("pb_lyrics"), Sense::click());
+                        let lyrics_resp = ui.interact(lyrics_rect, ui.scope_id().with("pb_lyrics"), Sense::click());
                         if lyrics_resp.clicked() {
                             response.lyrics_toggled = true;
                         }
@@ -1008,12 +1019,16 @@ impl<'a> PlayerBar<'a> {
                         } else {
                             Color32::from_rgba_unmultiplied(255, 255, 255, (flank_alpha as f32 * (ctrl_alpha as f32 / 255.0)) as u8)
                         };
-                        let lyrics_tex = if self.is_lyrics_active { &icons.microphone_fill } else { &icons.microphone_bold };
-                        paint_icon(&painter, lyrics_tex, Rect::from_center_size(lyrics_rect.center(), vec2(17.5, 17.5)), lyrics_tint);
+                        let (lyrics_tex, is_lyrics_fill) = if self.is_lyrics_active { (icons.microphone_fill, true) } else { (icons.microphone_bold, false) };
+                        if is_lyrics_fill {
+                            paint_icon_fill(&painter, lyrics_tex, Rect::from_center_size(lyrics_rect.center(), vec2(17.5, 17.5)), lyrics_tint);
+                        } else {
+                            paint_icon(&painter, lyrics_tex, Rect::from_center_size(lyrics_rect.center(), vec2(17.5, 17.5)), lyrics_tint);
+                        }
 
                         // Fullscreen Button
                         let fs_rect = Rect::from_center_size(pos2(fs_center_x, center_y), vec2(34.0, 34.0));
-                        let fs_resp = ui.interact(fs_rect, ui.id().with("pb_fullscreen"), Sense::click());
+                        let fs_resp = ui.interact(fs_rect, ui.scope_id().with("pb_fullscreen"), Sense::click());
                         if fs_resp.clicked() {
                             response.fullscreen_toggled = true;
                         }
@@ -1023,7 +1038,7 @@ impl<'a> PlayerBar<'a> {
                         } else {
                             Color32::from_rgba_unmultiplied(255, 255, 255, (flank_alpha as f32 * (ctrl_alpha as f32 / 255.0)) as u8)
                         };
-                        paint_icon(&painter, &icons.corners_out, Rect::from_center_size(fs_rect.center(), vec2(17.5, 17.5)), fs_tint);
+                        paint_icon(&painter, icons.corners_out, Rect::from_center_size(fs_rect.center(), vec2(17.5, 17.5)), fs_tint);
                     }
                 }
             });
@@ -1086,13 +1101,13 @@ impl<'a> FullscreenOverlay<'a> {
 
     pub fn show(self, ctx: &egui::Context) -> FullscreenOverlayResponse {
         let mut response = FullscreenOverlayResponse::default();
-        let screen = ctx.screen_rect();
-        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::new("fullscreen_player_overlay")));
+        let screen = ctx.viewport_rect();
+        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::unique("fullscreen_player_overlay")));
 
         // Dimmed background
-        painter.rect_filled(screen, 0.0, Color32::from_rgba_unmultiplied(9, 10, 13, 250));
+        painter.rect_filled(screen, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(9, 10, 13, 250));
 
-        egui::Area::new(Id::new("fullscreen_playback_overlay_area"))
+        egui::Area::new(Id::unique("fullscreen_playback_overlay_area"))
             .order(egui::Order::Tooltip)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
@@ -1101,18 +1116,18 @@ impl<'a> FullscreenOverlay<'a> {
 
                 // Exit Button in Top-Right
                 let exit_rect = Rect::from_center_size(pos2(screen.right() - 48.0, screen.top() + 48.0), vec2(40.0, 40.0));
-                let exit_resp = ui.interact(exit_rect, ui.id().with("exit_fs_btn"), Sense::click());
+                let exit_resp = ui.interact(exit_rect, ui.scope_id().with("exit_fs_btn"), Sense::click());
                 if exit_resp.clicked() || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                     response.close_clicked = true;
                 }
                 paint_ctrl_btn(&painter, exit_rect, exit_resp.hovered());
-                paint_icon(&painter, &self.icons.corners_in, Rect::from_center_size(exit_rect.center(), vec2(20.0, 20.0)), Color32::WHITE);
+                paint_icon(&painter, self.icons.corners_in, Rect::from_center_size(exit_rect.center(), vec2(20.0, 20.0)), Color32::WHITE);
 
                 // Center Artwork (240x240)
                 let center_x = screen.center().x;
                 let art_rect = Rect::from_center_size(pos2(center_x, screen.center().y - 80.0), vec2(240.0, 240.0));
                 painter.rect_filled(art_rect, 20.0, Color32::from_rgb(26, 26, 32));
-                painter.rect_stroke(art_rect, 20.0, Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 30)));
+                painter.rect_stroke(art_rect, 20.0, Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 30)), egui::StrokeKind::Inside);
 
                 if let Some(tex) = self.cover_texture {
                     painter.image(
@@ -1147,16 +1162,16 @@ impl<'a> FullscreenOverlay<'a> {
 
                 // Previous
                 let prev_rect = Rect::from_center_size(pos2(center_x - 60.0, controls_y), vec2(40.0, 40.0));
-                let prev_resp = ui.interact(prev_rect, ui.id().with("fs_prev"), Sense::click());
+                let prev_resp = ui.interact(prev_rect, ui.scope_id().with("fs_prev"), Sense::click());
                 if prev_resp.clicked() {
                     response.prev_clicked = true;
                 }
                 paint_ctrl_btn(&painter, prev_rect, prev_resp.hovered());
-                paint_icon(&painter, &self.icons.skip_back, Rect::from_center_size(prev_rect.center(), vec2(24.0, 24.0)), Color32::WHITE);
+                paint_icon(&painter, self.icons.skip_back, Rect::from_center_size(prev_rect.center(), vec2(24.0, 24.0)), Color32::WHITE);
 
                 // Play/Pause
                 let play_rect = Rect::from_center_size(pos2(center_x, controls_y), vec2(56.0, 56.0));
-                let play_resp = ui.interact(play_rect, ui.id().with("fs_play"), Sense::click());
+                let play_resp = ui.interact(play_rect, ui.scope_id().with("fs_play"), Sense::click());
                 if play_resp.clicked() {
                     response.play_pause_clicked = true;
                 }
@@ -1168,17 +1183,17 @@ impl<'a> FullscreenOverlay<'a> {
                     (Color32::from_rgb(168, 130, 88), Color32::from_rgb(110, 82, 50))
                 };
                 paint_gradient_circle(&painter, play_rect.center(), 28.0, fs_play_top, fs_play_bottom);
-                let play_tex = if self.is_playing { &self.icons.pause } else { &self.icons.play };
+                let play_tex = if self.is_playing { self.icons.pause } else { self.icons.play };
                 paint_icon(&painter, play_tex, Rect::from_center_size(play_rect.center(), vec2(26.0, 26.0)), Color32::from_rgb(18, 19, 22));
 
                 // Next
                 let next_rect = Rect::from_center_size(pos2(center_x + 60.0, controls_y), vec2(40.0, 40.0));
-                let next_resp = ui.interact(next_rect, ui.id().with("fs_next"), Sense::click());
+                let next_resp = ui.interact(next_rect, ui.scope_id().with("fs_next"), Sense::click());
                 if next_resp.clicked() {
                     response.next_clicked = true;
                 }
                 paint_ctrl_btn(&painter, next_rect, next_resp.hovered());
-                paint_icon(&painter, &self.icons.skip_forward, Rect::from_center_size(next_rect.center(), vec2(24.0, 24.0)), Color32::WHITE);
+                paint_icon(&painter, self.icons.skip_forward, Rect::from_center_size(next_rect.center(), vec2(24.0, 24.0)), Color32::WHITE);
 
                 // Timestamp
                 let time_str = format_playback_time(self.current_secs, self.duration_secs);
@@ -1582,14 +1597,32 @@ pub fn paint_gradient_circle(
 
 pub fn paint_icon(
     painter: &egui::Painter,
-    texture: &TextureHandle,
+    glyph: &str,
     rect: Rect,
     tint: Color32,
 ) {
-    painter.image(
-        texture.id(),
-        rect,
-        Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+    let size = rect.width().min(rect.height());
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        glyph,
+        FontId::proportional(size),
+        tint,
+    );
+}
+
+pub fn paint_icon_fill(
+    painter: &egui::Painter,
+    glyph: &str,
+    rect: Rect,
+    tint: Color32,
+) {
+    let size = rect.width().min(rect.height());
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        glyph,
+        FontId::new(size, egui::FontFamily::Name("phosphor-fill".into())),
         tint,
     );
 }
@@ -1608,65 +1641,15 @@ fn truncate_text(text: &str, max_width: f32, font_size: f32) -> String {
 // ── Queue & Navigation Callbacks ──
 
 pub fn play_queue_track(state: &AppState, track: &QueueTrack) {
-    let source = match &track.source {
-        TrackSourceInfo::Local { file_path, .. } => {
-            lyria_core::audio::TrackSource::Local(PathBuf::from(file_path))
-        }
-        TrackSourceInfo::Remote { stream_url, .. } => {
-            if let Some(url_str) = stream_url {
-                if let Ok(url) = url::Url::parse(url_str.as_str()) {
-                    lyria_core::audio::TrackSource::Remote(url, None)
-                } else {
-                    return;
-                }
-            } else {
-                return;
-            }
-        }
-    };
-
-    let title = track.title.clone();
-    let artist = track.artist.clone();
-    let duration_hint = match &track.source {
-        TrackSourceInfo::Remote { duration_ms, .. } => duration_ms.as_ref().copied(),
-        _ => None,
-    };
-
-    if let Ok(tx) = state.audio_tx.lock() {
-        let _ = tx.send(AudioCommand::Load {
-            source,
-            title,
-            artist,
-            album: None,
-            duration_hint,
-        });
-    }
+    lyria_core::queue::play_queue_track(&state.audio_tx, track);
 }
 
 pub fn skip_next(state: &AppState) {
-    let next_track = {
-        if let Ok(mut q) = state.queue.lock() {
-            q.next().ok().flatten()
-        } else {
-            None
-        }
-    };
-    if let Some(track) = next_track {
-        play_queue_track(state, &track);
-    }
+    lyria_core::queue::skip_next_in_queue(&state.queue, &state.audio_tx);
 }
 
 pub fn skip_prev(state: &AppState) {
-    let prev_track = {
-        if let Ok(mut q) = state.queue.lock() {
-            q.prev().ok().flatten()
-        } else {
-            None
-        }
-    };
-    if let Some(track) = prev_track {
-        play_queue_track(state, &track);
-    }
+    lyria_core::queue::skip_prev_in_queue(&state.queue, &state.audio_tx);
 }
 
 #[cfg(test)]

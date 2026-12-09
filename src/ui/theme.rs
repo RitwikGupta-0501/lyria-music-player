@@ -85,17 +85,33 @@ pub const PLAYER_PLAY_BTN_IDLE_BOTTOM: Color32 = Color32::from_rgb(50, 40, 28);
 pub const PLAYER_SEEK_PLAYING: Color32 = Color32::from_rgb(245, 203, 153);
 pub const PLAYER_SEEK_PAUSED: Color32 = Color32::from_rgb(168, 130, 88);
 
+pub const FONT_PHOSPHOR_FILL: &str = "phosphor-fill";
+pub const FONT_PHOSPHOR_BOLD: &str = "phosphor-bold";
+
 pub fn apply_theme(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert(
         "inter_tight".to_owned(),
-        egui::FontData::from_static(include_bytes!("../../assets/fonts/InterTight-Regular.ttf")),
+        egui::FontData::from_static(include_bytes!("../../assets/fonts/InterTight-Regular.ttf")).into(),
     );
     fonts
         .families
         .entry(egui::FontFamily::Proportional)
         .or_default()
         .insert(0, "inter_tight".to_owned());
+
+    egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+    egui_phosphor::add_font_bytes_as_family(
+        &mut fonts,
+        FONT_PHOSPHOR_FILL,
+        egui_phosphor::Variant::Fill.font_bytes(),
+    );
+    egui_phosphor::add_font_bytes_as_family(
+        &mut fonts,
+        FONT_PHOSPHOR_BOLD,
+        egui_phosphor::Variant::Bold.font_bytes(),
+    );
+
     ctx.set_fonts(fonts);
 
     let mut style = Style::default();
@@ -104,32 +120,32 @@ pub fn apply_theme(ctx: &egui::Context) {
     visuals.panel_fill = BG_APP;
     visuals.window_fill = SURFACE_ELEVATED;
     visuals.window_stroke = Stroke::new(1.0_f32, BORDER_SUBTLE);
-    visuals.window_rounding = egui::Rounding::same(6.0);
+    visuals.window_corner_radius = egui::CornerRadius::same(6);
 
     visuals.widgets.noninteractive.bg_fill = SURFACE_ELEVATED;
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER_SUBTLE);
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
-    visuals.widgets.noninteractive.rounding = egui::Rounding::same(4.0);
+    visuals.widgets.noninteractive.corner_radius = egui::CornerRadius::same(4);
 
     visuals.widgets.inactive.bg_fill = SURFACE_ELEVATED;
     visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER_SUBTLE);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT_MUTED);
-    visuals.widgets.inactive.rounding = egui::Rounding::same(4.0);
+    visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(4);
 
     visuals.widgets.hovered.bg_fill = SURFACE_HOVER;
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, ACCENT_AMBER_MUTED);
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
-    visuals.widgets.hovered.rounding = egui::Rounding::same(4.0);
+    visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(4);
 
     visuals.widgets.active.bg_fill = SURFACE_ACTIVE;
     visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, ACCENT_AMBER);
     visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
-    visuals.widgets.active.rounding = egui::Rounding::same(4.0);
+    visuals.widgets.active.corner_radius = egui::CornerRadius::same(4);
 
     visuals.widgets.open.bg_fill = SURFACE_ACTIVE;
     visuals.widgets.open.bg_stroke = Stroke::new(1.0_f32, ACCENT_AMBER);
     visuals.widgets.open.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
-    visuals.widgets.open.rounding = egui::Rounding::same(4.0);
+    visuals.widgets.open.corner_radius = egui::CornerRadius::same(4);
 
     visuals.selection.bg_fill = Color32::from_rgba_premultiplied(226, 169, 115, 60);
     visuals.selection.stroke = Stroke::new(1.0_f32, ACCENT_AMBER);
@@ -137,7 +153,66 @@ pub fn apply_theme(ctx: &egui::Context) {
     style.visuals = visuals;
     style.spacing.item_spacing = egui::vec2(6.0, 6.0);
     style.spacing.button_padding = egui::vec2(8.0, 4.0);
-    style.spacing.window_margin = egui::Margin::same(0.0);
+    style.spacing.window_margin = egui::Margin::same(0);
 
-    ctx.set_style(style);
+    let style = std::sync::Arc::new(style);
+    ctx.set_style_of(egui::Theme::Dark, style.clone());
+    ctx.set_style_of(egui::Theme::Light, style);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_font_registration_and_fallback_order() {
+        let ctx = egui::Context::default();
+        apply_theme(&ctx);
+        let mut output = ctx.run_ui(Default::default(), |_| {});
+        output.textures_delta.clear();
+
+        let fonts = ctx.fonts(|f| f.definitions().clone());
+
+        // Verify proportional fallback list:
+        // Index 0 MUST be "inter_tight"
+        // Index 1 MUST be "phosphor"
+        let proportional = fonts
+            .families
+            .get(&egui::FontFamily::Proportional)
+            .expect("Proportional font family must exist");
+        assert!(
+            proportional.len() >= 2,
+            "Proportional family must have at least 2 entries, found {}",
+            proportional.len()
+        );
+        assert_eq!(
+            proportional[0], "inter_tight",
+            "Index 0 must be inter_tight for primary Latin typography"
+        );
+        assert_eq!(
+            proportional[1], "phosphor",
+            "Index 1 must be phosphor for vector icon glyph fallback"
+        );
+
+        // Verify custom font families exist
+        assert!(
+            fonts
+                .families
+                .contains_key(&egui::FontFamily::Name(FONT_PHOSPHOR_FILL.into())),
+            "phosphor-fill custom family must be registered"
+        );
+        assert!(
+            fonts
+                .families
+                .contains_key(&egui::FontFamily::Name(FONT_PHOSPHOR_BOLD.into())),
+            "phosphor-bold custom family must be registered"
+        );
+
+        // Verify font data contains the registered fonts
+        assert!(fonts.font_data.contains_key("inter_tight"));
+        assert!(fonts.font_data.contains_key("phosphor"));
+        assert!(fonts.font_data.contains_key(FONT_PHOSPHOR_FILL));
+        assert!(fonts.font_data.contains_key(FONT_PHOSPHOR_BOLD));
+    }
+}
+

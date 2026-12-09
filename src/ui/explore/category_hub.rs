@@ -45,11 +45,12 @@ pub fn render_category_hub_view(
         back_rect,
         14.0,
         Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 25)),
+        egui::StrokeKind::Inside,
     );
 
     paint_icon(
         ui.painter(),
-        &icons.arrow_left,
+        icons.arrow_left,
         Rect::from_center_size(pos2(back_rect.left() + 14.0, back_rect.center().y), vec2(13.0, 13.0)),
         TEXT_PRIMARY,
     );
@@ -138,7 +139,7 @@ fn render_category_playlist_shelf(
 
     paint_icon(
         ui.painter(),
-        &icons.disc,
+        icons.disc,
         Rect::from_center_size(pos2(header_rect.left() + 10.0, header_rect.center().y), vec2(16.0, 16.0)),
         ACCENT_AMBER,
     );
@@ -194,7 +195,7 @@ fn render_playlist_card(
     };
 
     ui.painter().rect_filled(card_rect, 10.0, bg_color);
-    ui.painter().rect_stroke(card_rect, 10.0, stroke);
+    ui.painter().rect_stroke(card_rect, 10.0, stroke, egui::StrokeKind::Inside);
 
     let pad = 8.0_f32;
     let art_size = width - pad * 2.0;
@@ -220,7 +221,7 @@ fn render_playlist_card(
         ui.painter().rect_filled(art_rect, 6.0, Color32::from_rgb(26, 26, 30));
         paint_icon(
             ui.painter(),
-            &icons.disc,
+            icons.disc,
             Rect::from_center_size(art_rect.center(), vec2(32.0, 32.0)),
             Color32::from_rgba_unmultiplied(255, 255, 255, 50),
         );
@@ -230,6 +231,7 @@ fn render_playlist_card(
         art_rect,
         6.0,
         Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 20)),
+        egui::StrokeKind::Inside,
     );
 
     let meta_y = art_rect.bottom() + 8.0;
@@ -276,7 +278,7 @@ fn render_category_top_songs(
 
     paint_icon(
         ui.painter(),
-        &icons.music_notes,
+        icons.music_notes,
         Rect::from_center_size(pos2(header_rect.left() + 10.0, header_rect.center().y), vec2(16.0, 16.0)),
         ACCENT_AMBER,
     );
@@ -305,6 +307,7 @@ fn render_category_top_songs(
         box_rect,
         12.0,
         Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 18)),
+        egui::StrokeKind::Inside,
     );
 
     let content_rect = box_rect.shrink(8.0);
@@ -373,7 +376,7 @@ fn render_hub_track_row(
         ui.painter().rect_filled(art_rect, 6.0, Color32::from_rgb(30, 30, 34));
         paint_icon(
             ui.painter(),
-            &icons.music_notes,
+            icons.music_notes,
             Rect::from_center_size(art_rect.center(), vec2(16.0, 16.0)),
             Color32::from_rgba_unmultiplied(255, 255, 255, 60),
         );
@@ -383,13 +386,14 @@ fn render_hub_track_row(
         art_rect,
         6.0,
         Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 20)),
+        egui::StrokeKind::Inside,
     );
 
     if is_hovered {
         ui.painter().rect_filled(art_rect, 6.0, Color32::from_rgba_unmultiplied(0, 0, 0, 110));
         paint_icon(
             ui.painter(),
-            &icons.disc,
+            icons.disc,
             Rect::from_center_size(art_rect.center(), vec2(16.0, 16.0)),
             ACCENT_AMBER,
         );
@@ -437,7 +441,7 @@ fn render_category_albums(
 
     paint_icon(
         ui.painter(),
-        &icons.disc,
+        icons.disc,
         Rect::from_center_size(pos2(header_rect.left() + 10.0, header_rect.center().y), vec2(16.0, 16.0)),
         ACCENT_AMBER,
     );
@@ -499,7 +503,7 @@ fn render_category_album_card(
     };
 
     ui.painter().rect_filled(card_rect, 10.0, bg_color);
-    ui.painter().rect_stroke(card_rect, 10.0, stroke);
+    ui.painter().rect_stroke(card_rect, 10.0, stroke, egui::StrokeKind::Inside);
 
     let pad = 8.0_f32;
     let art_size = width - pad * 2.0;
@@ -525,7 +529,7 @@ fn render_category_album_card(
         ui.painter().rect_filled(art_rect, 6.0, Color32::from_rgb(26, 26, 30));
         paint_icon(
             ui.painter(),
-            &icons.disc,
+            icons.disc,
             Rect::from_center_size(art_rect.center(), vec2(32.0, 32.0)),
             Color32::from_rgba_unmultiplied(255, 255, 255, 50),
         );
@@ -535,6 +539,7 @@ fn render_category_album_card(
         art_rect,
         6.0,
         Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 20)),
+        egui::StrokeKind::Inside,
     );
 
     let play_btn_size = 32.0_f32;
@@ -547,7 +552,7 @@ fn render_category_album_card(
         ui.painter().circle_filled(play_btn_rect.center(), play_btn_size / 2.0, ACCENT_AMBER);
         paint_icon(
             ui.painter(),
-            &icons.disc,
+            icons.disc,
             Rect::from_center_size(play_btn_rect.center(), vec2(16.0, 16.0)),
             Color32::BLACK,
         );

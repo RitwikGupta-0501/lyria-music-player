@@ -1,4 +1,4 @@
-use egui::{vec2, Color32, Pos2, Response, Rounding, Sense, Stroke, Ui};
+use egui::{vec2, Color32, CornerRadius, Pos2, Response, Sense, Stroke, Ui};
 use crate::ui::theme::{ACCENT_AMBER, ECHO_OVERLAY, ECHO_VOID};
 
 pub fn toggle_switch(ui: &mut Ui, checked: &mut bool) -> Response {
@@ -27,9 +27,10 @@ pub fn toggle_switch(ui: &mut Ui, checked: &mut bool) -> Response {
     let painter = ui.painter();
     painter.rect(
         rect,
-        Rounding::same(12.0),
+        CornerRadius::same(12),
         bg_color,
         Stroke::NONE,
+        egui::StrokeKind::Inside,
     );
 
     // Knob: 20x20 circle, top/bottom margin 2px, left margin lerping from 2px to 18px

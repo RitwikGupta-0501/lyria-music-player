@@ -1,5 +1,5 @@
 use std::time::Instant;
-use egui::{vec2, Align2, Color32, FontId, Id, Order, Pos2, Rounding, Stroke};
+use egui::{vec2, Align2, Color32, CornerRadius, FontId, Id, Order, Pos2, Stroke};
 use crate::ui::theme::{ACCENT_AMBER, ECHO_OVERLAY, STATUS_ERROR, TEXT_PRIMARY};
 
 pub struct ToastContainer;
@@ -30,11 +30,11 @@ impl ToastContainer {
             1.0
         };
 
-        let screen_rect = ctx.screen_rect();
+        let screen_rect = ctx.viewport_rect();
         // Position at bottom center, above the floating player bar
         let center_bottom = Pos2::new(screen_rect.center().x, screen_rect.max.y - 140.0);
 
-        egui::Area::new(Id::new("global_toast_area"))
+        egui::Area::new(Id::unique("global_toast_area"))
             .order(Order::Tooltip)
             .fixed_pos(center_bottom)
             .pivot(Align2::CENTER_CENTER)
@@ -61,9 +61,10 @@ impl ToastContainer {
                 let painter = ui.painter();
                 painter.rect(
                     rect,
-                    Rounding::same(8.0),
+                    CornerRadius::same(8),
                     bg_color,
                     Stroke::new(1.0_f32, border_color),
+                    egui::StrokeKind::Inside,
                 );
 
                 let text_pos = Pos2::new(rect.min.x + padding.x, rect.center().y - galley.size().y / 2.0);

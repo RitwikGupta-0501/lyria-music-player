@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::time::Instant;
-use egui::{ColorImage, Context, TextureHandle, TextureOptions};
+use egui::Context;
 use lyria_core::queue::{QueueTrack, TrackSourceInfo};
 use lyria_core::AppState;
 use lyria_core::LocalTrack;
@@ -11,56 +11,55 @@ use lyria_core::providers::{
 
 // ── Explore Vector Icons ──
 
+#[derive(Clone, Copy)]
 pub struct ExploreIcons {
-    pub search: TextureHandle,
-    pub close: TextureHandle,
-    pub refresh: TextureHandle,
-    pub disc: TextureHandle,
-    pub chart: TextureHandle,
-    pub flame: TextureHandle,
-    pub globe: TextureHandle,
-    pub map_pin: TextureHandle,
-    pub squares_four: TextureHandle,
-    pub caret_left: TextureHandle,
-    pub caret_right: TextureHandle,
-    pub caret_down: TextureHandle,
-    pub caret_up: TextureHandle,
-    pub arrow_left: TextureHandle,
-    pub music_notes: TextureHandle,
-    pub sparkle: TextureHandle,
-    pub check: TextureHandle,
+    pub search: &'static str,
+    pub close: &'static str,
+    pub refresh: &'static str,
+    pub disc: &'static str,
+    pub chart: &'static str,
+    pub flame: &'static str,
+    pub globe: &'static str,
+    pub map_pin: &'static str,
+    pub squares_four: &'static str,
+    pub caret_left: &'static str,
+    pub caret_right: &'static str,
+    pub caret_down: &'static str,
+    pub caret_up: &'static str,
+    pub arrow_left: &'static str,
+    pub music_notes: &'static str,
+    pub sparkle: &'static str,
+    pub check: &'static str,
 }
 
-impl ExploreIcons {
-    pub fn new(ctx: &Context) -> Self {
+impl Default for ExploreIcons {
+    fn default() -> Self {
         Self {
-            search: load_tex(ctx, "exp_search", include_bytes!("../../../assets/icons/explore/magnifying_glass_bold.png")),
-            close: load_tex(ctx, "exp_close", include_bytes!("../../../assets/icons/explore/x_bold.png")),
-            refresh: load_tex(ctx, "exp_refresh", include_bytes!("../../../assets/icons/explore/arrow_clockwise_bold.png")),
-            disc: load_tex(ctx, "exp_disc", include_bytes!("../../../assets/icons/explore/disc_bold.png")),
-            chart: load_tex(ctx, "exp_chart", include_bytes!("../../../assets/icons/explore/chart_line_up_bold.png")),
-            flame: load_tex(ctx, "exp_flame", include_bytes!("../../../assets/icons/explore/flame_bold.png")),
-            globe: load_tex(ctx, "exp_globe", include_bytes!("../../../assets/icons/explore/globe_bold.png")),
-            map_pin: load_tex(ctx, "exp_map_pin", include_bytes!("../../../assets/icons/explore/map_pin_bold.png")),
-            squares_four: load_tex(ctx, "exp_squares_four", include_bytes!("../../../assets/icons/explore/squares_four_bold.png")),
-            caret_left: load_tex(ctx, "exp_caret_left", include_bytes!("../../../assets/icons/explore/caret_left_bold.png")),
-            caret_right: load_tex(ctx, "exp_caret_right", include_bytes!("../../../assets/icons/explore/caret_right_bold.png")),
-            caret_down: load_tex(ctx, "exp_caret_down", include_bytes!("../../../assets/icons/explore/caret_down_bold.png")),
-            caret_up: load_tex(ctx, "exp_caret_up", include_bytes!("../../../assets/icons/explore/caret_up_bold.png")),
-            arrow_left: load_tex(ctx, "exp_arrow_left", include_bytes!("../../../assets/icons/explore/arrow_left_bold.png")),
-            music_notes: load_tex(ctx, "exp_music_notes", include_bytes!("../../../assets/icons/explore/music_notes_bold.png")),
-            sparkle: load_tex(ctx, "exp_sparkle", include_bytes!("../../../assets/icons/explore/sparkle_bold.png")),
-            check: load_tex(ctx, "exp_check", include_bytes!("../../../assets/icons/explore/check_bold.png")),
+            search: egui_phosphor::regular::MAGNIFYING_GLASS,
+            close: egui_phosphor::regular::X,
+            refresh: egui_phosphor::regular::ARROW_CLOCKWISE,
+            disc: egui_phosphor::regular::DISC,
+            chart: egui_phosphor::regular::CHART_LINE_UP,
+            flame: egui_phosphor::regular::FLAME,
+            globe: egui_phosphor::regular::GLOBE,
+            map_pin: egui_phosphor::regular::MAP_PIN,
+            squares_four: egui_phosphor::regular::SQUARES_FOUR,
+            caret_left: egui_phosphor::regular::CARET_LEFT,
+            caret_right: egui_phosphor::regular::CARET_RIGHT,
+            caret_down: egui_phosphor::regular::CARET_DOWN,
+            caret_up: egui_phosphor::regular::CARET_UP,
+            arrow_left: egui_phosphor::regular::ARROW_LEFT,
+            music_notes: egui_phosphor::regular::MUSIC_NOTES,
+            sparkle: egui_phosphor::regular::SPARKLE,
+            check: egui_phosphor::regular::CHECK,
         }
     }
 }
 
-fn load_tex(ctx: &Context, name: &str, bytes: &[u8]) -> TextureHandle {
-    let img = image::load_from_memory(bytes).expect("Valid embedded PNG icon").to_rgba8();
-    let (w, h) = img.dimensions();
-    let pixels = img.into_raw();
-    let color_img = ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &pixels);
-    ctx.load_texture(name, color_img, TextureOptions::LINEAR)
+impl ExploreIcons {
+    pub fn new(_ctx: &Context) -> Self {
+        Self::default()
+    }
 }
 
 // ── Enums & Filter Tabs ──

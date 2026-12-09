@@ -1,5 +1,5 @@
 use egui::{
-    vec2, Color32, FontId, Id, Order, Pos2, Rect, Response, Rounding, ScrollArea, Sense, Stroke, Ui,
+    vec2, Align2, Color32, CornerRadius, FontId, Id, Order, Pos2, Rect, Response, ScrollArea, Sense, Stroke, Ui,
 };
 
 use lyria_core::AppState;
@@ -24,20 +24,21 @@ pub fn render_installed_list(
     let dropped_files = ui.ctx().input(|i| i.raw.dropped_files.clone());
     if !dropped_files.is_empty() {
         for file in dropped_files {
-            if let Some(path) = file.path {
+            let path = file.path();
+            if !path.as_os_str().is_empty() {
                 ext_state.import_path(state, path.to_string_lossy().to_string());
             }
         }
     }
 
-    let panel_frame = egui::Frame::none()
+    let panel_frame = egui::Frame::NONE
         .fill(Color32::TRANSPARENT)
         .stroke(Stroke::new(
             if is_hovering_files { 2.0_f32 } else { 1.0_f32 },
             if is_hovering_files { ACCENT_AMBER } else { BORDER_SUBTLE },
         ))
-        .rounding(Rounding::same(12.0))
-        .inner_margin(24.0);
+        .corner_radius(CornerRadius::same(12))
+        .inner_margin(24);
 
     panel_frame.show(ui, |ui| {
         let avail_w = ui.available_width();
@@ -54,10 +55,11 @@ pub fn render_installed_list(
                 let icon_size = 48.0;
                 let (rect, _) = ui.allocate_exact_size(vec2(icon_size, icon_size), Sense::hover());
                 if ui.is_rect_visible(rect) {
-                    ui.painter().image(
-                        icons.upload_simple.id(),
-                        rect,
-                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                    ui.painter().text(
+                        rect.center(),
+                        Align2::CENTER_CENTER,
+                        icons.upload_simple,
+                        FontId::proportional(icon_size),
                         ACCENT_AMBER,
                     );
                 }
@@ -101,9 +103,9 @@ pub fn render_installed_list(
                     let import_label = if ext_state.is_importing { "Importing..." } else { "Import" };
                     let import_resp = ghost_button_with_trailing(
                         ui,
-                        if ext_state.is_importing { None } else { Some(&icons.upload_simple) },
+                        if ext_state.is_importing { None } else { Some(icons.upload_simple) },
                         import_label,
-                        if ext_state.is_importing { None } else { Some(&icons.caret_down) },
+                        if ext_state.is_importing { None } else { Some(icons.caret_down) },
                         ext_state.is_importing,
                         ext_state.is_importing,
                     );
@@ -115,21 +117,21 @@ pub fn render_installed_list(
                     // Popup Dropdown Menu
                     if ext_state.show_import_dropdown {
                         let dropdown_pos = Pos2::new(import_resp.rect.min.x - 30.0, import_resp.rect.max.y + 6.0);
-                        egui::Area::new(Id::new("import_dropdown_area"))
+                        egui::Area::new(Id::unique("import_dropdown_area"))
                             .order(Order::Foreground)
                             .fixed_pos(dropdown_pos)
                             .show(ui.ctx(), |ui| {
-                                let menu_frame = egui::Frame::none()
+                                let menu_frame = egui::Frame::NONE
                                     .fill(ECHO_OVERLAY)
                                     .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-                                    .rounding(Rounding::same(8.0))
-                                    .inner_margin(6.0);
+                                    .corner_radius(CornerRadius::same(8))
+                                    .inner_margin(6);
 
                                 menu_frame.show(ui, |ui| {
                                     ui.set_width(190.0);
                                     ui.vertical(|ui| {
                                         // Item 1: Archive (.zip, .wasm)
-                                        if render_dropdown_item(ui, &icons.file_archive, "Archive (.zip, .wasm)").clicked() {
+                                        if render_dropdown_item(ui, icons.file_archive, "Archive (.zip, .wasm)").clicked() {
                                             ext_state.show_import_dropdown = false;
                                             let state_clone = state.clone();
                                             tokio::spawn(async move {
@@ -149,7 +151,7 @@ pub fn render_installed_list(
                                         ui.add_space(2.0);
 
                                         // Item 2: Folder
-                                        if render_dropdown_item(ui, &icons.folder_plus, "Folder").clicked() {
+                                        if render_dropdown_item(ui, icons.folder_plus, "Folder").clicked() {
                                             ext_state.show_import_dropdown = false;
                                             let state_clone = state.clone();
                                             tokio::spawn(async move {
@@ -186,11 +188,11 @@ pub fn render_installed_list(
 
             // ── Import Error Banner ──
             if let Some(ref err) = ext_state.import_error {
-                let err_frame = egui::Frame::none()
+                let err_frame = egui::Frame::NONE
                     .fill(Color32::from_rgba_unmultiplied(STATUS_ERROR.r(), STATUS_ERROR.g(), STATUS_ERROR.b(), 25))
                     .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(STATUS_ERROR.r(), STATUS_ERROR.g(), STATUS_ERROR.b(), 80)))
-                    .rounding(Rounding::same(6.0))
-                    .inner_margin(egui::Margin::symmetric(12.0, 8.0));
+                    .corner_radius(CornerRadius::same(6))
+                    .inner_margin(egui::Margin::symmetric(12, 8));
 
                 let mut dismiss = false;
                 err_frame.show(ui, |ui| {
@@ -217,7 +219,7 @@ pub fn render_installed_list(
             if ext_state.providers.is_empty() && !ext_state.is_scanning {
                 EmptyState::render(
                     ui,
-                    Some(&icons.puzzle_regular),
+                    Some(icons.puzzle_regular),
                     32.0,
                     "No extensions installed",
                     Some("Drag and drop or use the import button to add extensions."),
@@ -244,7 +246,7 @@ pub fn render_installed_list(
                                 Pos2::new(card_rect.max.x - 24.0, card_rect.center().y),
                                 vec2(toggle_size, toggle_size),
                             );
-                            let toggle_id = ui.id().with(("power_toggle", &provider.id));
+                            let toggle_id = ui.scope_id().with(("power_toggle", &provider.id));
                             let toggle_resp = ui.interact(toggle_rect, toggle_id, Sense::click());
 
                             if ui.is_rect_visible(card_rect) {
@@ -261,9 +263,10 @@ pub fn render_installed_list(
                                 let painter = ui.painter();
                                 painter.rect(
                                     card_rect,
-                                    Rounding::same(8.0),
+                                    CornerRadius::same(8),
                                     bg_color,
                                     Stroke::NONE,
+                                    egui::StrokeKind::Inside,
                                 );
 
                                 // Active left vertical indicator bar
@@ -276,17 +279,16 @@ pub fn render_installed_list(
                                     );
                                     painter.rect(
                                         bar_rect,
-                                        Rounding { nw: 0.0, sw: 0.0, ne: 4.0, se: 4.0 },
+                                        CornerRadius { nw: 0, sw: 0, ne: 4, se: 4 },
                                         ACCENT_AMBER,
                                         Stroke::NONE,
+                                        egui::StrokeKind::Inside,
                                     );
                                 }
 
                                 // Extension Icon (24x24)
                                 let icon_size = 24.0;
-                                let icon_pos = Pos2::new(card_rect.min.x + 16.0, card_rect.center().y - icon_size / 2.0);
-                                let icon_rect = Rect::from_min_size(icon_pos, vec2(icon_size, icon_size));
-                                let icon_tex = if is_active { &icons.puzzle_fill } else { &icons.puzzle_regular };
+                                let icon_glyph = if is_active { icons.puzzle_fill } else { icons.puzzle_regular };
                                 let icon_color = if is_active {
                                     ACCENT_AMBER
                                 } else if is_enabled {
@@ -294,10 +296,11 @@ pub fn render_installed_list(
                                 } else {
                                     ECHO_TEXT_3
                                 };
-                                painter.image(
-                                    icon_tex.id(),
-                                    icon_rect,
-                                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                painter.text(
+                                    Pos2::new(card_rect.min.x + 16.0 + icon_size / 2.0, card_rect.center().y),
+                                    Align2::CENTER_CENTER,
+                                    icon_glyph,
+                                    FontId::proportional(icon_size),
                                     icon_color,
                                 );
 
@@ -322,18 +325,18 @@ pub fn render_installed_list(
                                     );
                                 }
 
-                                let toggle_icon = if is_enabled { &icons.check_circle } else { &icons.x_circle };
+                                let toggle_icon = if is_enabled { icons.check_circle } else { icons.x_circle };
                                 let toggle_color = if is_enabled {
                                     ACCENT_AMBER
                                 } else {
                                     ECHO_TEXT_3
                                 };
 
-                                let p_icon_rect = Rect::from_center_size(toggle_rect.center(), vec2(22.0, 22.0));
-                                painter.image(
-                                    toggle_icon.id(),
-                                    p_icon_rect,
-                                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                painter.text(
+                                    toggle_rect.center(),
+                                    Align2::CENTER_CENTER,
+                                    toggle_icon,
+                                    FontId::proportional(22.0),
                                     toggle_color,
                                 );
 
@@ -350,7 +353,7 @@ pub fn render_installed_list(
     });
 }
 
-fn render_dropdown_item(ui: &mut Ui, icon: &egui::TextureHandle, label: &str) -> Response {
+fn render_dropdown_item(ui: &mut Ui, icon: &str, label: &str) -> Response {
     let item_h = 32.0;
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), item_h), Sense::click());
     if !ui.is_rect_visible(rect) {
@@ -366,14 +369,15 @@ fn render_dropdown_item(ui: &mut Ui, icon: &egui::TextureHandle, label: &str) ->
     let text_color = if is_hovered { ACCENT_AMBER } else { TEXT_PRIMARY };
 
     let painter = ui.painter();
-    painter.rect(rect, Rounding::same(6.0), bg_color, Stroke::NONE);
+    painter.rect(rect, CornerRadius::same(6), bg_color, Stroke::NONE, egui::StrokeKind::Inside);
 
     let icon_size = 14.0;
-    let icon_rect = Rect::from_center_size(Pos2::new(rect.min.x + 14.0, rect.center().y), vec2(icon_size, icon_size));
-    painter.image(
-        icon.id(),
-        icon_rect,
-        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+    let icon_center = Pos2::new(rect.min.x + 14.0, rect.center().y);
+    painter.text(
+        icon_center,
+        Align2::CENTER_CENTER,
+        icon,
+        FontId::proportional(icon_size),
         text_color,
     );
 

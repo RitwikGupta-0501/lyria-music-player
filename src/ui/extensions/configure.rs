@@ -45,7 +45,7 @@ pub fn render_configure_tab(
     if schema_fields.is_empty() {
         EmptyState::render_large(
             ui,
-            Some(&icons.sliders_horizontal),
+            Some(icons.sliders_horizontal),
             "No Configuration Needed",
             "This extension is plug-and-play and doesn't require any custom settings.",
         );

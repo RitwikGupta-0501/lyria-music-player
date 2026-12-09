@@ -1,5 +1,5 @@
 use egui::{
-    vec2, Color32, FontId, Key, Pos2, Rect, Rounding, ScrollArea, Sense, Stroke, Ui,
+    vec2, Align2, Color32, CornerRadius, FontId, Key, Pos2, Rect, ScrollArea, Sense, Stroke, Ui,
 };
 
 use lyria_core::queue::{QueueTrack, TrackSourceInfo};
@@ -29,10 +29,11 @@ pub fn render_sandbox_tab(
             let edit_resp = ui.horizontal(|ui| {
                 let (icon_rect, _) = ui.allocate_exact_size(vec2(search_icon_size, search_icon_size), Sense::hover());
                 if ui.is_rect_visible(icon_rect) {
-                    ui.painter().image(
-                        icons.magnifying_glass.id(),
-                        icon_rect,
-                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                    ui.painter().text(
+                        icon_rect.center(),
+                        Align2::CENTER_CENTER,
+                        icons.magnifying_glass,
+                        FontId::proportional(search_icon_size),
                         TEXT_MUTED,
                     );
                 }
@@ -66,11 +67,11 @@ pub fn render_sandbox_tab(
         ui.add_space(16.0);
 
         // ── Results Container ──
-        let container_frame = egui::Frame::none()
+        let container_frame = egui::Frame::NONE
             .fill(SURFACE_ELEVATED)
             .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-            .rounding(Rounding::same(8.0))
-            .inner_margin(12.0);
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(12);
 
         container_frame.show(ui, |ui| {
             let avail_w = ui.available_width();
@@ -80,11 +81,11 @@ pub fn render_sandbox_tab(
 
             // Error Banner
             if let Some(ref err) = ext_state.search_error {
-                let err_frame = egui::Frame::none()
+                let err_frame = egui::Frame::NONE
                     .fill(Color32::from_rgba_unmultiplied(STATUS_ERROR.r(), STATUS_ERROR.g(), STATUS_ERROR.b(), 25))
                     .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(STATUS_ERROR.r(), STATUS_ERROR.g(), STATUS_ERROR.b(), 80)))
-                    .rounding(Rounding::same(6.0))
-                    .inner_margin(12.0);
+                    .corner_radius(CornerRadius::same(6))
+                    .inner_margin(12);
 
                 err_frame.show(ui, |ui| {
                     ui.label(
@@ -118,7 +119,7 @@ pub fn render_sandbox_tab(
                                 vec2(play_size, play_size),
                             );
                             let is_loading_track = ext_state.currently_playing_track_id.as_deref() == Some(&track.id);
-                            let play_id = ui.id().with(("sandbox_play", &track.id));
+                            let play_id = ui.scope_id().with(("sandbox_play", &track.id));
                             let play_resp = ui.interact(play_rect, play_id, Sense::click());
 
                             if ui.is_rect_visible(row_rect) {
@@ -132,9 +133,10 @@ pub fn render_sandbox_tab(
                                 let painter = ui.painter();
                                 painter.rect(
                                     row_rect,
-                                    Rounding::same(6.0),
+                                    CornerRadius::same(6),
                                     bg_color,
                                     Stroke::NONE,
+                                    egui::StrokeKind::Inside,
                                 );
 
                                 // Cover Art (44x44)
@@ -160,7 +162,7 @@ pub fn render_sandbox_tab(
                                 if !drew_cover {
                                     painter.rect_filled(
                                         cover_rect,
-                                        Rounding::same(4.0),
+                                        CornerRadius::same(4),
                                         ECHO_OVERLAY,
                                     );
                                 }
@@ -196,10 +198,11 @@ pub fn render_sandbox_tab(
                                     } else {
                                         ACCENT_AMBER
                                     };
-                                    painter.image(
-                                        icons.play_circle.id(),
-                                        play_rect,
-                                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                    painter.text(
+                                        play_rect.center(),
+                                        Align2::CENTER_CENTER,
+                                        icons.play_circle,
+                                        FontId::proportional(play_size * 0.7),
                                         play_color,
                                     );
                                 }
@@ -241,7 +244,7 @@ pub fn render_sandbox_tab(
             } else if !ext_state.is_searching {
                 EmptyState::render(
                     ui,
-                    Some(&icons.magnifying_glass),
+                    Some(icons.magnifying_glass),
                     32.0,
                     "Enter a query to test the provider.",
                     Some("Search results will appear with preview playback capabilities."),

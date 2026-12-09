@@ -57,24 +57,43 @@ impl RemoteImageCache {
 
             if let Ok(handle) = tokio::runtime::Handle::try_current() {
                 handle.spawn(async move {
-                    let client = reqwest::Client::builder()
-                        .timeout(Duration::from_secs(6))
-                        .build();
+                    if url_owned.starts_with("http://") || url_owned.starts_with("https://") {
+                        let client = reqwest::Client::builder()
+                            .timeout(Duration::from_secs(6))
+                            .build();
 
-                    if let Ok(client) = client {
-                        if let Ok(resp) = client.get(&url_owned).send().await {
-                            if resp.status().is_success() {
-                                if let Ok(bytes) = resp.bytes().await {
-                                    if let Ok(dyn_img) = image::load_from_memory(&bytes) {
-                                        let rgba = dyn_img.to_rgba8();
-                                        let (w, h) = rgba.dimensions();
-                                        let color_image = ColorImage::from_rgba_unmultiplied(
-                                            [w as usize, h as usize],
-                                            &rgba.into_raw(),
-                                        );
-                                        let _ = tx.send((url_owned, color_image));
+                        if let Ok(client) = client {
+                            if let Ok(resp) = client.get(&url_owned).send().await {
+                                if resp.status().is_success() {
+                                    if let Ok(bytes) = resp.bytes().await {
+                                        if let Ok(dyn_img) = image::load_from_memory(&bytes) {
+                                            let rgba = dyn_img.to_rgba8();
+                                            let (w, h) = rgba.dimensions();
+                                            let color_image = ColorImage::from_rgba_unmultiplied(
+                                                [w as usize, h as usize],
+                                                &rgba.into_raw(),
+                                            );
+                                            let _ = tx.send((url_owned, color_image));
+                                        }
                                     }
                                 }
+                            }
+                        }
+                    } else {
+                        let file_path = if let Some(stripped) = url_owned.strip_prefix("asset://localhost/") {
+                            stripped.to_string()
+                        } else {
+                            url_owned.clone()
+                        };
+                        if let Ok(bytes) = std::fs::read(&file_path) {
+                            if let Ok(dyn_img) = image::load_from_memory(&bytes) {
+                                let rgba = dyn_img.to_rgba8();
+                                let (w, h) = rgba.dimensions();
+                                let color_image = ColorImage::from_rgba_unmultiplied(
+                                    [w as usize, h as usize],
+                                    &rgba.into_raw(),
+                                );
+                                let _ = tx.send((url_owned, color_image));
                             }
                         }
                     }

@@ -27,20 +27,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
+          components: clippy
           targets: x86_64-unknown-linux-gnu
 
       - name: Rust Cache
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
           cache-all-crates: true
 
       - name: Install Linux dependencies
@@ -49,65 +44,65 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             mold \
             libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
-            librsvg2-dev \
-            patchelf \
+            libdbus-1-dev \
             libasound2-dev \
-            rpm
+            libwayland-dev \
+            libxkbcommon-dev \
+            xvfb
 
-      - name: Install frontend dependencies
-        run: bun install --frozen-lockfile
+      - name: Run clippy
+        run: cargo clippy --all-targets -- -D warnings
 
-      - name: Frontend unit tests
-        run: bun test
+      - name: Build sandbox helper binary
+        run: cargo build --bin lyria-sandbox-helper
 
-      - name: Frontend type & integrity check
-        run: bun run check
+      - name: Run unit tests
+        run: xvfb-run -a cargo test
 
-      - name: Run backend tests
-        run: |
-          cd src-tauri
-          cargo test
-
-      - name: Compile backend release dependencies
+      - name: Build release binaries
         env:
           RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
-        run: |
-          cd src-tauri
-          cargo build --release
+        run: cargo build --release --bin lyria --bin lyria-sandbox-helper
 
   check-windows:
-    name: Check & Cache (Windows)
+    name: Check & Build (Windows)
     runs-on: windows-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
+          components: clippy
           targets: x86_64-pc-windows-msvc
 
       - name: Rust Cache
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
           cache-all-crates: true
 
-      - name: Install frontend dependencies
-        run: bun install --frozen-lockfile
+      - name: Run clippy
+        run: cargo clippy --all-targets -- -D warnings
 
-      - name: Compile backend release dependencies
-        env:
-          RUSTFLAGS: "-C link-arg=-fuse-ld=lld"
-        run: |
-          cd src-tauri
-          cargo build --release
+      - name: Build sandbox helper binary
+        run: cargo build --bin lyria-sandbox-helper
+
+      - name: Run unit tests
+        run: cargo test
+
+      - name: Build release binaries
+        run: cargo build --release --bin lyria --bin lyria-sandbox-helper
+
+      - name: Upload Windows release binaries artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lyria-windows-x86_64
+          path: |
+            target/release/lyria.exe
+            target/release/lyria-sandbox-helper.exe
+          if-no-files-found: error
+          retention-days: 14
 
   check-macos:
     name: Check & Cache (macOS)
@@ -116,26 +111,19 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
+          components: clippy
           targets: aarch64-apple-darwin
 
       - name: Rust Cache
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
           cache-all-crates: true
 
-      - name: Install frontend dependencies
-        run: bun install --frozen-lockfile
+      - name: Run clippy
+        run: cargo clippy --all-targets -- -D warnings
 
-      - name: Compile backend release dependencies
-        run: |
-          cd src-tauri
-          cargo build --release
+      - name: Build release binaries
+        run: cargo build --release --bin lyria --bin lyria-sandbox-helper

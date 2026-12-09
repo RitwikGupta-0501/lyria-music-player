@@ -8,7 +8,7 @@ pub mod state;
 pub use icons::ExtensionsIcons;
 pub use state::{ExtensionTab, ExtensionsViewState};
 
-use egui::{vec2, Color32, Pos2, Rounding, ScrollArea, Stroke, Ui};
+use egui::{vec2, Color32, CornerRadius, Pos2, ScrollArea, Stroke, Ui};
 use lyria_core::AppState;
 
 use crate::ui::theme::{BORDER_SUBTLE, TEXT_MUTED, TEXT_PRIMARY};
@@ -71,7 +71,7 @@ pub fn render_extensions_view(
                         let sync_label = if ext_state.is_scanning { "Syncing..." } else { "Sync" };
                         let sync_resp = ghost_button(
                             ui,
-                            if ext_state.is_scanning { None } else { Some(&icons.arrows_clockwise) },
+                            if ext_state.is_scanning { None } else { Some(icons.arrows_clockwise) },
                             sync_label,
                             ext_state.is_scanning,
                             ext_state.is_scanning,
@@ -85,7 +85,7 @@ pub fn render_extensions_view(
                         // Open Folder Button
                         let open_resp = ghost_button(
                             ui,
-                            Some(&icons.folder_open),
+                            Some(icons.folder_open),
                             "Open Folder",
                             false,
                             false,
@@ -120,7 +120,7 @@ pub fn render_extensions_view(
         &mut ext_state.show_delete_modal,
         &format!("Uninstall {}?", active_name),
         "This will delete the extension binary from your system. You can re-install it later if needed.",
-        Some(&icons.trash),
+        Some(icons.trash),
         if ext_state.is_deleting { "Uninstalling..." } else { "Uninstall" },
         ext_state.is_deleting,
     );
@@ -139,11 +139,11 @@ fn render_right_column(
     icons: &ExtensionsIcons,
     box_h: f32,
 ) {
-    let panel_frame = egui::Frame::none()
+    let panel_frame = egui::Frame::NONE
         .fill(Color32::TRANSPARENT)
         .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-        .rounding(Rounding::same(12.0))
-        .inner_margin(24.0);
+        .corner_radius(CornerRadius::same(12))
+        .inner_margin(24);
 
     panel_frame.show(ui, |ui| {
         let avail_w = ui.available_width();

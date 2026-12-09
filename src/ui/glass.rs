@@ -1,6 +1,6 @@
 use egui::epaint::Shape;
 use egui::{
-    pos2, vec2, Color32, Margin, Mesh, Painter, Rect, Rounding, Stroke, Ui,
+    pos2, vec2, Color32, CornerRadius, Margin, Mesh, Painter, Rect, Stroke, Ui,
 };
 
 use super::theme::{
@@ -13,13 +13,13 @@ pub const AMBIENT_GLASS_ID: &str = "lyria_ambient_glass_enabled";
 /// Registers whether glassmorphic surfaces are enabled in the ambient egui context for this frame.
 #[inline]
 pub fn set_ambient_glass_enabled(ctx: &egui::Context, enabled: bool) {
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new(AMBIENT_GLASS_ID), enabled));
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(AMBIENT_GLASS_ID), enabled));
 }
 
 /// Checks whether glassmorphic surfaces are enabled in the ambient egui context.
 #[inline]
 pub fn is_ambient_glass_enabled(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp(egui::Id::new(AMBIENT_GLASS_ID))).unwrap_or(false)
+    ctx.data(|d| d.get_temp(egui::Id::unique(AMBIENT_GLASS_ID))).unwrap_or(false)
 }
 
 /// Configuration and styling for pseudo-glassmorphic surfaces in Lyria.
@@ -36,7 +36,7 @@ pub struct GlassStyle {
     /// Whether glassmorphic rendering is enabled (vs flat solid surface).
     pub is_glassy: bool,
     /// Corner rounding for the surface.
-    pub rounding: Rounding,
+    pub rounding: CornerRadius,
     /// Base surface fill color override. If None, uses defaults.
     pub bg_fill: Option<Color32>,
     /// Outer rim / border stroke override. If None, uses defaults.
@@ -61,7 +61,7 @@ impl Default for GlassStyle {
     fn default() -> Self {
         Self {
             is_glassy: true,
-            rounding: Rounding::same(12.0_f32),
+            rounding: CornerRadius::same(12),
             bg_fill: None,
             border_stroke: None,
             accent_tint: None,
@@ -78,10 +78,10 @@ impl Default for GlassStyle {
 #[allow(dead_code)]
 impl GlassStyle {
     /// Preset for standard solid surface (flat theme appearance).
-    pub fn solid(rounding: Rounding) -> Self {
+    pub fn solid(corner_radius: CornerRadius) -> Self {
         Self {
             is_glassy: false,
-            rounding,
+            rounding: corner_radius,
             bg_fill: Some(SURFACE_ELEVATED),
             border_stroke: Some(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 15))),
             accent_tint: None,
@@ -122,7 +122,7 @@ impl GlassStyle {
 
             Self {
                 is_glassy: true,
-                rounding: Rounding::same(36.0_f32),
+                rounding: CornerRadius::same(36),
                 bg_fill: Some(bg_fill),
                 border_stroke: Some(border_stroke),
                 accent_tint,
@@ -153,7 +153,7 @@ impl GlassStyle {
 
             Self {
                 is_glassy: false,
-                rounding: Rounding::same(36.0_f32),
+                rounding: CornerRadius::same(36),
                 bg_fill: Some(bg_fill),
                 border_stroke: Some(border_stroke),
                 accent_tint: None,
@@ -171,7 +171,7 @@ impl GlassStyle {
     pub fn card(is_glassy: bool, is_hovered: bool) -> Self {
         let mut style = Self {
             is_glassy,
-            rounding: Rounding::same(12.0_f32),
+            rounding: CornerRadius::same(12),
             crest_inset: 8.0_f32,
             ..Self::default()
         };
@@ -208,7 +208,7 @@ impl GlassStyle {
     pub fn panel(is_glassy: bool) -> Self {
         Self {
             is_glassy,
-            rounding: Rounding::same(10.0_f32),
+            rounding: CornerRadius::same(10),
             crest_inset: 6.0_f32,
             specular_alpha: 70,
             gradient_sheen: is_glassy,
@@ -223,9 +223,14 @@ impl GlassStyle {
     }
 
     #[inline]
-    pub fn rounding(mut self, rounding: impl Into<Rounding>) -> Self {
-        self.rounding = rounding.into();
+    pub fn corner_radius(mut self, corner_radius: impl Into<CornerRadius>) -> Self {
+        self.rounding = corner_radius.into();
         self
+    }
+
+    #[inline]
+    pub fn rounding(self, corner_radius: impl Into<CornerRadius>) -> Self {
+        self.corner_radius(corner_radius)
     }
 
     #[inline]
@@ -297,11 +302,11 @@ pub fn collect_glass_surface_shapes(shapes: &mut Vec<Shape>, rect: Rect, style: 
             let shadow_1 = rect
                 .expand2(vec2(8.0_f32 * blur, 10.0_f32 * blur))
                 .translate(vec2(0.0_f32, 8.0_f32 * blur));
-            let r1 = Rounding {
-                nw: (style.rounding.nw + 2.0_f32 * blur).max(0.0_f32),
-                ne: (style.rounding.ne + 2.0_f32 * blur).max(0.0_f32),
-                se: (style.rounding.se + 2.0_f32 * blur).max(0.0_f32),
-                sw: (style.rounding.sw + 2.0_f32 * blur).max(0.0_f32),
+            let r1 = CornerRadius {
+                nw: (style.rounding.nw as f32 + 2.0_f32 * blur).round().clamp(0.0, 255.0) as u8,
+                ne: (style.rounding.ne as f32 + 2.0_f32 * blur).round().clamp(0.0, 255.0) as u8,
+                se: (style.rounding.se as f32 + 2.0_f32 * blur).round().clamp(0.0, 255.0) as u8,
+                sw: (style.rounding.sw as f32 + 2.0_f32 * blur).round().clamp(0.0, 255.0) as u8,
             };
             shapes.push(Shape::rect_filled(
                 shadow_1,
@@ -380,7 +385,7 @@ pub fn collect_glass_surface_shapes(shapes: &mut Vec<Shape>, rect: Rect, style: 
         });
 
         mesh.indices.extend_from_slice(&[idx, idx + 1, idx + 2, idx, idx + 2, idx + 3]);
-        shapes.push(Shape::Mesh(mesh));
+        shapes.push(Shape::Mesh(mesh.into()));
     }
 
     // 4. Outer Rim Border Stroke
@@ -391,7 +396,7 @@ pub fn collect_glass_surface_shapes(shapes: &mut Vec<Shape>, rect: Rect, style: 
             Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 15))
         }
     });
-    shapes.push(Shape::rect_stroke(rect, style.rounding, border_stroke));
+    shapes.push(Shape::rect_stroke(rect, style.rounding, border_stroke, egui::StrokeKind::Inside));
 
     // 5. Fresnel Top Crest Specular Highlight Line
     if style.is_glassy && style.show_specular_crest {
@@ -456,27 +461,27 @@ impl GlassFrame {
     pub fn new(style: GlassStyle) -> Self {
         Self {
             style,
-            inner_margin: Margin::same(8.0_f32),
+            inner_margin: Margin::same(8),
         }
     }
 
     /// Creates a card glass frame that automatically samples the ambient context.
     pub fn card_ambient(ctx: &egui::Context, is_hovered: bool) -> Self {
         let is_glassy = is_ambient_glass_enabled(ctx);
-        Self::new(GlassStyle::card(is_glassy, is_hovered)).inner_margin(Margin::same(8.0_f32))
+        Self::new(GlassStyle::card(is_glassy, is_hovered)).inner_margin(Margin::same(8))
     }
 
     /// Creates a panel glass frame that automatically samples the ambient context.
     pub fn panel_ambient(ctx: &egui::Context) -> Self {
         let is_glassy = is_ambient_glass_enabled(ctx);
-        Self::new(GlassStyle::panel(is_glassy)).inner_margin(Margin::same(12.0_f32))
+        Self::new(GlassStyle::panel(is_glassy)).inner_margin(Margin::same(12))
     }
 
     /// Creates a pill glass frame that automatically samples the ambient context.
     pub fn pill_ambient(ctx: &egui::Context, has_track: bool, is_playing: bool) -> Self {
         let is_glassy = is_ambient_glass_enabled(ctx);
         Self::new(GlassStyle::player_pill(is_glassy, has_track, is_playing))
-            .inner_margin(Margin::symmetric(16.0_f32, 8.0_f32))
+            .inner_margin(Margin::symmetric(16, 8))
     }
 
     pub fn inner_margin(mut self, margin: impl Into<Margin>) -> Self {
@@ -492,7 +497,7 @@ impl GlassFrame {
         // Reserve z-index slot in the painter before painting contents
         let bg_slot = ui.painter().add(Shape::Noop);
 
-        let response = egui::Frame::none()
+        let response = egui::Frame::NONE
             .inner_margin(self.inner_margin)
             .show(ui, add_contents);
 
@@ -539,7 +544,7 @@ impl UiGlassExt for Ui {
         let is_glassy = self.is_glass_enabled();
         let style = GlassStyle::card(is_glassy, false);
         GlassFrame::new(style)
-            .inner_margin(Margin::same(8.0_f32))
+            .inner_margin(Margin::same(8))
             .show(self, add_contents)
     }
 
@@ -547,7 +552,7 @@ impl UiGlassExt for Ui {
         let is_glassy = self.is_glass_enabled();
         let style = GlassStyle::panel(is_glassy);
         GlassFrame::new(style)
-            .inner_margin(Margin::same(12.0_f32))
+            .inner_margin(Margin::same(12))
             .show(self, add_contents)
     }
 
@@ -555,7 +560,7 @@ impl UiGlassExt for Ui {
         let is_glassy = self.is_glass_enabled();
         let style = GlassStyle::player_pill(is_glassy, false, false);
         GlassFrame::new(style)
-            .inner_margin(Margin::symmetric(16.0_f32, 8.0_f32))
+            .inner_margin(Margin::symmetric(16, 8))
             .show(self, add_contents)
     }
 
@@ -607,7 +612,7 @@ mod tests {
     fn test_glass_style_pill_presets() {
         let idle_glass = GlassStyle::player_pill(true, false, false);
         assert!(idle_glass.is_glassy);
-        assert_eq!(idle_glass.rounding, Rounding::same(36.0_f32));
+        assert_eq!(idle_glass.rounding, CornerRadius::same(36));
         assert!(idle_glass.accent_tint.is_none());
 
         let playing_glass = GlassStyle::player_pill(true, true, true);
@@ -641,22 +646,21 @@ mod tests {
     #[test]
     fn test_ui_glass_ext_container_runs_content() {
         let ctx = egui::Context::default();
-        let _ = ctx.run(Default::default(), |ctx| {
-            set_ambient_glass_enabled(ctx, true);
-            egui::CentralPanel::default().show(ctx, |ui| {
-                assert!(ui.is_glass_enabled());
-                let resp = ui.glass_card(|ui| {
-                    ui.label("Inside glass card");
-                    42
-                });
-                assert_eq!(resp.inner, 42);
-
-                let resp_pill = ui.glass_pill(|ui| {
-                    ui.label("Inside glass pill");
-                    "pill"
-                });
-                assert_eq!(resp_pill.inner, "pill");
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            set_ambient_glass_enabled(ui.ctx(), true);
+            assert!(ui.is_glass_enabled());
+            let resp = ui.glass_card(|ui| {
+                ui.label("Inside glass card");
+                42
             });
+            assert_eq!(resp.inner, 42);
+
+            let resp_pill = ui.glass_pill(|ui| {
+                ui.label("Inside glass pill");
+                "pill"
+            });
+            assert_eq!(resp_pill.inner, "pill");
         });
+        output.textures_delta.clear();
     }
 }

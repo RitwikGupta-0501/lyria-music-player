@@ -12,6 +12,8 @@ pub mod settings;
 pub mod library;
 pub mod album_card;
 pub mod explore;
+pub mod downloads;
+pub mod home;
 
 pub mod components;
 pub mod extensions;
@@ -40,13 +42,17 @@ pub use player_bar::{
 pub use explore::{
     render_explore_view, ExploreIcons, ExploreState, RemoteImageCache,
 };
+#[allow(unused_imports)]
+pub use downloads::{
+    render_downloads_view, DownloadsIcons, DownloadsTab, DownloadsViewState,
+};
 pub use extensions::{
     render_extensions_view, ExtensionsIcons, ExtensionsViewState,
 };
 #[allow(unused_imports)]
 pub use extensions::ExtensionTab;
-#[allow(unused_imports)]
-pub use views::{
-    render_home_view, render_downloads_view,
-    render_settings_view,
+pub use home::{
+    render_home_view, HomeIcons, HomeViewState,
 };
+#[allow(unused_imports)]
+pub use views::render_settings_view;

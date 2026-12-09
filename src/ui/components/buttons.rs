@@ -1,5 +1,5 @@
 use egui::{
-    vec2, Color32, FontId, Pos2, Rect, Response, Rounding, Sense, Stroke, TextureHandle, Ui,
+    vec2, Color32, CornerRadius, FontId, Pos2, Response, Sense, Stroke, Ui,
 };
 
 use crate::ui::theme::{
@@ -13,7 +13,7 @@ pub const DANGER_CORAL_HOVER: Color32 = DANGER_HOVER;
 
 pub fn ghost_button(
     ui: &mut Ui,
-    icon: Option<&TextureHandle>,
+    icon: Option<&str>,
     label: &str,
     is_loading: bool,
     disabled: bool,
@@ -23,9 +23,9 @@ pub fn ghost_button(
 
 pub fn ghost_button_with_trailing(
     ui: &mut Ui,
-    icon: Option<&TextureHandle>,
+    icon: Option<&str>,
     label: &str,
-    trailing_icon: Option<&TextureHandle>,
+    trailing_icon: Option<&str>,
     is_loading: bool,
     disabled: bool,
 ) -> Response {
@@ -75,9 +75,10 @@ pub fn ghost_button_with_trailing(
     let painter = ui.painter();
     painter.rect(
         rect,
-        Rounding::same(6.0),
+        CornerRadius::same(6),
         bg_fill,
         Stroke::new(1.0_f32, border_color),
+        egui::StrokeKind::Inside,
     );
 
     let mut cur_x = rect.min.x + padding.x;
@@ -88,12 +89,12 @@ pub fn ghost_button_with_trailing(
         ui.ctx().request_repaint();
         paint_spinner(painter, Pos2::new(cur_x + icon_size / 2.0, center_y), icon_size, text_color, time);
         cur_x += icon_size + icon_spacing;
-    } else if let Some(tex) = icon {
-        let icon_rect = Rect::from_center_size(Pos2::new(cur_x + icon_size / 2.0, center_y), vec2(icon_size, icon_size));
-        painter.image(
-            tex.id(),
-            icon_rect,
-            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+    } else if let Some(glyph) = icon {
+        painter.text(
+            Pos2::new(cur_x + icon_size / 2.0, center_y),
+            egui::Align2::CENTER_CENTER,
+            glyph,
+            FontId::proportional(icon_size),
             text_color,
         );
         cur_x += icon_size + icon_spacing;
@@ -103,13 +104,13 @@ pub fn ghost_button_with_trailing(
     painter.galley(text_pos, ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(13.0), text_color), Color32::TRANSPARENT);
     cur_x += galley.size().x;
 
-    if let Some(tex) = trailing_icon {
+    if let Some(glyph) = trailing_icon {
         cur_x += trailing_spacing;
-        let icon_rect = Rect::from_center_size(Pos2::new(cur_x + trailing_size / 2.0, center_y), vec2(trailing_size, trailing_size));
-        painter.image(
-            tex.id(),
-            icon_rect,
-            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+        painter.text(
+            Pos2::new(cur_x + trailing_size / 2.0, center_y),
+            egui::Align2::CENTER_CENTER,
+            glyph,
+            FontId::proportional(trailing_size),
             text_color,
         );
     }
@@ -119,7 +120,7 @@ pub fn ghost_button_with_trailing(
 
 pub fn primary_button(
     ui: &mut Ui,
-    icon: Option<&TextureHandle>,
+    icon: Option<&str>,
     label: &str,
     is_loading: bool,
     disabled: bool,
@@ -153,9 +154,10 @@ pub fn primary_button(
     let painter = ui.painter();
     painter.rect(
         rect,
-        Rounding::same(7.0),
+        CornerRadius::same(7),
         bg_color,
         Stroke::NONE,
+        egui::StrokeKind::Inside,
     );
 
     let mut cur_x = rect.min.x + padding.x;
@@ -166,12 +168,12 @@ pub fn primary_button(
         ui.ctx().request_repaint();
         paint_spinner(painter, Pos2::new(cur_x + icon_size / 2.0, center_y), icon_size, text_color, time);
         cur_x += icon_size + icon_spacing;
-    } else if let Some(tex) = icon {
-        let icon_rect = Rect::from_center_size(Pos2::new(cur_x + icon_size / 2.0, center_y), vec2(icon_size, icon_size));
-        painter.image(
-            tex.id(),
-            icon_rect,
-            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+    } else if let Some(glyph) = icon {
+        painter.text(
+            Pos2::new(cur_x + icon_size / 2.0, center_y),
+            egui::Align2::CENTER_CENTER,
+            glyph,
+            FontId::proportional(icon_size),
             text_color,
         );
         cur_x += icon_size + icon_spacing;
@@ -185,7 +187,7 @@ pub fn primary_button(
 
 pub fn danger_button(
     ui: &mut Ui,
-    icon: Option<&TextureHandle>,
+    icon: Option<&str>,
     label: &str,
     is_loading: bool,
     disabled: bool,
@@ -219,9 +221,10 @@ pub fn danger_button(
     let painter = ui.painter();
     painter.rect(
         rect,
-        Rounding::same(7.0),
+        CornerRadius::same(7),
         bg_color,
         Stroke::NONE,
+        egui::StrokeKind::Inside,
     );
 
     let mut cur_x = rect.min.x + padding.x;
@@ -232,12 +235,12 @@ pub fn danger_button(
         ui.ctx().request_repaint();
         paint_spinner(painter, Pos2::new(cur_x + icon_size / 2.0, center_y), icon_size, text_color, time);
         cur_x += icon_size + icon_spacing;
-    } else if let Some(tex) = icon {
-        let icon_rect = Rect::from_center_size(Pos2::new(cur_x + icon_size / 2.0, center_y), vec2(icon_size, icon_size));
-        painter.image(
-            tex.id(),
-            icon_rect,
-            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+    } else if let Some(glyph) = icon {
+        painter.text(
+            Pos2::new(cur_x + icon_size / 2.0, center_y),
+            egui::Align2::CENTER_CENTER,
+            glyph,
+            FontId::proportional(icon_size),
             text_color,
         );
         cur_x += icon_size + icon_spacing;
@@ -251,7 +254,7 @@ pub fn danger_button(
 
 pub fn bento_button(
     ui: &mut Ui,
-    icon: Option<&TextureHandle>,
+    icon: Option<&str>,
     label: &str,
     is_loading: bool,
     disabled: bool,
@@ -297,9 +300,10 @@ pub fn bento_button(
     let painter = ui.painter();
     painter.rect(
         rect,
-        Rounding::same(6.0),
+        CornerRadius::same(6),
         bg_color,
         Stroke::new(1.0_f32, border_color),
+        egui::StrokeKind::Inside,
     );
 
     let total_w = content_w;
@@ -311,12 +315,12 @@ pub fn bento_button(
         ui.ctx().request_repaint();
         paint_spinner(painter, Pos2::new(cur_x + icon_size / 2.0, center_y), icon_size, text_color, time);
         cur_x += icon_size + icon_spacing;
-    } else if let Some(tex) = icon {
-        let icon_rect = Rect::from_center_size(Pos2::new(cur_x + icon_size / 2.0, center_y), vec2(icon_size, icon_size));
-        painter.image(
-            tex.id(),
-            icon_rect,
-            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+    } else if let Some(glyph) = icon {
+        painter.text(
+            Pos2::new(cur_x + icon_size / 2.0, center_y),
+            egui::Align2::CENTER_CENTER,
+            glyph,
+            FontId::proportional(icon_size),
             text_color,
         );
         cur_x += icon_size + icon_spacing;

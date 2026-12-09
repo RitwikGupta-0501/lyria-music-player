@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use egui::{
-    pos2, vec2, Align2, Color32, FontId, Rect, Response, RichText, Rounding, Sense, Stroke, Ui,
+    pos2, vec2, Align2, Color32, CornerRadius, FontId, Rect, Response, RichText, Sense, Stroke, Ui,
 };
 use lyria_core::db::queries::DataCategory;
 use lyria_core::db::DbRequest;
@@ -105,6 +105,7 @@ impl SettingsViewState {
 
     pub fn set_setting(&mut self, state: &AppState, key: &str, value: &str) {
         self.settings_cache.insert(key.to_string(), value.to_string());
+        lyria_core::apply_runtime_setting(state, key, value);
         let (tx, _rx) = tokio::sync::oneshot::channel();
         let _ = state.db_tx.send(DbRequest::SetSetting {
             key: key.to_string(),
@@ -147,7 +148,7 @@ impl SettingsViewState {
 
         // ── 1. Left Navigation Pane (Fixed 250px width, covers full vertical height) ──
         let nav_rect = Rect::from_min_size(avail_rect.min, vec2(nav_width, avail_rect.height()));
-        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(nav_rect), |ui| {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(nav_rect), |ui| {
             self.render_navigation_pane(ui);
         });
 
@@ -167,7 +168,7 @@ impl SettingsViewState {
             avail_rect.max,
         );
 
-        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(content_rect), |ui| {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(content_rect), |ui| {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
@@ -260,7 +261,7 @@ impl SettingsViewState {
                     // Soft amber background tint
                     painter.rect_filled(
                         rect,
-                        Rounding::same(6.0_f32),
+                        CornerRadius::same(6),
                         Color32::from_rgba_premultiplied(19, 14, 10, 22),
                     );
                     // Left amber active vertical indicator pill (3px wide)
@@ -270,14 +271,14 @@ impl SettingsViewState {
                     );
                     painter.rect_filled(
                         pill_rect,
-                        Rounding { nw: 0.0, sw: 0.0, ne: 3.0, se: 3.0 },
+                        CornerRadius { nw: 0, sw: 0, ne: 3, se: 3 },
                         ACCENT_AMBER,
                     );
                 } else if response.hovered() {
                     // Soft matte gray hover highlight (no harsh solid white)
                     painter.rect_filled(
                         rect,
-                        Rounding::same(6.0_f32),
+                        CornerRadius::same(6),
                         Color32::from_rgb(26, 26, 32),
                     );
                 }
@@ -469,11 +470,11 @@ impl SettingsViewState {
 
         // Studio Dark Theme Card
         ui.add_space(8.0);
-        egui::Frame::none()
+        egui::Frame::NONE
             .fill(SURFACE_ELEVATED)
             .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-            .rounding(Rounding::same(8.0_f32))
-            .inner_margin(16.0)
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(16)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
@@ -487,8 +488,8 @@ impl SettingsViewState {
                         ui.add(
                             egui::Label::new(
                                 RichText::new("High-contrast obsidian theme with subtle warm amber accents inspired by analog studio consoles.")
-                                    .size(12.0)
-                                    .color(TEXT_MUTED),
+                                .size(12.0)
+                                .color(TEXT_MUTED),
                             )
                             .wrap(),
                         );
@@ -513,11 +514,11 @@ impl SettingsViewState {
         ui.add_space(12.0);
 
         // Typography Card
-        egui::Frame::none()
+        egui::Frame::NONE
             .fill(SURFACE_ELEVATED)
             .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-            .rounding(Rounding::same(8.0_f32))
-            .inner_margin(16.0)
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(16)
             .show(ui, |ui| {
                 ui.vertical(|ui| {
                     ui.label(
@@ -649,8 +650,8 @@ impl SettingsViewState {
         ui.horizontal(|ui| {
             ui.add_space(4.0);
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width().min(500.0), 26.0), Sense::hover());
-            ui.painter().rect_filled(rect, Rounding::same(4.0_f32), Color32::from_rgb(18, 18, 22));
-            ui.painter().rect_stroke(rect, Rounding::same(4.0_f32), Stroke::new(1.0_f32, BORDER_SUBTLE));
+            ui.painter().rect_filled(rect, CornerRadius::same(4), Color32::from_rgb(18, 18, 22));
+            ui.painter().rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.0_f32, BORDER_SUBTLE), egui::StrokeKind::Inside);
             ui.painter().text(
                 pos2(rect.min.x + 8.0, rect.center().y - 6.0),
                 Align2::LEFT_TOP,
@@ -696,11 +697,11 @@ impl SettingsViewState {
         ui.add_space(12.0);
 
         // Purge Application Data (Soft transparent red background)
-        egui::Frame::none()
+        egui::Frame::NONE
             .fill(DANGER_BG)
             .stroke(Stroke::new(1.0_f32, DANGER_BORDER))
-            .rounding(Rounding::same(8.0_f32))
-            .inner_margin(18.0)
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(18)
             .show(ui, |ui| {
                 ui.vertical(|ui| {
                     ui.label(
@@ -781,7 +782,7 @@ impl SettingsViewState {
             |ui| action_button(ui, btn_text, ButtonStyle::Secondary),
         ).clicked() && log_enabled {
             let logs = lyria_core::logger::copy_debug_log_to_clipboard();
-            ui.output_mut(|o| o.copied_text = logs);
+            ui.ctx().copy_text(logs);
             self.copied_logs_instant = Some(Instant::now());
             self.show_toast("Debug logs copied to clipboard.", false);
         }
@@ -830,13 +831,13 @@ impl SettingsViewState {
     // MODAL: Data Purge Dialog
     // ─────────────────────────────────────────────────────────────────────────────
     fn render_purge_modal(&mut self, ui: &mut Ui, state: &AppState) {
-        let screen_rect = ui.ctx().screen_rect();
+        let screen_rect = ui.ctx().viewport_rect();
         let painter = ui.painter();
 
         // 1. Semi-transparent dark backdrop
         painter.rect_filled(
             screen_rect,
-            0.0,
+            CornerRadius::ZERO,
             Color32::from_rgba_unmultiplied(0, 0, 0, 180),
         );
 
@@ -849,8 +850,8 @@ impl SettingsViewState {
         );
 
         // Modal background frame
-        painter.rect_filled(modal_rect, Rounding::same(10.0_f32), Color32::from_rgb(20, 20, 24));
-        painter.rect_stroke(modal_rect, Rounding::same(10.0_f32), Stroke::new(1.0_f32, BORDER_SUBTLE));
+        painter.rect_filled(modal_rect, CornerRadius::same(10), Color32::from_rgb(20, 20, 24));
+        painter.rect_stroke(modal_rect, CornerRadius::same(10), Stroke::new(1.0_f32, BORDER_SUBTLE), egui::StrokeKind::Inside);
 
         let categories = [
             (
@@ -898,7 +899,7 @@ impl SettingsViewState {
         ];
 
         // Allocate modal contents UI
-        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(modal_rect.shrink(20.0)), |ui| {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(modal_rect.shrink(20.0)), |ui| {
             ui.vertical(|ui| {
                 // Header
                 ui.horizontal(|ui| {
@@ -911,7 +912,7 @@ impl SettingsViewState {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let (close_rect, close_resp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
                         let close_bg = if close_resp.hovered() { Color32::from_rgb(36, 36, 44) } else { Color32::TRANSPARENT };
-                        ui.painter().rect_filled(close_rect, Rounding::same(4.0_f32), close_bg);
+                        ui.painter().rect_filled(close_rect, CornerRadius::same(4), close_bg);
                         ui.painter().text(close_rect.center(), Align2::CENTER_CENTER, "✕", FontId::proportional(14.0), TEXT_MUTED);
                         if close_resp.clicked() {
                             self.show_purge_modal = false;
@@ -1012,7 +1013,7 @@ impl SettingsViewState {
     fn render_toast(&mut self, ui: &mut Ui) {
         if let Some((msg, instant, is_error)) = &self.toast {
             if instant.elapsed().as_secs_f32() < 3.0 {
-                let screen_rect = ui.ctx().screen_rect();
+                let screen_rect = ui.ctx().viewport_rect();
                 let toast_w = 320.0;
                 let toast_h = 36.0;
                 let toast_rect = Rect::from_min_size(
@@ -1032,8 +1033,8 @@ impl SettingsViewState {
                 };
 
                 let painter = ui.painter();
-                painter.rect_filled(toast_rect, Rounding::same(6.0_f32), bg_color);
-                painter.rect_stroke(toast_rect, Rounding::same(6.0_f32), Stroke::new(1.0_f32, stroke_color));
+                painter.rect_filled(toast_rect, CornerRadius::same(6), bg_color);
+                painter.rect_stroke(toast_rect, CornerRadius::same(6), Stroke::new(1.0_f32, stroke_color), egui::StrokeKind::Inside);
                 painter.text(
                     toast_rect.center(),
                     Align2::CENTER_CENTER,
@@ -1132,7 +1133,7 @@ pub fn setting_row(
 /// - Selected option with amber tint `rgba(181, 142, 98, 0.12)` and amber checkmark "✓"
 pub fn custom_select<T: PartialEq + Clone>(
     ui: &mut Ui,
-    id_salt: impl std::hash::Hash,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
     current_value: &mut T,
     options: &[(T, &str)],
     width: f32,
@@ -1140,11 +1141,11 @@ pub fn custom_select<T: PartialEq + Clone>(
     let desired_size = vec2(width, 32.0);
     let (rect, mut response) = ui.allocate_exact_size(desired_size, Sense::click());
 
-    let popup_id = ui.make_persistent_id(id_salt);
+    let popup_id = ui.make_persistent_id(&id_salt);
     if response.clicked() {
-        ui.memory_mut(|mem| mem.toggle_popup(popup_id));
+        egui::Popup::toggle_id(ui.ctx(), popup_id);
     }
-    let is_open = ui.memory(|mem| mem.is_popup_open(popup_id));
+    let is_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
 
     let painter = ui.painter();
 
@@ -1165,9 +1166,10 @@ pub fn custom_select<T: PartialEq + Clone>(
 
     painter.rect(
         rect,
-        Rounding::same(8.0_f32),
+        CornerRadius::same(8),
         bg_color,
         Stroke::new(1.0_f32, border_color),
+        egui::StrokeKind::Inside,
     );
 
     // ── 2. Truncated Text Label (with ellipsis) ──
@@ -1233,27 +1235,26 @@ pub fn custom_select<T: PartialEq + Clone>(
 
     // ── 4. Dropdown Menu Popup (CustomSelect Menu 1:1) ──
     let mut value_changed = false;
-    egui::popup::popup_below_widget(
-        ui,
-        popup_id,
-        &response,
-        egui::popup::PopupCloseBehavior::CloseOnClickOutside,
-        |ui| {
+    egui::Popup::from_response(&response)
+        .id(popup_id)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .frame(egui::Frame::NONE)
+        .show(|ui| {
             let menu_w = width.clamp(200.0, 320.0);
             ui.set_min_width(menu_w);
             ui.style_mut().spacing.item_spacing = vec2(0.0, 2.0);
 
-            egui::Frame::none()
+            egui::Frame::NONE
                 .fill(Color32::from_rgb(22, 22, 24))
                 .stroke(Stroke::new(1.0_f32, Color32::from_rgb(44, 44, 52)))
-                .rounding(Rounding::same(8.0_f32))
+                .corner_radius(CornerRadius::same(8))
                 .shadow(egui::Shadow {
-                    offset: vec2(0.0, 10.0),
-                    blur: 30.0,
-                    spread: 0.0,
+                    offset: [0, 10],
+                    blur: 30,
+                    spread: 0,
                     color: Color32::from_rgba_premultiplied(0, 0, 0, 180),
                 })
-                .inner_margin(4.0)
+                .inner_margin(4)
                 .show(ui, |ui| {
                     for (opt_val, opt_label) in options {
                         let is_selected = opt_val == current_value;
@@ -1267,14 +1268,14 @@ pub fn custom_select<T: PartialEq + Clone>(
                             // Amber subtle tint matching SvelteKit rgba(181, 142, 98, 0.12)
                             opt_painter.rect_filled(
                                 opt_rect,
-                                Rounding::same(6.0_f32),
+                                CornerRadius::same(6),
                                 Color32::from_rgba_premultiplied(19, 14, 10, 22),
                             );
                         } else if opt_resp.hovered() {
                             // Soft gray hover matching rgba(255, 255, 255, 0.06)
                             opt_painter.rect_filled(
                                 opt_rect,
-                                Rounding::same(6.0_f32),
+                                CornerRadius::same(6),
                                 Color32::from_rgb(32, 32, 38),
                             );
                         }
@@ -1310,12 +1311,11 @@ pub fn custom_select<T: PartialEq + Clone>(
                         if opt_resp.clicked() {
                             *current_value = opt_val.clone();
                             value_changed = true;
-                            ui.memory_mut(|mem| mem.close_popup());
+                            egui::Popup::close_id(ui.ctx(), popup_id);
                         }
                     }
                 });
-        },
-    );
+        });
 
     if value_changed {
         response.mark_changed();
@@ -1341,12 +1341,13 @@ pub fn toggle_switch(ui: &mut Ui, on: &mut bool) -> Response {
     let bg_color = lerp_color(Color32::from_rgb(28, 28, 36), ACCENT_AMBER, how_on);
     let border_color = lerp_color(Color32::from_rgb(50, 50, 62), ACCENT_AMBER, how_on);
 
-    let rounding = Rounding::same(rect.height() / 2.0);
+    let rounding = CornerRadius::same((rect.height() / 2.0).round() as u8);
     painter.rect(
         rect,
         rounding,
         bg_color,
         Stroke::new(1.0_f32, border_color),
+        egui::StrokeKind::Inside,
     );
 
     // Thumb:
@@ -1416,9 +1417,10 @@ pub fn action_button(ui: &mut Ui, text: &str, style: ButtonStyle) -> Response {
 
     painter.rect(
         rect,
-        Rounding::same(6.0_f32),
+        CornerRadius::same(6),
         bg_color,
         Stroke::new(1.0_f32, stroke_color),
+        egui::StrokeKind::Inside,
     );
 
     painter.text(
@@ -1493,8 +1495,8 @@ fn render_key_badge(ui: &mut Ui, key: &str) {
         Color32::from_rgb(44, 44, 52)
     };
 
-    painter.rect_filled(rect, Rounding::same(4.0_f32), bg_color);
-    painter.rect_stroke(rect, Rounding::same(4.0_f32), Stroke::new(1.0_f32, border_color));
+    painter.rect_filled(rect, CornerRadius::same(4), bg_color);
+    painter.rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.0_f32, border_color), egui::StrokeKind::Inside);
 
     painter.text(
         rect.center(),

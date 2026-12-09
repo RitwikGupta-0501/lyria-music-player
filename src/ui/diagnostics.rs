@@ -183,7 +183,7 @@ fn filter_chip(ui: &mut Ui, current: &mut LevelFilter, target: LevelFilter, labe
     let btn = egui::Button::new(RichText::new(label).size(11.0).color(fg))
         .fill(bg)
         .stroke(egui::Stroke::new(1.0_f32, if is_active { ACCENT_AMBER } else { BORDER_SUBTLE }))
-        .rounding(egui::Rounding::same(3.0));
+        .corner_radius(egui::CornerRadius::same(3));
 
     if ui.add(btn).clicked() {
         *current = target;

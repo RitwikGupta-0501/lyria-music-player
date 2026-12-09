@@ -1,4 +1,4 @@
-use egui::{vec2, Pos2, Rect, TextureHandle, Ui};
+use egui::{vec2, FontId, Ui};
 use crate::ui::theme::{ECHO_TEXT_3, TEXT_MUTED, TEXT_PRIMARY};
 
 pub struct EmptyState;
@@ -6,7 +6,7 @@ pub struct EmptyState;
 impl EmptyState {
     pub fn render(
         ui: &mut Ui,
-        icon: Option<&TextureHandle>,
+        icon: Option<&str>,
         icon_size: f32,
         title: &str,
         description: Option<&str>,
@@ -14,13 +14,14 @@ impl EmptyState {
         ui.vertical_centered(|ui| {
             ui.add_space(32.0);
 
-            if let Some(tex) = icon {
+            if let Some(glyph) = icon {
                 let (rect, _) = ui.allocate_exact_size(vec2(icon_size, icon_size), egui::Sense::hover());
                 if ui.is_rect_visible(rect) {
-                    ui.painter().image(
-                        tex.id(),
-                        rect,
-                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        glyph,
+                        FontId::proportional(icon_size),
                         ECHO_TEXT_3,
                     );
                 }
@@ -51,21 +52,22 @@ impl EmptyState {
 
     pub fn render_large(
         ui: &mut Ui,
-        icon: Option<&TextureHandle>,
+        icon: Option<&str>,
         title: &str,
         description: &str,
     ) {
         ui.vertical_centered(|ui| {
             ui.add_space(60.0);
 
-            if let Some(tex) = icon {
+            if let Some(glyph) = icon {
                 let icon_size = 48.0;
                 let (rect, _) = ui.allocate_exact_size(vec2(icon_size, icon_size), egui::Sense::hover());
                 if ui.is_rect_visible(rect) {
-                    ui.painter().image(
-                        tex.id(),
-                        rect,
-                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        glyph,
+                        FontId::proportional(icon_size),
                         ECHO_TEXT_3,
                     );
                 }

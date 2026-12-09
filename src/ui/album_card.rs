@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use egui::{
-    pos2, vec2, Align2, Color32, FontId, Rect, Rounding, Sense, Stroke, TextureHandle,
-    TextureOptions, Ui,
+    pos2, vec2, Align2, Color32, CornerRadius, FontId, Rect, Sense, Stroke, TextureHandle,
+    Ui,
 };
 
 use super::glass::is_ambient_glass_enabled;
@@ -9,53 +9,54 @@ use super::theme::{ACCENT_AMBER, ACCENT_AMBER_MUTED, TEXT_MUTED, TEXT_PRIMARY};
 
 // ── AlbumCardIcons ────────────────────────────────────────────────────────────
 
+#[derive(Clone, Copy)]
 pub struct AlbumCardIcons {
-    pub play_fill: TextureHandle,
-    pub heart_bold: TextureHandle,
-    pub heart_fill: TextureHandle,
-    pub disc_regular: TextureHandle,
+    pub play_fill: &'static str,
+    pub heart_bold: &'static str,
+    pub heart_fill: &'static str,
+    pub disc_regular: &'static str,
+}
+
+impl Default for AlbumCardIcons {
+    fn default() -> Self {
+        Self {
+            play_fill: egui_phosphor::regular::PLAY,
+            heart_bold: egui_phosphor::regular::HEART,
+            heart_fill: egui_phosphor::regular::HEART,
+            disc_regular: egui_phosphor::regular::DISC,
+        }
+    }
 }
 
 impl AlbumCardIcons {
-    pub fn new(ctx: &egui::Context) -> Self {
-        Self {
-            play_fill: load_tex(ctx, "ac_icon_play", include_bytes!("../../assets/icons/player/play_fill.png")),
-            heart_bold: load_tex(ctx, "ac_icon_heart_bold", include_bytes!("../../assets/icons/player/heart_bold.png")),
-            heart_fill: load_tex(ctx, "ac_icon_heart_fill", include_bytes!("../../assets/icons/player/heart_fill.png")),
-            disc_regular: load_tex(ctx, "ac_icon_disc_reg", include_bytes!("../../assets/icons/sidebar/disc_regular.png")),
-        }
+    #[allow(dead_code)]
+    pub fn new(_ctx: &egui::Context) -> Self {
+        Self::default()
     }
 
-    pub fn get(ctx: &egui::Context) -> Arc<Self> {
-        let id = egui::Id::new("lyria_album_card_icons");
-        if let Some(icons) = ctx.data(|d| d.get_temp::<Arc<Self>>(id)) {
-            return icons;
-        }
-        let icons = Arc::new(Self::new(ctx));
-        ctx.data_mut(|d| {
-            d.insert_temp(id, icons.clone());
-        });
-        icons
+    pub fn get(_ctx: &egui::Context) -> Arc<Self> {
+        Arc::new(Self::default())
     }
-}
-
-fn load_tex(ctx: &egui::Context, name: &str, bytes: &[u8]) -> egui::TextureHandle {
-    let img = image::load_from_memory(bytes).expect("Valid embedded PNG icon").to_rgba8();
-    let (w, h) = img.dimensions();
-    let color_img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &img.into_raw());
-    ctx.load_texture(name, color_img, TextureOptions::LINEAR)
 }
 
 fn paint_icon(
     painter: &egui::Painter,
-    texture: &TextureHandle,
-    rect: Rect,
+    glyph: &str,
+    center: egui::Pos2,
+    size: f32,
     tint: Color32,
+    is_fill: bool,
 ) {
-    painter.image(
-        texture.id(),
-        rect,
-        Rect::from_min_max(pos2(0.0_f32, 0.0_f32), pos2(1.0_f32, 1.0_f32)),
+    let font_id = if is_fill {
+        FontId::new(size, egui::FontFamily::Name("phosphor-fill".into()))
+    } else {
+        FontId::proportional(size)
+    };
+    painter.text(
+        center,
+        Align2::CENTER_CENTER,
+        glyph,
+        font_id,
         tint,
     );
 }
@@ -87,9 +88,9 @@ impl AlbumCardResponse {
 }
 
 impl<'a> AlbumCard<'a> {
-    pub fn new(id_source: impl std::hash::Hash, title: &'a str, artist: &'a str) -> Self {
+    pub fn new(id_source: impl std::hash::Hash + std::fmt::Debug, title: &'a str, artist: &'a str) -> Self {
         Self {
-            id_source: egui::Id::new(id_source),
+            id_source: egui::Id::unique(id_source),
             title,
             artist,
             cover_texture: None,
@@ -160,7 +161,7 @@ impl<'a> AlbumCard<'a> {
                 let shadow_rect = art_rect.expand(2.0_f32).translate(vec2(0.0_f32, 4.0_f32));
                 painter.rect_filled(
                     shadow_rect,
-                    Rounding::same(14.0_f32),
+                    CornerRadius::same(14),
                     Color32::from_rgba_unmultiplied(0, 0, 0, 130),
                 );
             } else if hover_anim > 0.0_f32 {
@@ -169,7 +170,7 @@ impl<'a> AlbumCard<'a> {
                 let shadow_rect = art_rect.translate(vec2(0.0_f32, 6.0_f32 * hover_anim));
                 painter.rect_filled(
                     shadow_rect,
-                    Rounding::same(12.0_f32),
+                    CornerRadius::same(12),
                     Color32::from_rgba_unmultiplied(0, 0, 0, shadow_alpha),
                 );
             }
@@ -177,7 +178,7 @@ impl<'a> AlbumCard<'a> {
             // ── 2. Squircle Container Background (#141416) ──
             painter.rect_filled(
                 art_rect,
-                Rounding::same(12.0_f32),
+                CornerRadius::same(12),
                 Color32::from_rgb(20, 20, 22),
             );
 
@@ -186,28 +187,28 @@ impl<'a> AlbumCard<'a> {
                 // Image artwork with 5% zoom on hover (SvelteKit: transform: scale(1.05))
                 let zoom = 1.0_f32 + 0.05_f32 * hover_anim;
                 let uv_margin = (1.0_f32 - 1.0_f32 / zoom) * 0.5_f32;
-                painter.add(egui::epaint::RectShape {
-                    rect: art_rect,
-                    rounding: Rounding::same(12.0_f32),
-                    fill: Color32::WHITE,
-                    stroke: Stroke::NONE,
-                    blur_width: 0.0_f32,
-                    fill_texture_id: texture.id(),
-                    uv: Rect::from_min_max(
+                painter.add(egui::epaint::RectShape::filled(
+                    art_rect,
+                    CornerRadius::same(12),
+                    Color32::WHITE,
+                ).with_texture(
+                    texture.id(),
+                    Rect::from_min_max(
                         pos2(uv_margin, uv_margin),
                         pos2(1.0_f32 - uv_margin, 1.0_f32 - uv_margin),
                     ),
-                });
+                ));
             } else {
                 // SvelteKit art-placeholder: radial-gradient(circle at center, #18181b 0%, #09090b 100%)
                 // with Phosphor <Disc size={48} weight="thin" color="rgba(255, 255, 255, 0.35)" />
                 let disc_size = (card_w * 0.28_f32).clamp(32.0_f32, 48.0_f32);
-                let disc_rect = Rect::from_center_size(art_rect.center(), vec2(disc_size, disc_size));
                 paint_icon(
                     painter,
-                    &icons.disc_regular,
-                    disc_rect,
+                    icons.disc_regular,
+                    art_rect.center(),
+                    disc_size,
                     Color32::from_rgba_unmultiplied(255, 255, 255, 90), // ~35% white
+                    false,
                 );
             }
 
@@ -224,8 +225,8 @@ impl<'a> AlbumCard<'a> {
             };
             let stroke_inset = border_stroke.width * 0.5_f32;
             let stroke_rect = art_rect.shrink(stroke_inset);
-            let stroke_rounding = Rounding::same((12.0_f32 - stroke_inset).max(0.0));
-            painter.rect_stroke(stroke_rect, stroke_rounding, border_stroke);
+            let stroke_rounding = CornerRadius::same(((12.0_f32 - stroke_inset).max(0.0).round()) as u8);
+            painter.rect_stroke(stroke_rect, stroke_rounding, border_stroke, egui::StrokeKind::Inside);
 
             // ── 5. Provider Badge (e.g. YouTube) ──
             if let Some(badge) = self.provider_badge {
@@ -239,13 +240,14 @@ impl<'a> AlbumCard<'a> {
                 // SvelteKit: background: rgba(18, 18, 20, 0.75); border: 1px solid rgba(255, 255, 255, 0.1); color: #D4A86E;
                 painter.rect_filled(
                     badge_rect,
-                    Rounding::same(6.0_f32),
+                    CornerRadius::same(6),
                     Color32::from_rgba_unmultiplied(18, 18, 20, 190),
                 );
                 painter.rect_stroke(
                     badge_rect,
-                    Rounding::same(6.0_f32),
+                    CornerRadius::same(6),
                     Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 25)),
+                    egui::StrokeKind::Inside,
                 );
                 painter.text(
                     badge_rect.center(),
@@ -270,7 +272,7 @@ impl<'a> AlbumCard<'a> {
                 let overlay_alpha = (90.0_f32 * hover_anim) as u8;
                 painter.rect_filled(
                     art_rect,
-                    Rounding::same(12.0_f32),
+                    CornerRadius::same(12),
                     Color32::from_rgba_unmultiplied(0, 0, 0, overlay_alpha),
                 );
 
@@ -297,15 +299,13 @@ impl<'a> AlbumCard<'a> {
                 painter.circle_filled(play_btn_center, r, btn_fill);
 
                 // Phosphor Play Icon with +1px optical centering offset (SvelteKit: .icon-optical-wrap)
-                let play_icon_rect = Rect::from_center_size(
-                    pos2(play_btn_center.x + 1.0_f32, play_btn_center.y),
-                    vec2(18.0_f32 * btn_scale, 18.0_f32 * btn_scale),
-                );
                 paint_icon(
                     painter,
-                    &icons.play_fill,
-                    play_icon_rect,
+                    icons.play_fill,
+                    pos2(play_btn_center.x + 1.0_f32, play_btn_center.y),
+                    18.0_f32 * btn_scale,
                     Color32::from_rgb(14, 14, 16),
+                    true,
                 );
 
                 if play_btn_hovered && ui.input(|i| i.pointer.primary_clicked()) {
@@ -370,10 +370,16 @@ impl<'a> AlbumCard<'a> {
                 painter.circle_stroke(like_btn_center, lr, like_stroke);
 
                 // Genuine Phosphor Heart Icon: filled #ffd285 when liked, bold white when unliked
-                let heart_tex = if self.is_saved { &icons.heart_fill } else { &icons.heart_bold };
+                let (heart_glyph, heart_fill) = if self.is_saved { (icons.heart_fill, true) } else { (icons.heart_bold, false) };
                 let heart_tint = if self.is_saved { Color32::from_rgb(255, 210, 133) } else { Color32::WHITE };
-                let heart_rect = Rect::from_center_size(like_btn_center, vec2(16.0_f32 * like_scale, 16.0_f32 * like_scale));
-                paint_icon(painter, heart_tex, heart_rect, heart_tint);
+                paint_icon(
+                    painter,
+                    heart_glyph,
+                    like_btn_center,
+                    16.0_f32 * like_scale,
+                    heart_tint,
+                    heart_fill,
+                );
 
                 if like_btn_hovered && ui.input(|i| i.pointer.primary_clicked()) {
                     like_clicked = true;

@@ -42,6 +42,7 @@ pub fn render_spotlight_carousel(
         card_rect,
         16.0,
         Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 20)),
+        egui::StrokeKind::Inside,
     );
 
     // Ambient cover art backdrop (dimmed subtle wash across the card)
@@ -67,6 +68,7 @@ pub fn render_spotlight_carousel(
         art_rect,
         12.0,
         Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 30)),
+        egui::StrokeKind::Inside,
     );
 
     if let Some(art_url) = &spot.cover_art_url {
@@ -80,7 +82,7 @@ pub fn render_spotlight_carousel(
         } else {
             paint_icon(
                 ui.painter(),
-                &icons.disc,
+                icons.disc,
                 Rect::from_center_size(art_rect.center(), vec2(48.0, 48.0)),
                 Color32::from_rgba_unmultiplied(255, 255, 255, 50),
             );
@@ -88,7 +90,7 @@ pub fn render_spotlight_carousel(
     } else {
         paint_icon(
             ui.painter(),
-            &icons.disc,
+            icons.disc,
             Rect::from_center_size(art_rect.center(), vec2(48.0, 48.0)),
             Color32::from_rgba_unmultiplied(255, 255, 255, 50),
         );
@@ -105,7 +107,7 @@ pub fn render_spotlight_carousel(
     let eyebrow_rect = Rect::from_min_size(pos2(content_left, cur_y), vec2(content_w, 18.0));
     paint_icon(
         ui.painter(),
-        &icons.disc,
+        icons.disc,
         Rect::from_center_size(pos2(eyebrow_rect.left() + 7.0, eyebrow_rect.center().y), vec2(13.0, 13.0)),
         Color32::from_rgb(181, 142, 98),
     );
@@ -159,7 +161,7 @@ pub fn render_spotlight_carousel(
     let btn_h = 36.0_f32;
     let play_btn_w = 128.0_f32;
     let play_btn_rect = Rect::from_min_size(pos2(content_left, cur_y), vec2(play_btn_w, btn_h));
-    let play_resp = ui.interact(play_btn_rect, ui.id().with("spot_play_btn"), Sense::click());
+    let play_resp = ui.interact(play_btn_rect, ui.scope_id().with("spot_play_btn"), Sense::click());
 
     let play_bg = if play_resp.hovered() {
         Color32::from_rgb(250, 215, 175)
@@ -171,7 +173,7 @@ pub fn render_spotlight_carousel(
     // Play icon + text
     paint_icon(
         ui.painter(),
-        &icons.flame, // Play / primary action
+        icons.flame, // Play / primary action
         Rect::from_center_size(pos2(play_btn_rect.left() + 20.0, play_btn_rect.center().y), vec2(14.0, 14.0)),
         Color32::from_rgb(18, 19, 22),
     );
@@ -216,7 +218,7 @@ pub fn render_spotlight_carousel(
         pos2(play_btn_rect.right() + 12.0, cur_y),
         vec2(explore_btn_w, btn_h),
     );
-    let explore_resp = ui.interact(explore_btn_rect, ui.id().with("spot_exp_btn"), Sense::click());
+    let explore_resp = ui.interact(explore_btn_rect, ui.scope_id().with("spot_exp_btn"), Sense::click());
 
     let exp_bg = if explore_resp.hovered() {
         Color32::from_rgba_unmultiplied(255, 255, 255, 25)
@@ -228,11 +230,12 @@ pub fn render_spotlight_carousel(
         explore_btn_rect,
         18.0,
         Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 30)),
+        egui::StrokeKind::Inside,
     );
 
     paint_icon(
         ui.painter(),
-        &icons.disc,
+        icons.disc,
         Rect::from_center_size(pos2(explore_btn_rect.left() + 20.0, explore_btn_rect.center().y), vec2(14.0, 14.0)),
         Color32::WHITE,
     );
@@ -261,14 +264,14 @@ pub fn render_spotlight_carousel(
 
         // Prev chevron
         let prev_rect = Rect::from_center_size(pos2(controls_rect.left() + 12.0, controls_rect.center().y), vec2(22.0, 22.0));
-        let prev_resp = ui.interact(prev_rect, ui.id().with("spot_prev"), Sense::click());
+        let prev_resp = ui.interact(prev_rect, ui.scope_id().with("spot_prev"), Sense::click());
         if prev_resp.clicked() {
             let n = explore_state.spotlights.len();
             explore_state.active_spotlight_idx = (explore_state.active_spotlight_idx + n - 1) % n;
             explore_state.last_spotlight_advance = Instant::now();
         }
         let prev_tint = if prev_resp.hovered() { Color32::WHITE } else { Color32::from_rgba_unmultiplied(255, 255, 255, 140) };
-        paint_icon(ui.painter(), &icons.caret_left, Rect::from_center_size(prev_rect.center(), vec2(14.0, 14.0)), prev_tint);
+        paint_icon(ui.painter(), icons.caret_left, Rect::from_center_size(prev_rect.center(), vec2(14.0, 14.0)), prev_tint);
 
         // Indicator Pills
         let mut dot_x = prev_rect.right() + 12.0;
@@ -283,13 +286,13 @@ pub fn render_spotlight_carousel(
 
         // Next chevron
         let next_rect = Rect::from_center_size(pos2(dot_x + 6.0, controls_rect.center().y), vec2(22.0, 22.0));
-        let next_resp = ui.interact(next_rect, ui.id().with("spot_next"), Sense::click());
+        let next_resp = ui.interact(next_rect, ui.scope_id().with("spot_next"), Sense::click());
         if next_resp.clicked() {
             explore_state.active_spotlight_idx = (explore_state.active_spotlight_idx + 1) % explore_state.spotlights.len();
             explore_state.last_spotlight_advance = Instant::now();
         }
         let next_tint = if next_resp.hovered() { Color32::WHITE } else { Color32::from_rgba_unmultiplied(255, 255, 255, 140) };
-        paint_icon(ui.painter(), &icons.caret_right, Rect::from_center_size(next_rect.center(), vec2(14.0, 14.0)), next_tint);
+        paint_icon(ui.painter(), icons.caret_right, Rect::from_center_size(next_rect.center(), vec2(14.0, 14.0)), next_tint);
     }
 }
 

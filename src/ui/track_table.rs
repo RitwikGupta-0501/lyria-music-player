@@ -95,6 +95,7 @@ impl Default for VirtualizedTrackTable {
 }
 
 impl VirtualizedTrackTable {
+    #[allow(dead_code)]
     pub fn len(&self) -> usize {
         self.tracks.len()
     }

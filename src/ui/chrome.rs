@@ -127,12 +127,12 @@ fn window_control_btn(
                     // Clear background behind front rectangle
                     let fill = if is_hovered { SURFACE_ACTIVE } else { Color32::from_rgb(14, 14, 17) };
                     ui.painter().rect_filled(front_rect, 0.0, fill);
-                    ui.painter().rect_stroke(front_rect, 0.0, stroke);
+                    ui.painter().rect_stroke(front_rect, 0.0, stroke, egui::StrokeKind::Inside);
                 } else {
                     // Maximize: single square outline
                     let size = 8.5;
                     let square = Rect::from_center_size(center, vec2(size, size));
-                    ui.painter().rect_stroke(square, 0.0, stroke);
+                    ui.painter().rect_stroke(square, 0.0, stroke, egui::StrokeKind::Inside);
                 }
             }
             WindowControlAction::Close => {

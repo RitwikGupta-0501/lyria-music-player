@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use egui::{
-    pos2, vec2, Align, Align2, Color32, FontId, Layout, Pos2, Rect, RichText, Rounding,
+    pos2, vec2, Align, Align2, Color32, CornerRadius, FontId, Layout, Pos2, Rect, RichText,
     ScrollArea, Sense, Stroke, TextEdit, TextureHandle, TextureOptions, Ui,
 };
 use lyria_core::db::queries::{CanonicalSong, SavedAlbum, SavedPlaylist};
@@ -558,12 +558,13 @@ impl LibraryViewState {
             Sense::hover(),
         );
 
+        let window_bg = ui.visuals().panel_fill;
         let painter = ui.painter_at(header_rect);
-        // Header background matching rgba(5, 5, 7, 0.9) with 1px border-white/5
+        // Header background matching window background with 1px border-white/5
         painter.rect_filled(
             header_rect,
-            Rounding::ZERO,
-            Color32::from_rgba_premultiplied(5, 5, 7, 230),
+            CornerRadius::ZERO,
+            window_bg,
         );
         painter.line_segment(
             [
@@ -616,17 +617,17 @@ impl LibraryViewState {
 
                 match self.active_sub_tab {
                     LibrarySubTab::Albums => {
-                        // "Add Folder" button
+                        // "Scan Folder" button
                         let btn_resp = ui.add(
                             egui::Button::new(
-                                RichText::new("📂  Add Folder")
+                                RichText::new(format!("{}  Scan Folder", egui_phosphor::regular::FOLDER))
                                     .size(12.5)
                                     .color(TEXT_PRIMARY),
                             )
-                            .rounding(Rounding::same(8.0_f32))
+                            .corner_radius(CornerRadius::same(8))
                             .fill(Color32::from_rgb(22, 22, 24))
                             .stroke(Stroke::new(1.0_f32, BORDER_MEDIUM))
-                            .min_size(vec2(110.0_f32, 32.0_f32)),
+                            .min_size(vec2(116.0_f32, 32.0_f32)),
                         );
 
                         if btn_resp.clicked() {
@@ -654,11 +655,11 @@ impl LibraryViewState {
                         // "+ New Playlist" button
                         let btn_resp = ui.add(
                             egui::Button::new(
-                                RichText::new("➕  New Playlist")
+                                RichText::new(format!("{}  New Playlist", egui_phosphor::regular::PLUS))
                                     .size(12.5)
                                     .color(TEXT_PRIMARY),
                             )
-                            .rounding(Rounding::same(8.0_f32))
+                            .corner_radius(CornerRadius::same(8))
                             .fill(Color32::from_rgb(22, 22, 24))
                             .stroke(Stroke::new(1.0_f32, BORDER_MEDIUM))
                             .min_size(vec2(120.0_f32, 32.0_f32)),
@@ -1111,7 +1112,7 @@ impl LibraryViewState {
                                         .color(Color32::from_rgb(18, 18, 20)),
                                 )
                                 .fill(ACCENT_AMBER)
-                                .rounding(Rounding::same(20.0_f32))
+                                .corner_radius(CornerRadius::same(20))
                                 .min_size(vec2(100.0_f32, 32.0_f32)),
                             );
 
@@ -1129,7 +1130,7 @@ impl LibraryViewState {
                                 )
                                 .fill(Color32::from_rgb(26, 26, 30))
                                 .stroke(Stroke::new(1.0_f32, BORDER_MEDIUM))
-                                .rounding(Rounding::same(20.0_f32))
+                                .corner_radius(CornerRadius::same(20))
                                 .min_size(vec2(96.0_f32, 32.0_f32)),
                             );
 
@@ -1252,7 +1253,7 @@ impl LibraryViewState {
                                 Color32::TRANSPARENT
                             };
 
-                            painter.rect_filled(row_rect, Rounding::same(4.0_f32), bg_color);
+                            painter.rect_filled(row_rect, CornerRadius::same(4), bg_color);
 
                             let w = row_rect.width();
                             let col_idx_w = 40.0_f32;
@@ -1347,13 +1348,13 @@ impl LibraryViewState {
 
             let add_btn = ui.add(
                 egui::Button::new(
-                    RichText::new("📂  Add Music Folder")
+                    RichText::new(format!("{}  Scan Music Folder", egui_phosphor::regular::FOLDER))
                         .size(13.0)
                         .strong()
                         .color(Color32::from_rgb(18, 18, 20)),
                 )
                 .fill(ACCENT_AMBER)
-                .rounding(Rounding::same(8.0_f32))
+                .corner_radius(CornerRadius::same(8))
                 .min_size(vec2(160.0_f32, 36.0_f32)),
             );
 
@@ -1366,11 +1367,11 @@ impl LibraryViewState {
     // ── New Playlist Modal (1:1 PromptModal.svelte) ───────────────────────────
 
     fn render_new_playlist_modal(&mut self, ui: &mut Ui, state: &AppState) {
-        let screen_rect = ui.ctx().screen_rect();
+        let screen_rect = ui.ctx().viewport_rect();
         let painter = ui.painter_at(screen_rect);
         painter.rect_filled(
             screen_rect,
-            Rounding::ZERO,
+            CornerRadius::ZERO,
             Color32::from_rgba_unmultiplied(0, 0, 0, 160),
         );
 
@@ -1380,16 +1381,17 @@ impl LibraryViewState {
 
         painter.rect_filled(
             modal_rect,
-            Rounding::same(12.0_f32),
+            CornerRadius::same(12),
             Color32::from_rgb(22, 22, 24),
         );
         painter.rect_stroke(
             modal_rect,
-            Rounding::same(12.0_f32),
+            CornerRadius::same(12),
             Stroke::new(1.0_f32, BORDER_MEDIUM),
+            egui::StrokeKind::Inside,
         );
 
-        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(modal_rect.shrink(20.0_f32)), |modal_ui| {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(modal_rect.shrink(20.0_f32)), |modal_ui| {
             modal_ui.label(
                 RichText::new("New Playlist")
                     .size(16.0)
@@ -1428,7 +1430,7 @@ impl LibraryViewState {
                                 }),
                         )
                         .fill(if create_enabled { ACCENT_AMBER } else { Color32::from_rgb(32, 32, 36) })
-                        .rounding(Rounding::same(6.0_f32))
+                        .corner_radius(CornerRadius::same(6))
                         .min_size(vec2(80.0_f32, 30.0_f32)),
                     );
 
@@ -1458,7 +1460,7 @@ impl LibraryViewState {
 
     fn render_toast(&self, ui: &mut Ui) {
         if let Some((msg, _, is_error)) = &self.toast {
-            let screen_rect = ui.ctx().screen_rect();
+            let screen_rect = ui.ctx().viewport_rect();
             let toast_w = 320.0_f32;
             let toast_h = 42.0_f32;
             let toast_rect = Rect::from_min_size(
@@ -1478,8 +1480,8 @@ impl LibraryViewState {
                 ACCENT_AMBER
             };
 
-            painter.rect_filled(toast_rect, Rounding::same(8.0_f32), fill);
-            painter.rect_stroke(toast_rect, Rounding::same(8.0_f32), Stroke::new(1.0_f32, stroke_color));
+            painter.rect_filled(toast_rect, CornerRadius::same(8), fill);
+            painter.rect_stroke(toast_rect, CornerRadius::same(8), Stroke::new(1.0_f32, stroke_color), egui::StrokeKind::Inside);
             painter.text(
                 pos2(toast_rect.min.x + 16.0_f32, toast_rect.center().y),
                 Align2::LEFT_CENTER,
@@ -1743,11 +1745,12 @@ fn render_favorites_card(
         Color32::from_rgb(70, 24, 52)
     };
 
-    painter.rect_filled(art_rect, Rounding::same(12.0_f32), bg_color);
+    painter.rect_filled(art_rect, CornerRadius::same(12), bg_color);
     painter.rect_stroke(
         art_rect,
-        Rounding::same(12.0_f32),
+        CornerRadius::same(12),
         Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 30)),
+        egui::StrokeKind::Inside,
     );
 
     // Heart Icon
@@ -1811,11 +1814,12 @@ fn render_downloaded_card(
         Color32::from_rgb(14, 48, 64)
     };
 
-    painter.rect_filled(art_rect, Rounding::same(12.0_f32), bg_color);
+    painter.rect_filled(art_rect, CornerRadius::same(12), bg_color);
     painter.rect_stroke(
         art_rect,
-        Rounding::same(12.0_f32),
+        CornerRadius::same(12),
         Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 30)),
+        egui::StrokeKind::Inside,
     );
 
     // Download Arrow Icon
@@ -1880,11 +1884,12 @@ fn render_playlist_card(
         Color32::from_rgb(20, 20, 24)
     };
 
-    painter.rect_filled(art_rect, Rounding::same(12.0_f32), bg_color);
+    painter.rect_filled(art_rect, CornerRadius::same(12), bg_color);
     painter.rect_stroke(
         art_rect,
-        Rounding::same(12.0_f32),
+        CornerRadius::same(12),
         Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 18)),
+        egui::StrokeKind::Inside,
     );
 
     // Stylized Playlist 3-bars icon
@@ -2029,8 +2034,9 @@ fn paint_large_folder_icon(painter: &egui::Painter, rect: Rect) {
     let folder_rect = Rect::from_center_size(c, vec2(w, h));
     painter.rect_stroke(
         folder_rect,
-        Rounding::same(6.0_f32),
+        CornerRadius::same(6),
         Stroke::new(2.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 80)),
+        egui::StrokeKind::Inside,
     );
     // Tab top
     painter.line_segment(
@@ -2044,19 +2050,20 @@ fn paint_collection_hero_art(ui: &mut Ui, rect: Rect, coll: &ActiveCollection) {
 
     match coll {
         ActiveCollection::Favorites => {
-            painter.rect_filled(rect, Rounding::same(12.0_f32), Color32::from_rgb(70, 24, 52));
+            painter.rect_filled(rect, CornerRadius::same(12), Color32::from_rgb(70, 24, 52));
             paint_heart_icon(&painter, rect.center(), 48.0_f32, Color32::from_rgb(255, 140, 160));
         }
         ActiveCollection::Downloaded => {
-            painter.rect_filled(rect, Rounding::same(12.0_f32), Color32::from_rgb(14, 48, 64));
+            painter.rect_filled(rect, CornerRadius::same(12), Color32::from_rgb(14, 48, 64));
             paint_download_icon(&painter, rect.center(), 48.0_f32, Color32::from_rgb(100, 200, 240));
         }
         _ => {
-            painter.rect_filled(rect, Rounding::same(12.0_f32), Color32::from_rgb(20, 20, 22));
+            painter.rect_filled(rect, CornerRadius::same(12), Color32::from_rgb(20, 20, 22));
             painter.rect_stroke(
                 rect,
-                Rounding::same(12.0_f32),
+                CornerRadius::same(12),
                 Stroke::new(1.0_f32, BORDER_MEDIUM),
+                egui::StrokeKind::Inside,
             );
             paint_disc_placeholder(&painter, rect);
         }

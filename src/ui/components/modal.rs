@@ -1,5 +1,5 @@
 use egui::{
-    vec2, Color32, Id, Key, Order, Rect, Rounding, Sense, Stroke, TextureHandle,
+    vec2, Color32, CornerRadius, Id, Key, Order, Rect, Sense, Stroke,
 };
 
 use crate::ui::theme::{ECHO_BORDER_STRONG, ECHO_OVERLAY, TEXT_MUTED, TEXT_PRIMARY};
@@ -13,7 +13,7 @@ impl ConfirmationModal {
         is_open: &mut bool,
         title: &str,
         message: &str,
-        confirm_icon: Option<&TextureHandle>,
+        confirm_icon: Option<&str>,
         confirm_label: &str,
         is_loading: bool,
     ) -> bool {
@@ -27,10 +27,10 @@ impl ConfirmationModal {
             return false;
         }
 
-        let screen_rect = ctx.screen_rect();
+        let screen_rect = ctx.viewport_rect();
         let mut confirmed = false;
 
-        egui::Area::new(Id::new("confirmation_modal_area"))
+        egui::Area::new(Id::unique("confirmation_modal_area"))
             .order(Order::Foreground)
             .fixed_pos(screen_rect.min)
             .show(ctx, |ui| {
@@ -41,7 +41,7 @@ impl ConfirmationModal {
                 let painter = ui.painter();
                 painter.rect_filled(
                     screen_rect,
-                    Rounding::ZERO,
+                    CornerRadius::ZERO,
                     Color32::from_rgba_unmultiplied(0, 0, 0, 180),
                 );
 
@@ -55,15 +55,15 @@ impl ConfirmationModal {
                 let card_w = 420.0_f32;
                 let center = screen_rect.center();
 
-                let card_frame = egui::Frame::none()
+                let card_frame = egui::Frame::NONE
                     .fill(ECHO_OVERLAY)
                     .stroke(Stroke::new(1.0_f32, ECHO_BORDER_STRONG))
-                    .rounding(Rounding::same(14.0))
-                    .inner_margin(24.0);
+                    .corner_radius(CornerRadius::same(14))
+                    .inner_margin(24);
 
                 let card_rect = Rect::from_center_size(center, vec2(card_w, 200.0_f32));
 
-                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(card_rect), |ui| {
+                ui.scope_builder(egui::UiBuilder::new().max_rect(card_rect), |ui| {
                     card_frame.show(ui, |ui| {
                         ui.vertical(|ui| {
                             // Title

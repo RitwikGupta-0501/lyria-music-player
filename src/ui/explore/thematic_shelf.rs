@@ -24,7 +24,7 @@ pub fn render_thematic_shelf(
         pos2(header_rect.left() + 12.0, header_rect.center().y),
         vec2(20.0, 20.0),
     );
-    paint_icon(ui.painter(), &icons.disc, icon_rect, ACCENT_AMBER);
+    paint_icon(ui.painter(), icons.disc, icon_rect, ACCENT_AMBER);
 
     ui.painter().text(
         pos2(header_rect.left() + 28.0, header_rect.center().y),
@@ -82,7 +82,7 @@ fn render_shelf_album_card(
     };
 
     ui.painter().rect_filled(card_rect, 10.0, bg_color);
-    ui.painter().rect_stroke(card_rect, 10.0, stroke);
+    ui.painter().rect_stroke(card_rect, 10.0, stroke, egui::StrokeKind::Inside);
 
     // Square Artwork Container
     let pad = 8.0_f32;
@@ -109,7 +109,7 @@ fn render_shelf_album_card(
         ui.painter().rect_filled(art_rect, 6.0, Color32::from_rgb(26, 26, 30));
         paint_icon(
             ui.painter(),
-            &icons.disc,
+            icons.disc,
             Rect::from_center_size(art_rect.center(), vec2(36.0, 36.0)),
             Color32::from_rgba_unmultiplied(255, 255, 255, 50),
         );
@@ -119,6 +119,7 @@ fn render_shelf_album_card(
         art_rect,
         6.0,
         Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 20)),
+        egui::StrokeKind::Inside,
     );
 
     // Hover Play Action Button on Art
@@ -132,7 +133,7 @@ fn render_shelf_album_card(
         ui.painter().circle_filled(play_btn_rect.center(), play_btn_size / 2.0, ACCENT_AMBER);
         paint_icon(
             ui.painter(),
-            &icons.disc,
+            icons.disc,
             Rect::from_center_size(play_btn_rect.center(), vec2(18.0, 18.0)),
             Color32::BLACK,
         );

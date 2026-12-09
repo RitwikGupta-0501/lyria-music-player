@@ -69,6 +69,7 @@ pub struct AppState {
 impl AppState {
     pub fn shutdown(&self) {
         tracing::info!("Lyria shutting down: stopping background threads");
+        self.sandbox_client.shutdown_blocking();
         if let Ok(tx) = self.audio_tx.lock() {
             let _ = tx.send(AudioCommand::Quit);
         }
@@ -1348,9 +1349,18 @@ pub async fn get_all_settings(state: &AppState) -> Result<std::collections::Hash
 }
 
 pub async fn set_setting(state: &AppState, key: String, value: String) -> Result<(), String> {
+    apply_runtime_setting(state, &key, &value);
     let (tx, rx) = oneshot::channel();
     state.db_tx.send(DbRequest::SetSetting { key, value, resp: tx }).map_err(|e| e.to_string())?;
     rx.await.map_err(|e| e.to_string())?
+}
+
+/// Applies runtime side-effects for settings keys that govern live host subsystems.
+pub fn apply_runtime_setting(state: &AppState, key: &str, value: &str) {
+    if key == sandbox::client::SANDBOX_IDLE_TIMEOUT_SETTING_KEY {
+        let timeout = sandbox::client::parse_idle_timeout_setting(Some(value));
+        state.sandbox_client.set_idle_timeout(timeout);
+    }
 }
 
 pub async fn remove_track_by_path(state: &AppState, path: String) -> Result<(), String> {
@@ -1655,6 +1665,14 @@ pub fn init_app_state(tokio_handle: tokio::runtime::Handle) -> Result<AppState, 
     // Initialize Feature Flags from persistent SQLite table
     feature_flags::FEATURE_FLAGS.init_from_db(&conn);
 
+    // Read configurable sandbox helper idle hibernation TTL before moving `conn` into DB actor
+    let sandbox_idle_timeout = sandbox::client::parse_idle_timeout_setting(
+        db::queries::get_setting(&conn, sandbox::client::SANDBOX_IDLE_TIMEOUT_SETTING_KEY)
+            .ok()
+            .flatten()
+            .as_deref(),
+    );
+
     let (db_tx, db_rx) = mpsc::channel();
     let db_thread_handle = db::start_db_thread(conn, db_rx);
     
@@ -1692,7 +1710,7 @@ pub fn init_app_state(tokio_handle: tokio::runtime::Handle) -> Result<AppState, 
 
     let (audio_tx, audio_rx) = mpsc::channel();
     let shared_audio = Arc::new(audio::SharedAudioState::new());
-    let sandbox_client = Arc::new(sandbox::SandboxClient::new());
+    let sandbox_client = Arc::new(sandbox::SandboxClient::with_idle_timeout(sandbox_idle_timeout));
     let provider_manager = Arc::new(ProviderManager::new((*sandbox_client).clone(), reqwest_client.clone(), db_tx.clone()));
     let lyrics_manager = Arc::new(lyrics::LyricsManager::new(provider_manager.clone(), db_tx.clone()));
     let recommendation_compiler = Arc::new(providers::recommendations::RecommendationCompiler::new(provider_manager.clone(), db_path.clone()));
@@ -1700,8 +1718,9 @@ pub fn init_app_state(tokio_handle: tokio::runtime::Handle) -> Result<AppState, 
     let audio_thread_handle = audio::start_audio_thread(audio_rx, shared_audio.clone(), None, reqwest_client.clone(), tokio_handle.clone(), db_tx.clone());
     let download_circuit_breaker = Arc::new(download::CircuitBreaker::default());
     let download_resolver = Arc::new(download::DownloadResolver::new(download_circuit_breaker));
+    let (download_event_tx, _) = tokio::sync::broadcast::channel(256);
     let download_manager = Arc::new(download::DownloadManager::new(
-        None,
+        Some(download_event_tx),
         reqwest_client.clone(),
         db_tx.clone(),
         provider_manager.clone(),

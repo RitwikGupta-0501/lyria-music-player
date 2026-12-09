@@ -519,6 +519,80 @@ impl QueueState {
     }
 }
 
+/// Converts a [`QueueTrack`] into an [`AudioCommand::Load`] when a playable source is present.
+pub fn build_audio_load_command(track: &QueueTrack) -> Option<crate::audio::AudioCommand> {
+    let source = match &track.source {
+        TrackSourceInfo::Local { file_path, .. } => {
+            crate::audio::TrackSource::Local(std::path::PathBuf::from(file_path))
+        }
+        TrackSourceInfo::Remote { stream_url, .. } => {
+            let url_str = stream_url.as_deref()?;
+            let url = url::Url::parse(url_str).ok()?;
+            crate::audio::TrackSource::Remote(url, None)
+        }
+    };
+
+    let duration_hint = match &track.source {
+        TrackSourceInfo::Remote { duration_ms, .. } => *duration_ms,
+        _ => None,
+    };
+
+    Some(crate::audio::AudioCommand::Load {
+        source,
+        title: track.title.clone(),
+        artist: track.artist.clone(),
+        album: None,
+        duration_hint,
+    })
+}
+
+/// Dispatches an [`AudioCommand::Load`] for `track` onto `audio_tx`.
+pub fn play_queue_track(
+    audio_tx: &std::sync::Mutex<std::sync::mpsc::Sender<crate::audio::AudioCommand>>,
+    track: &QueueTrack,
+) -> bool {
+    let Some(cmd) = build_audio_load_command(track) else {
+        return false;
+    };
+    if let Ok(tx) = audio_tx.lock() {
+        tx.send(cmd).is_ok()
+    } else {
+        false
+    }
+}
+
+/// Advances the queue to the next track and loads it onto the audio thread.
+pub fn skip_next_in_queue(
+    queue: &std::sync::Mutex<QueueState>,
+    audio_tx: &std::sync::Mutex<std::sync::mpsc::Sender<crate::audio::AudioCommand>>,
+) -> bool {
+    let next_track = queue
+        .lock()
+        .ok()
+        .and_then(|mut q| q.next().ok().flatten());
+    if let Some(track) = next_track {
+        play_queue_track(audio_tx, &track)
+    } else {
+        false
+    }
+}
+
+/// Moves the queue to the previous track and loads it onto the audio thread.
+pub fn skip_prev_in_queue(
+    queue: &std::sync::Mutex<QueueState>,
+    audio_tx: &std::sync::Mutex<std::sync::mpsc::Sender<crate::audio::AudioCommand>>,
+) -> bool {
+    let prev_track = queue
+        .lock()
+        .ok()
+        .and_then(|mut q| q.prev().ok().flatten());
+    if let Some(track) = prev_track {
+        play_queue_track(audio_tx, &track)
+    } else {
+        false
+    }
+}
+
 // ════════════════════════════════════════════════════════════════════════════════
 // TESTS
 // ════════════════════════════════════════════════════════════════════════════════

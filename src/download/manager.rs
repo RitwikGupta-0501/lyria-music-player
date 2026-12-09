@@ -88,6 +88,11 @@ impl DownloadManager {
         }
     }
 
+    /// Subscribes to real-time download telemetry and status events.
+    pub fn subscribe_events(&self) -> Option<broadcast::Receiver<DownloadEvent>> {
+        self.event_tx.as_ref().map(|tx| tx.subscribe())
+    }
+
     /// Enqueues and begins a single track download
     #[allow(clippy::too_many_arguments)]
     pub async fn enqueue_track_download(

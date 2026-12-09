@@ -1,5 +1,5 @@
 use std::time::Instant;
-use egui::{vec2, Color32, FontId, Pos2, Rect, Rounding, ScrollArea, Stroke, Ui};
+use egui::{vec2, Align2, Color32, CornerRadius, FontId, Pos2, ScrollArea, Stroke, Ui};
 
 use lyria_core::{AppState, ProviderInfo};
 use crate::ui::theme::{
@@ -32,18 +32,19 @@ pub fn render_details_tab(
                     let painter = ui.painter();
                     painter.rect(
                         box_rect,
-                        Rounding::same(16.0),
+                        CornerRadius::same(16),
                         ACCENT_AMBER_TINT_05,
                         Stroke::new(1.0_f32, ACCENT_AMBER_TINT_15),
+                        egui::StrokeKind::Inside,
                     );
 
-                    let icon_tex = icons.get_provider_icon(provider.icon.as_deref());
+                    let icon_glyph = icons.get_provider_icon(provider.icon.as_deref());
                     let icon_size = 44.0;
-                    let icon_rect = Rect::from_center_size(box_rect.center(), vec2(icon_size, icon_size));
-                    painter.image(
-                        icon_tex.id(),
-                        icon_rect,
-                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                    painter.text(
+                        box_rect.center(),
+                        Align2::CENTER_CENTER,
+                        icon_glyph,
+                        FontId::proportional(icon_size),
                         ACCENT_AMBER,
                     );
                 }
@@ -147,11 +148,11 @@ pub fn render_details_tab(
                     let path_str = provider.file_path.clone();
                     let open_resp = BentoCard::render(
                         &mut cols[0],
-                        &icons.map_pin,
+                        icons.map_pin,
                         "Local Path",
                         &path_str,
                         false,
-                        Some(&icons.folder_open),
+                        Some(icons.folder_open),
                         "Open in Explorer",
                         false,
                         false,
@@ -164,13 +165,13 @@ pub fn render_details_tab(
                     let hash_str = provider.checksum.as_deref().unwrap_or("N/A");
                     let (act_label, act_icon, is_verifying, is_disabled) = match ext_state.integrity_status {
                         IntegrityStatus::Verifying(_) => ("Verifying...", None, true, true),
-                        IntegrityStatus::Verified(_) => ("Verified", Some(&icons.check_circle), false, false),
-                        IntegrityStatus::Idle => ("Run Integrity Test", Some(&icons.puzzle_regular), false, provider.checksum.is_none()),
+                        IntegrityStatus::Verified(_) => ("Verified", Some(icons.check_circle), false, false),
+                        IntegrityStatus::Idle => ("Run Integrity Test", Some(icons.puzzle_regular), false, provider.checksum.is_none()),
                     };
 
                     let integrity_resp = BentoCard::render(
                         &mut cols[1],
-                        &icons.shield_check,
+                        icons.shield_check,
                         "Security Hash",
                         hash_str,
                         true,
@@ -190,7 +191,7 @@ pub fn render_details_tab(
             ui.horizontal(|ui| {
                 let uninstall_resp = danger_button(
                     ui,
-                    Some(&icons.trash),
+                    Some(icons.trash),
                     "Uninstall Extension",
                     false,
                     ext_state.is_deleting,
@@ -206,9 +207,9 @@ pub fn render_details_tab(
 
 fn render_capability_tag(ui: &mut Ui, icons: &ExtensionsIcons, cap: &str) {
     let icon = match cap {
-        "search" => &icons.magnifying_glass,
-        "stream" => &icons.play_circle,
-        _ => &icons.puzzle_regular,
+        "search" => icons.magnifying_glass,
+        "stream" => icons.play_circle,
+        _ => icons.puzzle_regular,
     };
 
     let font_id = FontId::proportional(12.5);
@@ -233,16 +234,18 @@ fn render_capability_tag(ui: &mut Ui, icons: &ExtensionsIcons, cap: &str) {
     let painter = ui.painter();
     painter.rect(
         rect,
-        Rounding::same(8.0),
+        CornerRadius::same(8),
         ECHO_BORDER,
         Stroke::new(1.0_f32, ECHO_BORDER_MEDIUM),
+        egui::StrokeKind::Inside,
     );
 
-    let icon_rect = Rect::from_center_size(Pos2::new(rect.min.x + padding.x + icon_size / 2.0, rect.center().y), vec2(icon_size, icon_size));
-    painter.image(
-        icon.id(),
-        icon_rect,
-        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+    let icon_center = Pos2::new(rect.min.x + padding.x + icon_size / 2.0, rect.center().y);
+    painter.text(
+        icon_center,
+        Align2::CENTER_CENTER,
+        icon,
+        FontId::proportional(icon_size),
         TEXT_MUTED,
     );
 

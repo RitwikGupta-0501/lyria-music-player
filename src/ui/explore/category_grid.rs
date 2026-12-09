@@ -20,7 +20,7 @@ pub fn render_category_grid(
         pos2(header_rect.left() + 12.0, header_rect.center().y),
         vec2(20.0, 20.0),
     );
-    paint_icon(ui.painter(), &icons.squares_four, icon_rect, ACCENT_AMBER);
+    paint_icon(ui.painter(), icons.squares_four, icon_rect, ACCENT_AMBER);
 
     ui.painter().text(
         pos2(header_rect.left() + 28.0, header_rect.center().y),
@@ -48,7 +48,7 @@ pub fn render_category_grid(
             pos2(header_rect.right() - btn_w, header_rect.center().y - btn_h / 2.0),
             vec2(btn_w, btn_h),
         );
-        let btn_resp = ui.interact(btn_rect, ui.id().with("see_all_cats"), Sense::click());
+        let btn_resp = ui.interact(btn_rect, ui.scope_id().with("see_all_cats"), Sense::click());
 
         let bg_col = if btn_resp.hovered() {
             Color32::from_rgba_unmultiplied(255, 255, 255, 20)
@@ -60,6 +60,7 @@ pub fn render_category_grid(
             btn_rect,
             6.0,
             Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 20)),
+            egui::StrokeKind::Inside,
         );
 
         ui.painter().text(
@@ -71,9 +72,9 @@ pub fn render_category_grid(
         );
 
         let caret_icon = if explore_state.show_all_categories {
-            &icons.caret_up
+            icons.caret_up
         } else {
-            &icons.caret_down
+            icons.caret_down
         };
         paint_icon(
             ui.painter(),
@@ -149,7 +150,7 @@ fn render_category_tile(
     };
 
     ui.painter().rect_filled(rect, 8.0, bg_color);
-    ui.painter().rect_stroke(rect, 8.0, border_stroke);
+    ui.painter().rect_stroke(rect, 8.0, border_stroke, egui::StrokeKind::Inside);
 
     // Subtle radial ambient glow on hover
     if is_hovered {

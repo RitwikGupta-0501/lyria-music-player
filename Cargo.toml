@@ -21,13 +21,14 @@ path = "src/bin/lyria-sandbox-helper.rs"
 
 [dependencies]
 # UI Framework & Windowing
-egui = "0.29"
-eframe = { version = "0.29", default-features = false, features = [
+egui = { version = "0.37", features = ["default_fonts"] }
+eframe = { version = "0.37", default-features = false, features = [
     "default_fonts",
     "glow",
     "wayland",
     "x11",
 ] }
+egui-phosphor = { version = "0.15", package = "egui-pop-phosphor", features = ["regular", "bold", "fill", "thin", "light"] }
 winit = "0.30"
 raw-window-handle = "0.6"
 
@@ -91,7 +92,7 @@ gtk = { version = "0.18", default-features = false }
 glib = "0.18"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-eframe = { version = "0.29", default-features = false, features = ["default_fonts", "wgpu"] }
+eframe = { version = "0.37", default-features = false, features = ["default_fonts", "wgpu"] }
 
 [dev-dependencies]
 tempfile = "3.8"

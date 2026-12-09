@@ -69,6 +69,15 @@ pub enum TrackSource {
     Remote(url::Url, Option<std::collections::HashMap<String, String>>),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaUiAction {
+    Repaint,
+    Focus,
+    Close,
+}
+
+pub type MediaUiCallback = std::sync::Arc<dyn Fn(MediaUiAction) + Send + Sync>;
+
 pub enum AudioCommand {
     Load {
         source: TrackSource,
@@ -91,7 +100,132 @@ pub enum AudioCommand {
     SetVolume(f32),
     SetMute(bool),
     SyncState,
+    AttachMediaControls {
+        hwnd: Option<isize>,
+        queue: std::sync::Arc<std::sync::Mutex<crate::queue::QueueState>>,
+        audio_tx: std::sync::Arc<std::sync::Mutex<std::sync::mpsc::Sender<AudioCommand>>>,
+        ui_callback: Option<MediaUiCallback>,
+    },
     Quit,
+}
+
+/// Dispatches an OS media control event (`souvlaki::MediaControlEvent`) into audio, queue, and UI handlers.
+pub(crate) fn handle_media_control_event(
+    event: souvlaki::MediaControlEvent,
+    shared_audio: &SharedAudioState,
+    queue: &std::sync::Mutex<crate::queue::QueueState>,
+    audio_tx: &std::sync::Mutex<std::sync::mpsc::Sender<AudioCommand>>,
+    ui_callback: Option<&MediaUiCallback>,
+) {
+    use souvlaki::{MediaControlEvent, SeekDirection};
+    use std::sync::atomic::Ordering;
+
+    const PREV_RESTART_THRESHOLD_MS: u64 = 3_000;
+
+    let mut notify_repaint = false;
+
+    match event {
+        MediaControlEvent::Play => {
+            if let Ok(tx) = audio_tx.lock() {
+                let _ = tx.send(AudioCommand::Play);
+                notify_repaint = true;
+            }
+        }
+        MediaControlEvent::Pause => {
+            if let Ok(tx) = audio_tx.lock() {
+                let _ = tx.send(AudioCommand::Pause);
+                notify_repaint = true;
+            }
+        }
+        MediaControlEvent::Toggle => {
+            let cmd = if shared_audio.is_playing.load(Ordering::Relaxed) {
+                AudioCommand::Pause
+            } else {
+                AudioCommand::Play
+            };
+            if let Ok(tx) = audio_tx.lock() {
+                let _ = tx.send(cmd);
+                notify_repaint = true;
+            }
+        }
+        MediaControlEvent::Stop => {
+            if let Ok(tx) = audio_tx.lock() {
+                let _ = tx.send(AudioCommand::Stop);
+                notify_repaint = true;
+            }
+        }
+        MediaControlEvent::Next => {
+            if crate::queue::skip_next_in_queue(queue, audio_tx) {
+                notify_repaint = true;
+            }
+        }
+        MediaControlEvent::Previous => {
+            let pos_ms = shared_audio.position_ms.load(Ordering::Relaxed);
+            let dur_ms = shared_audio.duration_ms.load(Ordering::Relaxed);
+            if pos_ms > PREV_RESTART_THRESHOLD_MS && dur_ms > 0 {
+                if let Ok(tx) = audio_tx.lock() {
+                    let _ = tx.send(AudioCommand::Seek(0.0));
+                    notify_repaint = true;
+                }
+            } else if crate::queue::skip_prev_in_queue(queue, audio_tx) {
+                notify_repaint = true;
+            } else if dur_ms > 0 {
+                if let Ok(tx) = audio_tx.lock() {
+                    let _ = tx.send(AudioCommand::Seek(0.0));
+                    notify_repaint = true;
+                }
+            }
+        }
+        MediaControlEvent::SeekBy(direction, delta) => {
+            let cur_sec = shared_audio.position_ms.load(Ordering::Relaxed) as f64 / 1000.0;
+            let dur_sec = shared_audio.duration_ms.load(Ordering::Relaxed) as f64 / 1000.0;
+            let raw_target = match direction {
+                SeekDirection::Forward => cur_sec + delta.as_secs_f64(),
+                SeekDirection::Backward => cur_sec - delta.as_secs_f64(),
+            };
+            let target = if dur_sec > 0.0 {
+                raw_target.clamp(0.0, dur_sec)
+            } else {
+                raw_target.max(0.0)
+            };
+            if let Ok(tx) = audio_tx.lock() {
+                let _ = tx.send(AudioCommand::Seek(target));
+                notify_repaint = true;
+            }
+        }
+        MediaControlEvent::SetPosition(pos) => {
+            let dur_sec = shared_audio.duration_ms.load(Ordering::Relaxed) as f64 / 1000.0;
+            let raw_target = pos.0.as_secs_f64();
+            let target = if dur_sec > 0.0 {
+                raw_target.clamp(0.0, dur_sec)
+            } else {
+                raw_target.max(0.0)
+            };
+            if let Ok(tx) = audio_tx.lock() {
+                let _ = tx.send(AudioCommand::Seek(target));
+                notify_repaint = true;
+            }
+        }
+        MediaControlEvent::Raise => {
+            if let Some(cb) = ui_callback {
+                cb(MediaUiAction::Focus);
+            }
+        }
+        MediaControlEvent::Quit => {
+            if let Some(cb) = ui_callback {
+                cb(MediaUiAction::Close);
+            } else if let Ok(tx) = audio_tx.lock() {
+                let _ = tx.send(AudioCommand::Quit);
+            }
+        }
+        _ => {}
+    }
+
+    if notify_repaint {
+        if let Some(cb) = ui_callback {
+            cb(MediaUiAction::Repaint);
+        }
+    }
 }
 
 fn recreate_sink(
@@ -292,7 +426,9 @@ pub fn start_audio_thread(
             }
         });
 
-        let media_controls = OSMediaControls::new(None);
+        let mut media_controls: Option<OSMediaControls> = None;
+        let mut current_meta: Option<(String, Option<String>, Option<String>)> = None;
+        let mut last_media_state: Option<(String, u64)> = None;
 
         let get_active_pos = |sink: &Option<Sink>, baseline: f64, offset: f64| -> f64 {
             let raw = sink.as_ref().map_or(0.0, |s| s.get_pos().as_secs_f64());
@@ -300,14 +436,37 @@ pub fn start_audio_thread(
         };
 
         let emit_sync =
-            |state: &str, pos: f64, _track: &str, duration: f64| {
+            |mc: &Option<OSMediaControls>,
+             last_media_state: &mut Option<(String, u64)>,
+             force_media_push: bool,
+             state: &str,
+             pos: f64,
+             _track: &str,
+             duration: f64| {
                 let is_playing = state == "Playing";
                 shared_audio.is_playing.store(is_playing, std::sync::atomic::Ordering::Release);
                 let dur_ms = (duration * 1000.0) as u64;
                 let pos_ms = ((pos * 1000.0) as u64).min(dur_ms.max(1));
                 shared_audio.duration_ms.store(dur_ms, std::sync::atomic::Ordering::Release);
                 shared_audio.position_ms.store(pos_ms, std::sync::atomic::Ordering::Release);
-                media_controls.set_playback(is_playing, Some(pos_ms));
+
+                if let Some(ref controls) = mc {
+                    let should_push = force_media_push
+                        || match last_media_state {
+                            Some((prev_state, prev_pos)) => {
+                                prev_state != state || pos_ms.abs_diff(*prev_pos) >= 1000
+                            }
+                            None => true,
+                        };
+                    if should_push {
+                        if state == "Stopped" {
+                            controls.set_stopped();
+                        } else {
+                            controls.set_playback(is_playing, Some(pos_ms));
+                        }
+                        *last_media_state = Some((state.to_string(), pos_ms));
+                    }
+                }
             };
 
         loop {
@@ -338,20 +497,23 @@ pub fn start_audio_thread(
                                     if let Some(s) = &sink {
                                         s.append(tracked);
                                         s.play();
-                                    } else {
-                                        media_controls.set_playback_status(false);
                                     }
-                                    
-                                    media_controls.update_metadata(
-                                        &title,
-                                        artist.as_deref().unwrap_or("Unknown Artist"),
-                                        album.as_deref().unwrap_or("Unknown Album"),
-                                        Some(Duration::from_secs_f64(current_duration))
-                                    );
-                                    media_controls.set_playback_status(true);
 
+                                    current_meta = Some((title.clone(), artist.clone(), album.clone()));
+                                    if let Some(ref mc) = media_controls {
+                                        mc.update_metadata(
+                                            &title,
+                                            artist.as_deref().unwrap_or("Unknown Artist"),
+                                            album.as_deref().unwrap_or("Unknown Album"),
+                                            Some(Duration::from_secs_f64(current_duration)),
+                                        );
+                                    }
+                                    let initial_state = if sink.is_some() { "Playing" } else { "Paused" };
                                     emit_sync(
-                                        "Playing",
+                                        &media_controls,
+                                        &mut last_media_state,
+                                        true,
+                                        initial_state,
                                         0.0,
                                         &current_track_path,
                                         current_duration,
@@ -365,7 +527,16 @@ pub fn start_audio_thread(
                                     }
                                     current_track_path.clear();
                                     current_track_source = None;
-                                    emit_sync("Stopped", 0.0, "", 0.0);
+                                    current_meta = None;
+                                    emit_sync(
+                                        &media_controls,
+                                        &mut last_media_state,
+                                        true,
+                                        "Stopped",
+                                        0.0,
+                                        "",
+                                        0.0,
+                                    );
                                 }
                             }
                         } else {
@@ -455,13 +626,11 @@ pub fn start_audio_thread(
                                 if !was_paused {
                                     s.play();
                                     tracing::info!("[SEEK RX] gen={gen} sink.play() called (was playing before seek)");
-                                    media_controls.set_playback_status(true);
                                 } else {
                                     tracing::info!("[SEEK RX] gen={gen} leaving sink paused (was paused before seek)");
                                 }
                             } else {
                                 tracing::error!("[SEEK RX] gen={gen} sink is None after recreate — cannot play");
-                                media_controls.set_playback_status(false);
                             }
 
                             let is_p = sink.as_ref().is_none_or(|s| s.is_paused());
@@ -473,6 +642,9 @@ pub fn start_audio_thread(
                             let pos = get_active_pos(&sink, sink_pos_baseline, seek_offset);
                             tracing::info!("[SEEK RX] gen={gen} emitting player-sync: state={state_str} pos={pos:.3}s");
                             emit_sync(
+                                &media_controls,
+                                &mut last_media_state,
+                                true,
                                 state_str,
                                 pos,
                                 &current_track_path,
@@ -504,15 +676,23 @@ pub fn start_audio_thread(
                     current_track_path = next_track.track_path;
                     current_duration = next_track.duration_sec;
 
-                    media_controls.update_metadata(
-                        &next_track.title,
-                        next_track.artist.as_deref().unwrap_or("Unknown Artist"),
-                        next_track.album.as_deref().unwrap_or("Unknown Album"),
-                        Some(Duration::from_secs_f64(current_duration))
-                    );
-                    media_controls.set_playback_status(true);
-
+                    current_meta = Some((
+                        next_track.title.clone(),
+                        next_track.artist.clone(),
+                        next_track.album.clone(),
+                    ));
+                    if let Some(ref mc) = media_controls {
+                        mc.update_metadata(
+                            &next_track.title,
+                            next_track.artist.as_deref().unwrap_or("Unknown Artist"),
+                            next_track.album.as_deref().unwrap_or("Unknown Album"),
+                            Some(Duration::from_secs_f64(current_duration)),
+                        );
+                    }
                     emit_sync(
+                        &media_controls,
+                        &mut last_media_state,
+                        true,
                         "Playing",
                         0.0,
                         &current_track_path,
@@ -529,13 +709,13 @@ pub fn start_audio_thread(
                 }
                 current_track_path.clear();
                 current_track_source = None;
+                current_meta = None;
                 current_duration = 0.0;
                 seek_offset = 0.0;
                 sink_pos_baseline = 0.0;
-                media_controls.set_playback_status(false);
                 // BUG-06: Emit Stopped so the frontend player bar resets correctly.
                 // Without this, playbackState stays "Playing" at 100% forever after queue exhaustion.
-                emit_sync("Stopped", 0.0, "", 0.0);
+                emit_sync(&media_controls, &mut last_media_state, true, "Stopped", 0.0, "", 0.0);
             }
 
             let wait_time = if !current_track_path.is_empty() && sink.as_ref().is_some_and(|s| !s.is_paused()) {
@@ -593,19 +773,19 @@ pub fn start_audio_thread(
                     AudioCommand::Play => {
                         if let Some(s) = &sink {
                             s.play();
-                            media_controls.set_playback_status(true);
                         } else {
                             sink = recreate_sink(&mut audio_output, events_tx.as_ref());
                             if let Some(s) = &sink {
                                 s.play();
-                                media_controls.set_playback_status(true);
-                            } else {
-                                media_controls.set_playback_status(false);
                             }
                         }
                         let pos = get_active_pos(&sink, sink_pos_baseline, seek_offset);
+                        let state_str = if sink.is_some() { "Playing" } else { "Paused" };
                         emit_sync(
-                            "Playing",
+                            &media_controls,
+                            &mut last_media_state,
+                            true,
+                            state_str,
                             pos,
                             &current_track_path,
                             current_duration,
@@ -615,9 +795,11 @@ pub fn start_audio_thread(
                         if let Some(s) = &sink {
                             s.pause();
                         }
-                        media_controls.set_playback_status(false);
                         let pos = get_active_pos(&sink, sink_pos_baseline, seek_offset);
                         emit_sync(
+                            &media_controls,
+                            &mut last_media_state,
+                            true,
                             "Paused",
                             pos,
                             &current_track_path,
@@ -632,11 +814,11 @@ pub fn start_audio_thread(
                         }
                         current_track_path.clear();
                         current_track_source = None;
+                        current_meta = None;
                         current_duration = 0.0;
                         seek_offset = 0.0;
                         sink_pos_baseline = 0.0;
-                        media_controls.set_playback_status(false);
-                        emit_sync("Stopped", 0.0, "", 0.0);
+                        emit_sync(&media_controls, &mut last_media_state, true, "Stopped", 0.0, "", 0.0);
                     }
                     AudioCommand::SyncState => {
                         let state_str = if current_track_path.is_empty() {
@@ -648,6 +830,9 @@ pub fn start_audio_thread(
                         };
                         let pos = get_active_pos(&sink, sink_pos_baseline, seek_offset);
                         emit_sync(
+                            &media_controls,
+                            &mut last_media_state,
+                            true,
                             state_str,
                             pos,
                             &current_track_path,
@@ -675,6 +860,9 @@ pub fn start_audio_thread(
                         sink_pos_baseline = 0.0;
 
                         emit_sync(
+                            &media_controls,
+                            &mut last_media_state,
+                            true,
                             if was_paused { "Paused" } else { "Playing" },
                             pos,
                             &current_track_path,
@@ -731,6 +919,53 @@ pub fn start_audio_thread(
                             }
                         }
                     }
+                    AudioCommand::AttachMediaControls {
+                        hwnd,
+                        queue,
+                        audio_tx,
+                        ui_callback,
+                    } => {
+                        let controls = OSMediaControls::new(hwnd);
+                        let shared_clone = shared_audio.clone();
+                        if let Err(err) = controls.attach(move |event| {
+                            handle_media_control_event(
+                                event,
+                                &shared_clone,
+                                &queue,
+                                &audio_tx,
+                                ui_callback.as_ref(),
+                            );
+                        }) {
+                            tracing::warn!("OS media controls attach deferred/unavailable: {err}");
+                        } else {
+                            if let Some((ref title, ref artist, ref album)) = current_meta {
+                                controls.update_metadata(
+                                    title,
+                                    artist.as_deref().unwrap_or("Unknown Artist"),
+                                    album.as_deref().unwrap_or("Unknown Album"),
+                                    Some(Duration::from_secs_f64(current_duration)),
+                                );
+                            }
+                        }
+                        media_controls = Some(controls);
+                        let state_str = if current_track_path.is_empty() {
+                            "Stopped"
+                        } else if sink.as_ref().is_none_or(|s| s.is_paused()) {
+                            "Paused"
+                        } else {
+                            "Playing"
+                        };
+                        let pos = get_active_pos(&sink, sink_pos_baseline, seek_offset);
+                        emit_sync(
+                            &media_controls,
+                            &mut last_media_state,
+                            true,
+                            state_str,
+                            pos,
+                            &current_track_path,
+                            current_duration,
+                        );
+                    }
                     AudioCommand::Quit => {
                         break;
                     }
@@ -743,6 +978,9 @@ pub fn start_audio_thread(
                         }
                         let is_playing = sink.as_ref().is_some_and(|s| !s.is_paused());
                         emit_sync(
+                            &media_controls,
+                            &mut last_media_state,
+                            false,
                             if is_playing { "Playing" } else { "Paused" },
                             pos,
                             &current_track_path,
@@ -804,5 +1042,129 @@ mod tests {
         let json = serde_json::to_string(&sync).unwrap();
         assert!(json.contains("\"state\":\"Paused\""));
         assert!(json.contains("\"position\":15.0"));
+    }
+
+    fn make_local_queue_track(id: &str) -> crate::queue::QueueTrack {
+        crate::queue::QueueTrack {
+            instance_id: id.to_string(),
+            title: format!("Track {id}"),
+            artist: Some("Artist".to_string()),
+            track_number: Some(1),
+            source: crate::queue::TrackSourceInfo::Local {
+                track_id: id.parse().unwrap_or(1),
+                file_path: format!("/tmp/{id}.flac"),
+                album_id: None,
+            },
+        }
+    }
+
+    #[test]
+    fn media_control_previous_restarts_after_three_seconds_and_skips_before() {
+        use std::sync::{atomic::Ordering, mpsc, Arc, Mutex};
+        use souvlaki::MediaControlEvent;
+
+        let shared = SharedAudioState::new();
+        shared.duration_ms.store(180_000, Ordering::Relaxed);
+
+        let mut q = crate::queue::QueueState::new();
+        q.set_queue(vec![make_local_queue_track("1"), make_local_queue_track("2")], 1)
+            .unwrap();
+        let queue = Arc::new(Mutex::new(q));
+
+        let (tx, rx) = mpsc::channel();
+        let audio_tx = Arc::new(Mutex::new(tx));
+
+        // > 3.0s into track -> restart current track via Seek(0.0)
+        shared.position_ms.store(4_500, Ordering::Relaxed);
+        handle_media_control_event(
+            MediaControlEvent::Previous,
+            &shared,
+            &queue,
+            &audio_tx,
+            None,
+        );
+        match rx.try_recv().unwrap() {
+            AudioCommand::Seek(pos) => assert_eq!(pos, 0.0),
+            _ => panic!("expected Seek(0.0) when position > 3s"),
+        }
+        assert_eq!(queue.lock().unwrap().current_position, 1);
+
+        // <= 3.0s into track -> skip to previous track in queue
+        shared.position_ms.store(1_500, Ordering::Relaxed);
+        handle_media_control_event(
+            MediaControlEvent::Previous,
+            &shared,
+            &queue,
+            &audio_tx,
+            None,
+        );
+        match rx.try_recv().unwrap() {
+            AudioCommand::Load { title, .. } => assert_eq!(title, "Track 1"),
+            _ => panic!("expected Load for Track 1 when position <= 3s"),
+        }
+        assert_eq!(queue.lock().unwrap().current_position, 0);
+    }
+
+    #[test]
+    fn media_control_toggle_seek_by_and_ui_callbacks() {
+        use std::sync::{atomic::Ordering, mpsc, Arc, Mutex};
+        use souvlaki::{MediaControlEvent, MediaPosition, SeekDirection};
+
+        let shared = SharedAudioState::new();
+        shared.duration_ms.store(100_000, Ordering::Relaxed);
+        shared.position_ms.store(20_000, Ordering::Relaxed);
+        shared.is_playing.store(true, Ordering::Relaxed);
+
+        let queue = Arc::new(Mutex::new(crate::queue::QueueState::new()));
+        let (tx, rx) = mpsc::channel();
+        let audio_tx = Arc::new(Mutex::new(tx));
+
+        let actions = Arc::new(Mutex::new(Vec::new()));
+        let actions_clone = actions.clone();
+        let cb: MediaUiCallback = Arc::new(move |act| {
+            actions_clone.lock().unwrap().push(act);
+        });
+
+        handle_media_control_event(MediaControlEvent::Toggle, &shared, &queue, &audio_tx, Some(&cb));
+        assert!(matches!(rx.try_recv().unwrap(), AudioCommand::Pause));
+
+        handle_media_control_event(
+            MediaControlEvent::SeekBy(SeekDirection::Forward, Duration::from_secs(15)),
+            &shared,
+            &queue,
+            &audio_tx,
+            Some(&cb),
+        );
+        match rx.try_recv().unwrap() {
+            AudioCommand::Seek(pos) => assert!((pos - 35.0).abs() < 1e-6),
+            _ => panic!("expected Seek(35.0)"),
+        }
+
+        handle_media_control_event(
+            MediaControlEvent::SetPosition(MediaPosition(Duration::from_secs(250))),
+            &shared,
+            &queue,
+            &audio_tx,
+            Some(&cb),
+        );
+        match rx.try_recv().unwrap() {
+            AudioCommand::Seek(pos) => assert!((pos - 100.0).abs() < 1e-6),
+            _ => panic!("expected clamped Seek(100.0)"),
+        }
+
+        handle_media_control_event(MediaControlEvent::Raise, &shared, &queue, &audio_tx, Some(&cb));
+        handle_media_control_event(MediaControlEvent::Quit, &shared, &queue, &audio_tx, Some(&cb));
+
+        let recorded = actions.lock().unwrap();
+        assert_eq!(
+            *recorded,
+            vec![
+                MediaUiAction::Repaint,
+                MediaUiAction::Repaint,
+                MediaUiAction::Repaint,
+                MediaUiAction::Focus,
+                MediaUiAction::Close,
+            ]
+        );
     }
 }

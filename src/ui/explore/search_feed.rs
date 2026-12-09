@@ -54,6 +54,7 @@ pub fn render_search_results_feed(
             badge_rect,
             11.0,
             Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(181, 142, 98, 80)),
+            egui::StrokeKind::Inside,
         );
         ui.painter().text(
             badge_rect.center(),
@@ -157,7 +158,7 @@ fn render_search_controls_row(
             pos2(chip_x, row_rect.center().y - chip_h / 2.0),
             vec2(chip_w, chip_h),
         );
-        let chip_resp = ui.interact(chip_rect, ui.id().with(format!("chip_{}", label)), Sense::click());
+        let chip_resp = ui.interact(chip_rect, ui.scope_id().with(format!("chip_{}", label)), Sense::click());
 
         let bg_color = if is_active {
             Color32::from_rgba_unmultiplied(181, 142, 98, 45)
@@ -174,7 +175,7 @@ fn render_search_controls_row(
         };
 
         ui.painter().rect_filled(chip_rect, 14.0, bg_color);
-        ui.painter().rect_stroke(chip_rect, 14.0, stroke);
+        ui.painter().rect_stroke(chip_rect, 14.0, stroke, egui::StrokeKind::Inside);
 
         let text_col = if is_active { ACCENT_AMBER } else { TEXT_PRIMARY };
         ui.painter().text(
@@ -203,7 +204,7 @@ fn render_search_controls_row(
         pos2(row_rect.right() - src_btn_w, row_rect.center().y - src_btn_h / 2.0),
         vec2(src_btn_w, src_btn_h),
     );
-    let src_resp = ui.interact(src_rect, ui.id().with("sources_menu_btn"), Sense::click());
+    let src_resp = ui.interact(src_rect, ui.scope_id().with("sources_menu_btn"), Sense::click());
 
     let src_bg = if src_resp.hovered() || explore_state.is_source_menu_open {
         Color32::from_rgba_unmultiplied(255, 255, 255, 20)
@@ -215,11 +216,12 @@ fn render_search_controls_row(
         src_rect,
         6.0,
         Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 20)),
+        egui::StrokeKind::Inside,
     );
 
     paint_icon(
         ui.painter(),
-        &icons.globe,
+        icons.globe,
         Rect::from_center_size(pos2(src_rect.left() + 14.0, src_rect.center().y), vec2(13.0, 13.0)),
         ACCENT_AMBER,
     );
@@ -232,9 +234,9 @@ fn render_search_controls_row(
     );
 
     let caret_icon = if explore_state.is_source_menu_open {
-        &icons.caret_up
+        icons.caret_up
     } else {
-        &icons.caret_down
+        icons.caret_down
     };
     paint_icon(
         ui.painter(),
@@ -261,6 +263,7 @@ fn render_search_controls_row(
             menu_rect,
             8.0,
             Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 30)),
+            egui::StrokeKind::Inside,
         );
 
         let sources = [
@@ -271,7 +274,7 @@ fn render_search_controls_row(
         let mut item_y = menu_rect.top() + 8.0;
         for (src_id, src_name, badge) in sources {
             let item_rect = Rect::from_min_size(pos2(menu_rect.left() + 6.0, item_y), vec2(menu_w - 12.0, 32.0));
-            let item_resp = ui.interact(item_rect, ui.id().with(format!("src_opt_{}", src_id)), Sense::click());
+            let item_resp = ui.interact(item_rect, ui.scope_id().with(format!("src_opt_{}", src_id)), Sense::click());
 
             let is_selected = explore_state.active_sources.contains(src_id);
             if item_resp.hovered() {
@@ -282,7 +285,7 @@ fn render_search_controls_row(
             let chk_rect = Rect::from_center_size(pos2(item_rect.left() + 14.0, item_rect.center().y), vec2(14.0, 14.0));
             if is_selected {
                 ui.painter().rect_filled(chk_rect, 3.0, ACCENT_AMBER);
-                paint_icon(ui.painter(), &icons.check, chk_rect, Color32::BLACK);
+                paint_icon(ui.painter(), icons.check, chk_rect, Color32::BLACK);
             } else {
                 ui.painter().rect_filled(chk_rect, 3.0, Color32::from_rgba_unmultiplied(255, 255, 255, 20));
             }
@@ -343,7 +346,7 @@ fn render_top_result_card(
     };
 
     ui.painter().rect_filled(rect, 12.0, bg_color);
-    ui.painter().rect_stroke(rect, 12.0, stroke);
+    ui.painter().rect_stroke(rect, 12.0, stroke, egui::StrokeKind::Inside);
 
     // Cover art squircle
     let art_size = 98.0_f32;
@@ -369,7 +372,7 @@ fn render_top_result_card(
         ui.painter().rect_filled(art_rect, 8.0, Color32::from_rgb(28, 28, 32));
         paint_icon(
             ui.painter(),
-            &icons.disc,
+            icons.disc,
             Rect::from_center_size(art_rect.center(), vec2(36.0, 36.0)),
             Color32::from_rgba_unmultiplied(255, 255, 255, 60),
         );
@@ -379,6 +382,7 @@ fn render_top_result_card(
         art_rect,
         8.0,
         Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 20)),
+        egui::StrokeKind::Inside,
     );
 
     // Meta Details
@@ -388,7 +392,7 @@ fn render_top_result_card(
     // Eyebrow badge: TOP RESULT
     paint_icon(
         ui.painter(),
-        &icons.sparkle,
+        icons.sparkle,
         Rect::from_center_size(pos2(meta_left + 6.0, badge_y + 6.0), vec2(12.0, 12.0)),
         ACCENT_AMBER,
     );
@@ -427,7 +431,7 @@ fn render_top_result_card(
     ui.painter().circle_filled(play_rect.center(), play_size / 2.0, ACCENT_AMBER);
     paint_icon(
         ui.painter(),
-        &icons.disc,
+        icons.disc,
         Rect::from_center_size(play_rect.center(), vec2(20.0, 20.0)),
         Color32::BLACK,
     );
@@ -466,7 +470,7 @@ fn render_search_songs_section(
 
     paint_icon(
         ui.painter(),
-        &icons.music_notes,
+        icons.music_notes,
         Rect::from_center_size(pos2(header_rect.left() + 10.0, header_rect.center().y), vec2(16.0, 16.0)),
         ACCENT_AMBER,
     );
@@ -525,7 +529,7 @@ fn render_search_song_row(
         ui.painter().rect_filled(art_rect, 6.0, Color32::from_rgb(30, 30, 34));
         paint_icon(
             ui.painter(),
-            &icons.music_notes,
+            icons.music_notes,
             Rect::from_center_size(art_rect.center(), vec2(16.0, 16.0)),
             Color32::from_rgba_unmultiplied(255, 255, 255, 60),
         );
@@ -535,7 +539,7 @@ fn render_search_song_row(
         ui.painter().rect_filled(art_rect, 6.0, Color32::from_rgba_unmultiplied(0, 0, 0, 110));
         paint_icon(
             ui.painter(),
-            &icons.disc,
+            icons.disc,
             Rect::from_center_size(art_rect.center(), vec2(16.0, 16.0)),
             ACCENT_AMBER,
         );
@@ -577,7 +581,7 @@ fn render_search_local_tracks_section(
 
     paint_icon(
         ui.painter(),
-        &icons.disc,
+        icons.disc,
         Rect::from_center_size(pos2(header_rect.left() + 10.0, header_rect.center().y), vec2(16.0, 16.0)),
         ACCENT_AMBER,
     );
@@ -608,7 +612,7 @@ fn render_search_local_tracks_section(
         ui.painter().rect_filled(art_rect, 6.0, Color32::from_rgb(32, 32, 38));
         paint_icon(
             ui.painter(),
-            &icons.music_notes,
+            icons.music_notes,
             Rect::from_center_size(art_rect.center(), vec2(16.0, 16.0)),
             Color32::from_rgba_unmultiplied(255, 255, 255, 70),
         );
@@ -653,7 +657,7 @@ fn render_search_albums_section(
 
     paint_icon(
         ui.painter(),
-        &icons.disc,
+        icons.disc,
         Rect::from_center_size(pos2(header_rect.left() + 10.0, header_rect.center().y), vec2(16.0, 16.0)),
         ACCENT_AMBER,
     );
@@ -711,7 +715,7 @@ fn render_search_album_card(
     };
 
     ui.painter().rect_filled(card_rect, 10.0, bg);
-    ui.painter().rect_stroke(card_rect, 10.0, stroke);
+    ui.painter().rect_stroke(card_rect, 10.0, stroke, egui::StrokeKind::Inside);
 
     let pad = 8.0_f32;
     let art_size = width - pad * 2.0;
@@ -737,7 +741,7 @@ fn render_search_album_card(
         ui.painter().rect_filled(art_rect, 6.0, Color32::from_rgb(26, 26, 30));
         paint_icon(
             ui.painter(),
-            &icons.disc,
+            icons.disc,
             Rect::from_center_size(art_rect.center(), vec2(32.0, 32.0)),
             Color32::from_rgba_unmultiplied(255, 255, 255, 50),
         );
@@ -747,6 +751,7 @@ fn render_search_album_card(
         art_rect,
         6.0,
         Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 20)),
+        egui::StrokeKind::Inside,
     );
 
     let meta_y = art_rect.bottom() + 8.0;
@@ -775,7 +780,7 @@ fn render_search_artists_section(
 
     paint_icon(
         ui.painter(),
-        &icons.disc,
+        icons.disc,
         Rect::from_center_size(pos2(header_rect.left() + 10.0, header_rect.center().y), vec2(16.0, 16.0)),
         ACCENT_AMBER,
     );
@@ -812,6 +817,7 @@ fn render_search_artists_section(
                         card_rect,
                         10.0,
                         Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 18)),
+                        egui::StrokeKind::Inside,
                     );
 
                     // Circular Avatar
@@ -877,7 +883,7 @@ fn render_search_playlists_section(
 
     paint_icon(
         ui.painter(),
-        &icons.disc,
+        icons.disc,
         Rect::from_center_size(pos2(header_rect.left() + 10.0, header_rect.center().y), vec2(16.0, 16.0)),
         ACCENT_AMBER,
     );
@@ -914,6 +920,7 @@ fn render_search_playlists_section(
                         card_rect,
                         10.0,
                         Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 18)),
+                        egui::StrokeKind::Inside,
                     );
 
                     let pad = 8.0_f32;
@@ -940,7 +947,7 @@ fn render_search_playlists_section(
                         ui.painter().rect_filled(art_rect, 6.0, Color32::from_rgb(26, 26, 30));
                         paint_icon(
                             ui.painter(),
-                            &icons.disc,
+                            icons.disc,
                             Rect::from_center_size(art_rect.center(), vec2(32.0, 32.0)),
                             Color32::from_rgba_unmultiplied(255, 255, 255, 50),
                         );

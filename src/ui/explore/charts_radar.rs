@@ -64,7 +64,7 @@ fn render_top_charts_ledger(
             pos2(header_rect.left() + 12.0, header_rect.center().y),
             vec2(20.0, 20.0),
         );
-        paint_icon(ui.painter(), &icons.chart, icon_rect, ACCENT_AMBER);
+        paint_icon(ui.painter(), icons.chart, icon_rect, ACCENT_AMBER);
 
         ui.painter().text(
             pos2(header_rect.left() + 28.0, header_rect.center().y),
@@ -76,9 +76,9 @@ fn render_top_charts_ledger(
 
         // Tab Pills on the right of header
         let tabs = [
-            (ChartTab::Global, "Global Top 50", &icons.globe),
-            (ChartTab::Viral, "Trending Viral", &icons.flame),
-            (ChartTab::Regional, "Regional Hits", &icons.map_pin),
+            (ChartTab::Global, "Global Top 50", icons.globe),
+            (ChartTab::Viral, "Trending Viral", icons.flame),
+            (ChartTab::Regional, "Regional Hits", icons.map_pin),
         ];
 
         let mut tab_x = header_rect.right();
@@ -94,7 +94,7 @@ fn render_top_charts_ledger(
                 pos2(tab_x, header_rect.center().y - pill_h / 2.0),
                 vec2(pill_w, pill_h),
             );
-            let pill_resp = ui.interact(pill_rect, ui.id().with(label), Sense::click());
+            let pill_resp = ui.interact(pill_rect, ui.scope_id().with(label), Sense::click());
 
             let bg_color = if is_active {
                 Color32::from_rgba_unmultiplied(181, 142, 98, 45)
@@ -111,7 +111,7 @@ fn render_top_charts_ledger(
             };
 
             ui.painter().rect_filled(pill_rect, 14.0, bg_color);
-            ui.painter().rect_stroke(pill_rect, 14.0, stroke);
+            ui.painter().rect_stroke(pill_rect, 14.0, stroke, egui::StrokeKind::Inside);
 
             let icon_col = if is_active { ACCENT_AMBER } else { TEXT_MUTED };
             paint_icon(
@@ -148,6 +148,7 @@ fn render_top_charts_ledger(
             box_rect,
             12.0,
             Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 18)),
+            egui::StrokeKind::Inside,
         );
 
         let content_rect = box_rect.shrink(8.0);
@@ -237,7 +238,7 @@ fn render_chart_track_row(
         ui.painter().rect_filled(art_rect, 6.0, Color32::from_rgb(30, 30, 34));
         paint_icon(
             ui.painter(),
-            &icons.music_notes,
+            icons.music_notes,
             Rect::from_center_size(art_rect.center(), vec2(18.0, 18.0)),
             Color32::from_rgba_unmultiplied(255, 255, 255, 60),
         );
@@ -247,6 +248,7 @@ fn render_chart_track_row(
         art_rect,
         6.0,
         Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 20)),
+        egui::StrokeKind::Inside,
     );
 
     // Hover play overlay on squircle
@@ -254,7 +256,7 @@ fn render_chart_track_row(
         ui.painter().rect_filled(art_rect, 6.0, Color32::from_rgba_unmultiplied(0, 0, 0, 110));
         paint_icon(
             ui.painter(),
-            &icons.disc,
+            icons.disc,
             Rect::from_center_size(art_rect.center(), vec2(16.0, 16.0)),
             ACCENT_AMBER,
         );
@@ -319,7 +321,7 @@ fn render_new_release_radar(
             pos2(header_rect.left() + 12.0, header_rect.center().y),
             vec2(20.0, 20.0),
         );
-        paint_icon(ui.painter(), &icons.disc, icon_rect, ACCENT_AMBER);
+        paint_icon(ui.painter(), icons.disc, icon_rect, ACCENT_AMBER);
 
         ui.painter().text(
             pos2(header_rect.left() + 28.0, header_rect.center().y),
@@ -345,8 +347,8 @@ fn render_new_release_radar(
                 vec2(chevron_size, chevron_size),
             );
 
-            let prev_resp = ui.interact(prev_rect, ui.id().with("nr_prev"), Sense::click());
-            let next_resp = ui.interact(next_rect, ui.id().with("nr_next"), Sense::click());
+            let prev_resp = ui.interact(prev_rect, ui.scope_id().with("nr_prev"), Sense::click());
+            let next_resp = ui.interact(next_rect, ui.scope_id().with("nr_next"), Sense::click());
 
             let prev_can_click = cur_page > 0;
             let next_can_click = cur_page + 1 < total_pages;
@@ -370,13 +372,13 @@ fn render_new_release_radar(
 
             paint_icon(
                 ui.painter(),
-                &icons.caret_left,
+                icons.caret_left,
                 Rect::from_center_size(prev_rect.center(), vec2(14.0, 14.0)),
                 prev_col,
             );
             paint_icon(
                 ui.painter(),
-                &icons.caret_right,
+                icons.caret_right,
                 Rect::from_center_size(next_rect.center(), vec2(14.0, 14.0)),
                 next_col,
             );
@@ -439,7 +441,7 @@ fn render_radar_album_card(
     };
 
     ui.painter().rect_filled(card_rect, 10.0, bg_color);
-    ui.painter().rect_stroke(card_rect, 10.0, stroke);
+    ui.painter().rect_stroke(card_rect, 10.0, stroke, egui::StrokeKind::Inside);
 
     // Square Artwork Container
     let pad = 8.0_f32;
@@ -466,7 +468,7 @@ fn render_radar_album_card(
         ui.painter().rect_filled(art_rect, 6.0, Color32::from_rgb(26, 26, 30));
         paint_icon(
             ui.painter(),
-            &icons.disc,
+            icons.disc,
             Rect::from_center_size(art_rect.center(), vec2(28.0, 28.0)),
             Color32::from_rgba_unmultiplied(255, 255, 255, 50),
         );
@@ -476,6 +478,7 @@ fn render_radar_album_card(
         art_rect,
         6.0,
         Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 20)),
+        egui::StrokeKind::Inside,
     );
 
     // Hover Play Action Button on Art
@@ -489,7 +492,7 @@ fn render_radar_album_card(
         ui.painter().circle_filled(play_btn_rect.center(), play_btn_size / 2.0, ACCENT_AMBER);
         paint_icon(
             ui.painter(),
-            &icons.disc,
+            icons.disc,
             Rect::from_center_size(play_btn_rect.center(), vec2(16.0, 16.0)),
             Color32::BLACK,
         );

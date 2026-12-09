@@ -29,48 +29,47 @@ impl ActiveTab {
     }
 }
 
+#[derive(Clone, Copy)]
 pub struct SidebarIcons {
-    pub list_bold: egui::TextureHandle,
-    pub house_regular: egui::TextureHandle,
-    pub house_fill: egui::TextureHandle,
-    pub compass_regular: egui::TextureHandle,
-    pub compass_fill: egui::TextureHandle,
-    pub disc_regular: egui::TextureHandle,
-    pub disc_fill: egui::TextureHandle,
-    pub download_regular: egui::TextureHandle,
-    pub download_bold: egui::TextureHandle,
-    pub puzzle_regular: egui::TextureHandle,
-    pub puzzle_fill: egui::TextureHandle,
-    pub gear_regular: egui::TextureHandle,
-    pub gear_fill: egui::TextureHandle,
+    pub list_bold: &'static str,
+    pub house_regular: &'static str,
+    pub house_fill: &'static str,
+    pub compass_regular: &'static str,
+    pub compass_fill: &'static str,
+    pub disc_regular: &'static str,
+    pub disc_fill: &'static str,
+    pub download_regular: &'static str,
+    pub download_bold: &'static str,
+    pub puzzle_regular: &'static str,
+    pub puzzle_fill: &'static str,
+    pub gear_regular: &'static str,
+    pub gear_fill: &'static str,
 }
 
-impl SidebarIcons {
-    pub fn new(ctx: &egui::Context) -> Self {
+impl Default for SidebarIcons {
+    fn default() -> Self {
         Self {
-            list_bold: load_tex(ctx, "icon_list_bold", include_bytes!("../../assets/icons/sidebar/list_bold.png")),
-            house_regular: load_tex(ctx, "icon_house_reg", include_bytes!("../../assets/icons/sidebar/house_regular.png")),
-            house_fill: load_tex(ctx, "icon_house_fill", include_bytes!("../../assets/icons/sidebar/house_fill.png")),
-            compass_regular: load_tex(ctx, "icon_compass_reg", include_bytes!("../../assets/icons/sidebar/compass_regular.png")),
-            compass_fill: load_tex(ctx, "icon_compass_fill", include_bytes!("../../assets/icons/sidebar/compass_fill.png")),
-            disc_regular: load_tex(ctx, "icon_disc_reg", include_bytes!("../../assets/icons/sidebar/disc_regular.png")),
-            disc_fill: load_tex(ctx, "icon_disc_fill", include_bytes!("../../assets/icons/sidebar/disc_fill.png")),
-            download_regular: load_tex(ctx, "icon_dl_reg", include_bytes!("../../assets/icons/sidebar/downloadsimple_regular.png")),
-            download_bold: load_tex(ctx, "icon_dl_bold", include_bytes!("../../assets/icons/sidebar/downloadsimple_bold.png")),
-            puzzle_regular: load_tex(ctx, "icon_puzzle_reg", include_bytes!("../../assets/icons/sidebar/puzzlepiece_regular.png")),
-            puzzle_fill: load_tex(ctx, "icon_puzzle_fill", include_bytes!("../../assets/icons/sidebar/puzzlepiece_fill.png")),
-            gear_regular: load_tex(ctx, "icon_gear_reg", include_bytes!("../../assets/icons/sidebar/gear_regular.png")),
-            gear_fill: load_tex(ctx, "icon_gear_fill", include_bytes!("../../assets/icons/sidebar/gear_fill.png")),
+            list_bold: egui_phosphor::regular::LIST,
+            house_regular: egui_phosphor::regular::HOUSE,
+            house_fill: egui_phosphor::regular::HOUSE,
+            compass_regular: egui_phosphor::regular::COMPASS,
+            compass_fill: egui_phosphor::regular::COMPASS,
+            disc_regular: egui_phosphor::regular::DISC,
+            disc_fill: egui_phosphor::regular::DISC,
+            download_regular: egui_phosphor::regular::DOWNLOAD_SIMPLE,
+            download_bold: egui_phosphor::regular::DOWNLOAD_SIMPLE,
+            puzzle_regular: egui_phosphor::regular::PUZZLE_PIECE,
+            puzzle_fill: egui_phosphor::regular::PUZZLE_PIECE,
+            gear_regular: egui_phosphor::regular::GEAR,
+            gear_fill: egui_phosphor::regular::GEAR,
         }
     }
 }
 
-fn load_tex(ctx: &egui::Context, name: &str, bytes: &[u8]) -> egui::TextureHandle {
-    let img = image::load_from_memory(bytes).expect("Valid embedded PNG icon").to_rgba8();
-    let (w, h) = img.dimensions();
-    let pixels = img.into_raw();
-    let color_img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &pixels);
-    ctx.load_texture(name, color_img, egui::TextureOptions::LINEAR)
+impl SidebarIcons {
+    pub fn new(_ctx: &egui::Context) -> Self {
+        Self::default()
+    }
 }
 
 pub fn render_sidebar(
@@ -105,7 +104,7 @@ pub fn render_sidebar(
             } else {
                 Color32::from_rgb(228, 228, 231) // #e4e4e7
             };
-            draw_raw_icon(ui.painter(), &icons.list_bold, btn_rect.center(), 20.0, icon_color, false, 0.0);
+            draw_raw_icon(ui.painter(), icons.list_bold, btn_rect.center(), 20.0, icon_color, false, 0.0);
         }
 
         let btn_resp = btn_resp.on_hover_text(if *is_expanded { "Collapse sidebar" } else { "Expand sidebar" });
@@ -159,9 +158,9 @@ pub fn render_sidebar(
 
     // Calculate animated pill position (54px stride = 48px height + 6px gap)
     let target_pill_top = active_idx.map(|idx| idx as f32 * 54.0).unwrap_or(0.0);
-    let anim_pill_top = ctx.animate_value_with_time(ui.id().with("liquid_pill_top"), target_pill_top, 0.16);
+    let anim_pill_top = ctx.animate_value_with_time(ui.scope_id().with("liquid_pill_top"), target_pill_top, 0.16);
     let has_active_pill = active_idx.is_some();
-    let anim_pill_opacity = ctx.animate_bool_with_time(ui.id().with("liquid_pill_opacity"), has_active_pill, 0.12);
+    let anim_pill_opacity = ctx.animate_bool_with_time(ui.scope_id().with("liquid_pill_opacity"), has_active_pill, 0.12);
 
     let nav_width = ui.available_width() - 24.0; // 12px margins left & right
     let (nav_origin_rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 0.0), Sense::hover());
@@ -247,7 +246,7 @@ fn render_nav_button(
         // Hover Ambient Sheen (Inactive Items): rgba(255, 255, 255, 0.04) fill + 0.05 border
         if is_hovered && !is_active {
             ui.painter().rect_filled(rect, 8.0, Color32::from_rgba_unmultiplied(255, 255, 255, 10));
-            ui.painter().rect_stroke(rect, 8.0, Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 13)));
+            ui.painter().rect_stroke(rect, 8.0, Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 13)), egui::StrokeKind::Inside);
         }
 
         // Icon position & styling: fixed horizontal position at x = 40px (rect.min.x + 28px)
@@ -261,17 +260,17 @@ fn render_nav_button(
             (Color32::from_rgb(161, 161, 170), Color32::from_rgb(161, 161, 170)) // #a1a1aa
         };
 
-        // Pick Texture: fill when active, regular when inactive
-        let texture = match tab {
-            ActiveTab::Home => if is_active { &icons.house_fill } else { &icons.house_regular },
-            ActiveTab::Explore => if is_active { &icons.compass_fill } else { &icons.compass_regular },
-            ActiveTab::Library => if is_active { &icons.disc_fill } else { &icons.disc_regular },
-            ActiveTab::Downloads => if is_active { &icons.download_bold } else { &icons.download_regular },
-            ActiveTab::Extensions => if is_active { &icons.puzzle_fill } else { &icons.puzzle_regular },
-            _ => &icons.house_regular,
+        // Pick Glyph: fill when active, regular when inactive
+        let (glyph, is_fill) = match tab {
+            ActiveTab::Home => if is_active { (icons.house_fill, true) } else { (icons.house_regular, false) },
+            ActiveTab::Explore => if is_active { (icons.compass_fill, true) } else { (icons.compass_regular, false) },
+            ActiveTab::Library => if is_active { (icons.disc_fill, true) } else { (icons.disc_regular, false) },
+            ActiveTab::Downloads => if is_active { (icons.download_bold, true) } else { (icons.download_regular, false) },
+            ActiveTab::Extensions => if is_active { (icons.puzzle_fill, true) } else { (icons.puzzle_regular, false) },
+            _ => (icons.house_regular, false),
         };
 
-        draw_raw_icon(ui.painter(), texture, icon_center, 21.0, icon_color, is_active, 0.0);
+        draw_raw_icon(ui.painter(), glyph, icon_center, 21.0, icon_color, is_fill, 0.0);
 
         // Download Count Badges
         if let Some(count) = badge {
@@ -345,7 +344,7 @@ fn render_settings_button(
     if ui.is_rect_visible(rect) {
         if is_hovered && !is_active {
             ui.painter().rect_filled(rect, 8.0, Color32::from_rgba_unmultiplied(255, 255, 255, 10));
-            ui.painter().rect_stroke(rect, 8.0, Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 13)));
+            ui.painter().rect_stroke(rect, 8.0, Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 13)), egui::StrokeKind::Inside);
         }
 
         // Fixed horizontal position at x = 40px (rect.min.x + 28px)
@@ -361,10 +360,10 @@ fn render_settings_button(
 
         // Smooth 90deg gear rotation on hover: transition 0.5s cubic-bezier(0.16, 1, 0.3, 1)
         let rot_target = if is_hovered { std::f32::consts::FRAC_PI_2 } else { 0.0 };
-        let rot_angle = ui.ctx().animate_value_with_time(ui.id().with("gear_rot"), rot_target, 0.5);
+        let rot_angle = ui.ctx().animate_value_with_time(ui.scope_id().with("gear_rot"), rot_target, 0.5);
 
-        let texture = if is_active { &icons.gear_fill } else { &icons.gear_regular };
-        draw_raw_icon(ui.painter(), texture, icon_center, 21.0, icon_color, is_active, rot_angle);
+        let glyph = if is_active { icons.gear_fill } else { icons.gear_regular };
+        draw_raw_icon(ui.painter(), glyph, icon_center, 21.0, icon_color, is_active, rot_angle);
 
         // Settings label: pure fade in/out at fixed position (no horizontal jumping)
         if expand_anim > 0.02 {
@@ -404,7 +403,7 @@ fn paint_nav_pill(painter: &egui::Painter, rect: Rect, rounding: f32, opacity: f
 
     // Flat Amber Border Stroke: 1px rgba(226, 169, 115, 0.25)
     let border_color = Color32::from_rgba_unmultiplied(226, 169, 115, (64.0 * opacity) as u8);
-    painter.rect_stroke(rect, rounding, Stroke::new(1.0_f32, border_color));
+    painter.rect_stroke(rect, rounding, Stroke::new(1.0_f32, border_color), egui::StrokeKind::Inside);
 }
 
 fn paint_toggle_button(painter: &egui::Painter, rect: Rect, is_hovered: bool) {
@@ -422,41 +421,36 @@ fn paint_toggle_button(painter: &egui::Painter, rect: Rect, is_hovered: bool) {
     };
 
     painter.rect_filled(rect, rounding, bg);
-    painter.rect_stroke(rect, rounding, Stroke::new(1.0_f32, border_col));
+    painter.rect_stroke(rect, rounding, Stroke::new(1.0_f32, border_col), egui::StrokeKind::Inside);
 }
 
 fn draw_raw_icon(
     painter: &egui::Painter,
-    texture: &egui::TextureHandle,
+    glyph: &str,
     center: egui::Pos2,
     size: f32,
     tint: Color32,
-    _is_active: bool,
+    is_active: bool,
     rot_angle: f32,
 ) {
-    let half = size * 0.5;
-    let rect = Rect::from_center_size(center, vec2(size, size));
+    let font_id = if is_active {
+        egui::FontId::new(size, egui::FontFamily::Name("phosphor-fill".into()))
+    } else {
+        egui::FontId::proportional(size)
+    };
 
     if rot_angle.abs() > 0.001 {
-        let rot = egui::emath::Rot2::from_angle(rot_angle);
-        let p1 = center + rot * vec2(-half, -half);
-        let p2 = center + rot * vec2(half, -half);
-        let p3 = center + rot * vec2(half, half);
-        let p4 = center + rot * vec2(-half, half);
-
-        let mut mesh = egui::Mesh::with_texture(texture.id());
-        mesh.add_triangle(0, 1, 2);
-        mesh.add_triangle(0, 2, 3);
-        mesh.vertices.push(egui::epaint::Vertex { pos: p1, uv: pos2(0.0, 0.0), color: tint });
-        mesh.vertices.push(egui::epaint::Vertex { pos: p2, uv: pos2(1.0, 0.0), color: tint });
-        mesh.vertices.push(egui::epaint::Vertex { pos: p3, uv: pos2(1.0, 1.0), color: tint });
-        mesh.vertices.push(egui::epaint::Vertex { pos: p4, uv: pos2(0.0, 1.0), color: tint });
-        painter.add(mesh);
+        let galley = painter.layout_no_wrap(glyph.to_string(), font_id, tint);
+        let top_left = center - galley.size() * 0.5;
+        let text_shape = egui::epaint::TextShape::new(top_left, galley, tint)
+            .with_angle_and_anchor(rot_angle, Align2::CENTER_CENTER);
+        painter.add(text_shape);
     } else {
-        painter.image(
-            texture.id(),
-            rect,
-            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+        painter.text(
+            center,
+            Align2::CENTER_CENTER,
+            glyph,
+            font_id,
             tint,
         );
     }
