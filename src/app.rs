@@ -76,7 +76,7 @@ impl LyriaApp {
         // Attach OS media controls (MPRIS / SMTC / NowPlaying) now that the window handle exists
         #[cfg(target_os = "windows")]
         let hwnd = cc.window_handle().ok().and_then(|h| match h.as_raw() {
-            raw_window_handle::RawWindowHandle::Win32(win32) => Some(win32.hwnd.get() as isize),
+            raw_window_handle::RawWindowHandle::Win32(win32) => Some(win32.hwnd.get()),
             _ => None,
         });
         #[cfg(not(target_os = "windows"))]
