@@ -72,8 +72,8 @@ const SANDBOX_HTML: &str = r#"<!DOCTYPE html>
 <body></body>
 </html>"#;
 
-fn build_base_webview() -> WebViewBuilder<'static> {
-    let builder = WebViewBuilder::new()
+fn configure_base_webview<'a>(builder: WebViewBuilder<'a>) -> WebViewBuilder<'a> {
+    let builder = builder
         .with_visible(false)
         .with_html(SANDBOX_HTML)
         .with_ipc_handler(|req| {
@@ -87,6 +87,11 @@ fn build_base_webview() -> WebViewBuilder<'static> {
     let builder = builder.with_devtools(false);
 
     builder
+}
+
+#[cfg(target_os = "linux")]
+fn build_base_webview() -> WebViewBuilder<'static> {
+    configure_base_webview(WebViewBuilder::new())
 }
 
 fn spawn_stdin_reader<FReq, FEof>(on_request: FReq, on_eof: FEof)
@@ -220,9 +225,21 @@ fn run_winit() -> Result<(), Box<dyn std::error::Error>> {
 
     struct SandboxWinitApp {
         proxy: EventLoopProxy<HelperEvent>,
-        window: Option<Window>,
+        web_context: Option<wry::WebContext>,
+        profile_dir: std::path::PathBuf,
         webview: Option<wry::WebView>,
+        window: Option<Window>,
         stdin_started: bool,
+    }
+
+    impl Drop for SandboxWinitApp {
+        fn drop(&mut self) {
+            // Destroy webview before its host window, then release WebContext and temp profile.
+            self.webview.take();
+            self.window.take();
+            self.web_context.take();
+            let _ = std::fs::remove_dir_all(&self.profile_dir);
+        }
     }
 
     impl ApplicationHandler<HelperEvent> for SandboxWinitApp {
@@ -241,12 +258,21 @@ fn run_winit() -> Result<(), Box<dyn std::error::Error>> {
 
                 match event_loop.create_window(attrs) {
                     Ok(window) => {
-                        match build_base_webview().build(&window) {
+                        let webview_res = {
+                            let ctx = self.web_context.get_or_insert_with(|| {
+                                let _ = std::fs::create_dir_all(&self.profile_dir);
+                                wry::WebContext::new(Some(self.profile_dir.clone()))
+                            });
+                            configure_base_webview(WebViewBuilder::with_web_context(ctx))
+                                .build(&window)
+                        };
+                        match webview_res {
                             Ok(webview) => {
                                 self.window = Some(window);
                                 self.webview = Some(webview);
                             }
                             Err(e) => {
+                                eprintln!("Failed to create sandbox webview: {e}");
                                 write_response_line(&SandboxResponse {
                                     req_id: String::new(),
                                     result: None,
@@ -258,6 +284,7 @@ fn run_winit() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     Err(e) => {
+                        eprintln!("Failed to create hidden sandbox window: {e}");
                         write_response_line(&SandboxResponse {
                             req_id: String::new(),
                             result: None,
@@ -290,6 +317,8 @@ fn run_winit() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 HelperEvent::Shutdown => {
+                    self.webview.take();
+                    self.window.take();
                     event_loop.exit();
                 }
             }
@@ -302,6 +331,8 @@ fn run_winit() -> Result<(), Box<dyn std::error::Error>> {
             event: WindowEvent,
         ) {
             if matches!(event, WindowEvent::CloseRequested) {
+                self.webview.take();
+                self.window.take();
                 event_loop.exit();
             }
         }
@@ -316,10 +347,14 @@ fn run_winit() -> Result<(), Box<dyn std::error::Error>> {
 
     let event_loop = builder.build()?;
     let proxy = event_loop.create_proxy();
+    let profile_dir =
+        std::env::temp_dir().join(format!("lyria-sandbox-helper-{}", std::process::id()));
     let mut app = SandboxWinitApp {
         proxy,
-        window: None,
+        web_context: None,
+        profile_dir,
         webview: None,
+        window: None,
         stdin_started: false,
     };
     event_loop.run_app(&mut app)?;
