@@ -4,6 +4,7 @@ use rand::seq::SliceRandom;
 pub mod persistence;
 pub mod recovery;
 pub mod autoplay;
+pub mod playback;
 
 /// The audio source for a queued track — local file or remote stream.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -519,8 +520,11 @@ impl QueueState {
     }
 }
 
-/// Converts a [`QueueTrack`] into an [`AudioCommand::Load`] when a playable source is present.
-pub fn build_audio_load_command(track: &QueueTrack) -> Option<crate::audio::AudioCommand> {
+/// Converts a [`QueueTrack`] into an [`AudioCommand::Load`] with optional ephemeral HTTP headers when a playable source is present.
+pub fn build_audio_load_command_with_headers(
+    track: &QueueTrack,
+    headers: Option<std::collections::HashMap<String, String>>,
+) -> Option<crate::audio::AudioCommand> {
     let source = match &track.source {
         TrackSourceInfo::Local { file_path, .. } => {
             crate::audio::TrackSource::Local(std::path::PathBuf::from(file_path))
@@ -528,7 +532,7 @@ pub fn build_audio_load_command(track: &QueueTrack) -> Option<crate::audio::Audi
         TrackSourceInfo::Remote { stream_url, .. } => {
             let url_str = stream_url.as_deref()?;
             let url = url::Url::parse(url_str).ok()?;
-            crate::audio::TrackSource::Remote(url, None)
+            crate::audio::TrackSource::Remote(url, headers)
         }
     };
 
@@ -544,6 +548,11 @@ pub fn build_audio_load_command(track: &QueueTrack) -> Option<crate::audio::Audi
         album: None,
         duration_hint,
     })
+}
+
+/// Converts a [`QueueTrack`] into an [`AudioCommand::Load`] when a playable source is present.
+pub fn build_audio_load_command(track: &QueueTrack) -> Option<crate::audio::AudioCommand> {
+    build_audio_load_command_with_headers(track, None)
 }
 
 /// Dispatches an [`AudioCommand::Load`] for `track` onto `audio_tx`.
@@ -1245,5 +1254,137 @@ mod tests {
         queue.repeat_mode = RepeatMode::Off;
         queue.current_position = 2;
         assert!(queue.next().unwrap().is_none());  // Should stop
+    }
+
+    // ── BUILD AUDIO LOAD COMMAND TESTS ──
+
+    #[test]
+    fn test_build_audio_load_command_with_headers_local() {
+        let track = QueueTrack {
+            instance_id: "local-1".to_string(),
+            title: "Local Song".to_string(),
+            artist: Some("Local Artist".to_string()),
+            track_number: Some(3),
+            source: TrackSourceInfo::Local {
+                track_id: 42,
+                file_path: "/music/local_song.flac".to_string(),
+                album_id: Some(7),
+            },
+        };
+
+        let cmd = build_audio_load_command_with_headers(&track, None)
+            .expect("expected AudioCommand::Load for local track");
+        match cmd {
+            crate::audio::AudioCommand::Load {
+                source,
+                title,
+                artist,
+                album,
+                duration_hint,
+            } => {
+                match source {
+                    crate::audio::TrackSource::Local(path) => {
+                        assert_eq!(path, std::path::PathBuf::from("/music/local_song.flac"));
+                    }
+                    _ => panic!("expected TrackSource::Local"),
+                }
+                assert_eq!(title, "Local Song");
+                assert_eq!(artist.as_deref(), Some("Local Artist"));
+                assert_eq!(album, None);
+                assert_eq!(duration_hint, None);
+            }
+            _ => panic!("expected AudioCommand::Load"),
+        }
+
+        // build_audio_load_command should delegate consistently
+        assert!(build_audio_load_command(&track).is_some());
+    }
+
+    #[test]
+    fn test_build_audio_load_command_with_headers_remote_forwards_headers() {
+        let mut headers = std::collections::HashMap::new();
+        headers.insert("User-Agent".to_string(), "LyriaTest/1.0".to_string());
+        headers.insert("Authorization".to_string(), "Bearer secret-token".to_string());
+
+        let track = QueueTrack {
+            instance_id: "remote-1".to_string(),
+            title: "Remote Song".to_string(),
+            artist: Some("Remote Artist".to_string()),
+            track_number: Some(1),
+            source: TrackSourceInfo::Remote {
+                provider_id: "yt-test".to_string(),
+                remote_track_id: "vid123".to_string(),
+                stream_url: Some("https://cdn.example.com/audio.webm?tok=1".to_string()),
+                quality_hint: Some("lossless".to_string()),
+                cover_art_url: Some("https://img.example.com/art.jpg".to_string()),
+                duration_ms: Some(215_000),
+            },
+        };
+
+        let cmd = build_audio_load_command_with_headers(&track, Some(headers.clone()))
+            .expect("expected AudioCommand::Load for remote track with valid URL");
+        match cmd {
+            crate::audio::AudioCommand::Load {
+                source,
+                title,
+                artist,
+                album,
+                duration_hint,
+            } => {
+                match source {
+                    crate::audio::TrackSource::Remote(url, forwarded_headers) => {
+                        assert_eq!(url.as_str(), "https://cdn.example.com/audio.webm?tok=1");
+                        assert_eq!(forwarded_headers, Some(headers));
+                    }
+                    _ => panic!("expected TrackSource::Remote"),
+                }
+                assert_eq!(title, "Remote Song");
+                assert_eq!(artist.as_deref(), Some("Remote Artist"));
+                assert_eq!(album, None);
+                assert_eq!(duration_hint, Some(215_000));
+            }
+            _ => panic!("expected AudioCommand::Load"),
+        }
+    }
+
+    #[test]
+    fn test_build_audio_load_command_with_headers_none_and_invalid_url() {
+        let none_url_track = QueueTrack {
+            instance_id: "remote-none".to_string(),
+            title: "Unresolved".to_string(),
+            artist: None,
+            track_number: None,
+            source: TrackSourceInfo::Remote {
+                provider_id: "yt-test".to_string(),
+                remote_track_id: "vid456".to_string(),
+                stream_url: None,
+                quality_hint: None,
+                cover_art_url: None,
+                duration_ms: None,
+            },
+        };
+        assert!(build_audio_load_command_with_headers(&none_url_track, None).is_none());
+
+        for bad_url in ["", "not a valid url", "://missing-scheme"] {
+            let invalid_url_track = QueueTrack {
+                instance_id: "remote-bad".to_string(),
+                title: "Bad URL".to_string(),
+                artist: Some("Artist".to_string()),
+                track_number: None,
+                source: TrackSourceInfo::Remote {
+                    provider_id: "yt-test".to_string(),
+                    remote_track_id: "vid789".to_string(),
+                    stream_url: Some(bad_url.to_string()),
+                    quality_hint: None,
+                    cover_art_url: None,
+                    duration_ms: None,
+                },
+            };
+            assert!(
+                build_audio_load_command_with_headers(&invalid_url_track, None).is_none(),
+                "expected None for invalid url {:?}",
+                bad_url
+            );
+        }
     }
 }

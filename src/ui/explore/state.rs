@@ -150,8 +150,8 @@ pub fn play_track_result_helper(state: &AppState, track: &TrackResult, default_p
         source: TrackSourceInfo::Remote {
             provider_id: p_id,
             remote_track_id: track.id.clone(),
-            stream_url: None,
-            quality_hint: Some("lossless".to_string()),
+            stream_url: track.stream_url.clone(),
+            quality_hint: track.quality_hint.clone().or_else(|| Some("lossless".to_string())),
             cover_art_url: track.cover_art_url.clone(),
             duration_ms: track.duration_ms,
         },
@@ -159,7 +159,7 @@ pub fn play_track_result_helper(state: &AppState, track: &TrackResult, default_p
     if let Ok(mut q) = state.queue.lock() {
         let _ = q.set_queue(vec![queue_track.clone()], 0);
     }
-    crate::ui::player_bar::play_queue_track(state, &queue_track);
+    lyria_core::playback::play_queue_track(state, &queue_track);
 }
 
 pub fn play_album_item_helper(state: &AppState, album: &AlbumItem, default_provider: &str) {
@@ -199,7 +199,7 @@ pub fn play_local_track_helper(state: &AppState, track: &LocalTrack) {
     if let Ok(mut q) = state.queue.lock() {
         let _ = q.set_queue(vec![queue_track.clone()], 0);
     }
-    crate::ui::player_bar::play_queue_track(state, &queue_track);
+    lyria_core::playback::play_queue_track(state, &queue_track);
 }
 
 // ── Main Explore Tab State ──
