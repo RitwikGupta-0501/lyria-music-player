@@ -13,7 +13,6 @@ use lyria_core::{Album, AppState, LocalTrack, Playlist};
 use tokio::sync::oneshot;
 
 use super::album_card::AlbumCard;
-use super::player_bar::play_queue_track;
 use super::sidebar::ActiveTab;
 use crate::ui::components::{TabBar, TabBarSize};
 use crate::ui::RemoteImageCache;
@@ -1574,7 +1573,7 @@ impl LibraryViewState {
                             let _ = q.set_queue(queue_tracks.clone(), 0);
                         }
                         if let Some(first) = queue_tracks.first() {
-                            play_queue_track(&state_clone, first);
+                            lyria_core::playback::play_queue_track(&state_clone, first);
                         }
                     }
                 }
@@ -1620,7 +1619,7 @@ impl LibraryViewState {
                                     let _ = q.set_queue(queue_tracks.clone(), 0);
                                 }
                                 if let Some(first) = queue_tracks.first() {
-                                    play_queue_track(&state_clone, first);
+                                    lyria_core::playback::play_queue_track(&state_clone, first);
                                 }
                             }
                         }
@@ -1652,7 +1651,7 @@ impl LibraryViewState {
                         let _ = q.set_queue(queue_tracks.clone(), 0);
                     }
                     if let Some(first) = queue_tracks.first() {
-                        play_queue_track(state, first);
+                        lyria_core::playback::play_queue_track(state, first);
                     }
                 }
             }
@@ -1678,7 +1677,7 @@ impl LibraryViewState {
                         let _ = q.set_queue(queue_tracks.clone(), 0);
                     }
                     if let Some(first) = queue_tracks.first() {
-                        play_queue_track(state, first);
+                        lyria_core::playback::play_queue_track(state, first);
                     }
                 }
             }
@@ -1720,7 +1719,7 @@ impl LibraryViewState {
             let _ = q.set_queue(queue_tracks.clone(), start_idx);
         }
         if let Some(track) = queue_tracks.get(start_idx) {
-            play_queue_track(state, track);
+            lyria_core::playback::play_queue_track(state, track);
         }
     }
 }

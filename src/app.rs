@@ -44,6 +44,25 @@ pub struct LyriaApp {
     pub is_muted: bool,
     pending_library_rx: Option<tokio::sync::oneshot::Receiver<Result<Vec<LocalTrack>, String>>>,
     library_generation: u64,
+    playback_toast: Option<(String, std::time::Instant, bool)>,
+    resolving_track_id: Option<String>,
+}
+
+fn sanitize_toast_text(raw: &str, max_chars: usize) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let char_count = collapsed.chars().count();
+    if char_count <= max_chars {
+        collapsed
+    } else if max_chars <= 3 {
+        collapsed.chars().take(max_chars).collect()
+    } else {
+        let prefix: String = collapsed.chars().take(max_chars - 3).collect();
+        format!("{prefix}...")
+    }
 }
 
 impl LyriaApp {
@@ -97,14 +116,24 @@ impl LyriaApp {
                 }
             }
         });
+        let wake_ctx = cc.egui_ctx.clone();
+        state.set_ui_wake_callback(std::sync::Arc::new(move || {
+            wake_ctx.request_repaint();
+        }));
+
         if let Ok(tx) = state.audio_tx.lock() {
             let _ = tx.send(lyria_core::audio::AudioCommand::AttachMediaControls {
                 hwnd,
-                queue: state.queue.clone(),
-                audio_tx: state.audio_tx.clone(),
+                state: state.clone(),
                 ui_callback: Some(ui_callback),
             });
         }
+
+        let resolving_track_id = state
+            .resolving_track_id
+            .lock()
+            .ok()
+            .and_then(|g| g.clone());
 
         Self {
             state,
@@ -132,6 +161,8 @@ impl LyriaApp {
             is_muted: false,
             pending_library_rx: Some(rx),
             library_generation: 1,
+            playback_toast: None,
+            resolving_track_id,
         }
     }
 
@@ -151,6 +182,29 @@ impl LyriaApp {
 impl eframe::App for LyriaApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+
+        // 0. Drain playback UI events (stream resolution status & error toasts)
+        let mut had_playback_event = false;
+        while let Ok(event) = self.state.playback_event_rx.try_recv() {
+            had_playback_event = true;
+            match event {
+                lyria_core::PlaybackUiEvent::ResolvingChanged(id) => {
+                    self.resolving_track_id = id;
+                }
+                lyria_core::PlaybackUiEvent::Error { title, message } => {
+                    let formatted = if title.trim().is_empty() {
+                        message
+                    } else {
+                        format!("{title}: {message}")
+                    };
+                    let sanitized = sanitize_toast_text(&formatted, 120);
+                    self.playback_toast = Some((sanitized, std::time::Instant::now(), true));
+                }
+            }
+        }
+        if had_playback_event {
+            ctx.request_repaint();
+        }
 
         // 1. Drain in-flight asynchronous database responses
         if let Some(mut rx) = self.pending_library_rx.take() {
@@ -286,14 +340,59 @@ impl eframe::App for LyriaApp {
             sidebar_width,
         );
 
+        if self.resolving_track_id.is_some() {
+            let screen_rect = ctx.viewport_rect();
+            let pill_pos = egui::Pos2::new(
+                sidebar_width + (screen_rect.width() - sidebar_width) / 2.0,
+                screen_rect.bottom() - 114.0,
+            );
+            egui::Area::new(egui::Id::unique("playback_resolving_pill"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(pill_pos)
+                .pivot(egui::Align2::CENTER_BOTTOM)
+                .show(&ctx, |ui| {
+                    egui::Frame::NONE
+                        .fill(theme::ECHO_OVERLAY)
+                        .corner_radius(egui::CornerRadius::same(12))
+                        .stroke(egui::Stroke::new(1.0_f32, theme::ACCENT_AMBER))
+                        .inner_margin(egui::Margin::symmetric(12, 6))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                let (spinner_rect, _) = ui.allocate_exact_size(
+                                    egui::vec2(14.0, 14.0),
+                                    egui::Sense::hover(),
+                                );
+                                crate::ui::components::paint_spinner(
+                                    ui.painter(),
+                                    spinner_rect.center(),
+                                    14.0,
+                                    theme::ACCENT_AMBER,
+                                    ui.input(|i| i.time),
+                                );
+                                ui.label(
+                                    egui::RichText::new("Resolving stream...")
+                                        .size(12.0)
+                                        .color(theme::TEXT_PRIMARY),
+                                );
+                            });
+                        });
+                });
+        }
+
+        crate::ui::components::ToastContainer::render(&ctx, &mut self.playback_toast);
+
         // 6. Adaptive Repaint Scheduling
         let is_playing = self.state.shared_audio.is_playing.load(Ordering::Relaxed);
         if self.seekbar_state.is_scrubbing || self.player_bar_state.volume_scrubbing {
             ctx.request_repaint(); // 60 FPS during seekbar scrub drag or volume scrub
         } else if self.downloads_state.has_active_transfers() {
             ctx.request_repaint(); // 60 FPS smooth progress bar interpolation during active transfers
-        } else if self.pending_library_rx.is_some() || self.library_state.has_in_flight() {
-            ctx.request_repaint_after(Duration::from_millis(50)); // Repaint when async DB operations are in flight
+        } else if self.pending_library_rx.is_some()
+            || self.library_state.has_in_flight()
+            || self.resolving_track_id.is_some()
+        {
+            ctx.request_repaint_after(Duration::from_millis(50)); // Repaint when async DB or stream resolution is in flight
         } else if is_playing {
             ctx.request_repaint_after(Duration::from_millis(100)); // 10 Hz during audio playback
         }
@@ -302,5 +401,31 @@ impl eframe::App for LyriaApp {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.state.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sanitize_toast_text;
+
+    #[test]
+    fn test_sanitize_toast_text_collapses_whitespace_and_control_chars() {
+        let raw = "Track Title:\n  Failed\twith\r\nmultiple   spaces\x00and\x1bctrl";
+        assert_eq!(
+            sanitize_toast_text(raw, 120),
+            "Track Title: Failed with multiple spaces and ctrl"
+        );
+    }
+
+    #[test]
+    fn test_sanitize_toast_text_truncates_at_char_boundary() {
+        let raw = "Café — Résumé error message that exceeds the maximum length";
+        let truncated = sanitize_toast_text(raw, 20);
+        assert_eq!(truncated.chars().count(), 20);
+        assert!(truncated.ends_with("..."));
+        assert_eq!(truncated, "Café — Résumé err...");
+
+        assert_eq!(sanitize_toast_text("abcdef", 3), "abc");
+        assert_eq!(sanitize_toast_text("abc", 3), "abc");
     }
 }

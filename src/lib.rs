@@ -23,6 +23,10 @@ use audio::AudioCommand;
 use db::{DbRequest, TrackData};
 use queue::QueueState;
 
+pub use queue::playback::{self, PlaybackUiEvent};
+
+pub type UiWakeCallback = Arc<dyn Fn() + Send + Sync>;
+
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Album {
     pub id: i64,
@@ -64,9 +68,29 @@ pub struct AppState {
     pub download_manager: Arc<download::DownloadManager>,
     pub lyrics_manager: Arc<lyrics::LyricsManager>,
     pub shared_audio: Arc<audio::SharedAudioState>,
+    pub tokio_handle: tokio::runtime::Handle,
+    pub playback_generation: Arc<std::sync::atomic::AtomicU64>,
+    pub pending_stop_acks: Arc<std::sync::atomic::AtomicU64>,
+    pub resolving_track_id: Arc<std::sync::Mutex<Option<String>>>,
+    pub playback_event_tx: crossbeam_channel::Sender<PlaybackUiEvent>,
+    pub playback_event_rx: crossbeam_channel::Receiver<PlaybackUiEvent>,
+    pub ui_wake_callback: Arc<std::sync::Mutex<Option<UiWakeCallback>>>,
 }
 
 impl AppState {
+    pub fn set_ui_wake_callback(&self, callback: UiWakeCallback) {
+        if let Ok(mut guard) = self.ui_wake_callback.lock() {
+            *guard = Some(callback);
+        }
+    }
+
+    pub fn wake_ui(&self) {
+        let cb = self.ui_wake_callback.lock().ok().and_then(|g| g.clone());
+        if let Some(cb) = cb {
+            cb();
+        }
+    }
+
     pub fn shutdown(&self) {
         tracing::info!("Lyria shutting down: stopping background threads");
         self.sandbox_client.shutdown_blocking();
@@ -1385,9 +1409,7 @@ pub async fn purge_data(state: &AppState, categories: Vec<db::queries::DataCateg
     }
 
     if categories.contains(&db::queries::DataCategory::Queue) {
-        if let Ok(tx) = state.audio_tx.lock() {
-            let _ = tx.send(AudioCommand::Stop);
-        }
+        queue::playback::stop_playback(state);
         if let Ok(mut q) = state.queue.lock() {
             let _ = q.clear();
         }
@@ -1710,12 +1732,26 @@ pub fn init_app_state(tokio_handle: tokio::runtime::Handle) -> Result<AppState, 
 
     let (audio_tx, audio_rx) = mpsc::channel();
     let shared_audio = Arc::new(audio::SharedAudioState::new());
+    let playback_generation = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let pending_stop_acks = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let resolving_track_id = Arc::new(std::sync::Mutex::new(None));
+    let (playback_event_tx, playback_event_rx) = crossbeam_channel::unbounded();
+    let ui_wake_callback = Arc::new(std::sync::Mutex::new(None));
     let sandbox_client = Arc::new(sandbox::SandboxClient::with_idle_timeout(sandbox_idle_timeout));
     let provider_manager = Arc::new(ProviderManager::new((*sandbox_client).clone(), reqwest_client.clone(), db_tx.clone()));
     let lyrics_manager = Arc::new(lyrics::LyricsManager::new(provider_manager.clone(), db_tx.clone()));
     let recommendation_compiler = Arc::new(providers::recommendations::RecommendationCompiler::new(provider_manager.clone(), db_path.clone()));
     let in_flight_recommendation_cancel = Arc::new(std::sync::Mutex::new(None));
-    let audio_thread_handle = audio::start_audio_thread(audio_rx, shared_audio.clone(), None, reqwest_client.clone(), tokio_handle.clone(), db_tx.clone());
+    let audio_thread_handle = audio::start_audio_thread(
+        audio_rx,
+        shared_audio.clone(),
+        None,
+        reqwest_client.clone(),
+        tokio_handle.clone(),
+        db_tx.clone(),
+        playback_generation.clone(),
+        pending_stop_acks.clone(),
+    );
     let download_circuit_breaker = Arc::new(download::CircuitBreaker::default());
     let download_resolver = Arc::new(download::DownloadResolver::new(download_circuit_breaker));
     let (download_event_tx, _) = tokio::sync::broadcast::channel(256);
@@ -1743,6 +1779,13 @@ pub fn init_app_state(tokio_handle: tokio::runtime::Handle) -> Result<AppState, 
         download_manager,
         lyrics_manager,
         shared_audio,
+        tokio_handle: tokio_handle.clone(),
+        playback_generation,
+        pending_stop_acks,
+        resolving_track_id,
+        playback_event_tx,
+        playback_event_rx,
+        ui_wake_callback,
     };
 
     // Spawn startup provider sync and warmup in Tokio background task

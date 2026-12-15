@@ -4,7 +4,6 @@ use egui::{
 
 use lyria_core::queue::{QueueTrack, TrackSourceInfo};
 use lyria_core::{AppState, ProviderInfo};
-use crate::ui::player_bar::play_queue_track;
 use crate::ui::theme::{
     ACCENT_AMBER, ACCENT_AMBER_GLOW, BORDER_SUBTLE, ECHO_BORDER_MEDIUM, ECHO_OVERLAY, ECHO_TEXT_3,
     STATUS_ERROR, SURFACE_ELEVATED, TEXT_MUTED, TEXT_PRIMARY,
@@ -228,7 +227,7 @@ pub fn render_sandbox_tab(
                                         let _ = q.add_track(queue_track.clone());
                                     }
 
-                                    play_queue_track(state, &queue_track);
+                                    lyria_core::playback::play_queue_track(state, &queue_track);
                                 }
                             }
                         }

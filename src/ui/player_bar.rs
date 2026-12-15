@@ -1641,15 +1641,15 @@ fn truncate_text(text: &str, max_width: f32, font_size: f32) -> String {
 // ── Queue & Navigation Callbacks ──
 
 pub fn play_queue_track(state: &AppState, track: &QueueTrack) {
-    lyria_core::queue::play_queue_track(&state.audio_tx, track);
+    lyria_core::playback::play_queue_track(state, track);
 }
 
 pub fn skip_next(state: &AppState) {
-    lyria_core::queue::skip_next_in_queue(&state.queue, &state.audio_tx);
+    lyria_core::playback::skip_next_in_queue(state);
 }
 
 pub fn skip_prev(state: &AppState) {
-    lyria_core::queue::skip_prev_in_queue(&state.queue, &state.audio_tx);
+    lyria_core::playback::skip_prev_in_queue(state);
 }
 
 #[cfg(test)]

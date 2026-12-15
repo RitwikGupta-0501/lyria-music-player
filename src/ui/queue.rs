@@ -1,7 +1,6 @@
 use egui::{pos2, vec2, Align2, Color32, DragAndDrop, Id, Layout, RichText, ScrollArea, Sense, Ui};
 use lyria_core::AppState;
 use lyria_core::queue::QueueTrack;
-use super::player_bar::play_queue_track;
 use super::theme::{
     ACCENT_AMBER, BORDER_SUBTLE, PLAYING_CORAL, SURFACE_ELEVATED, SURFACE_HOVER,
     TEXT_MUTED, TEXT_PRIMARY,
@@ -217,7 +216,7 @@ pub fn render_queue_view(ui: &mut Ui, state: &AppState) {
             if let Ok(mut q) = state.queue.lock() {
                 let _ = q.jump_to_instance_id(track.instance_id.clone());
             }
-            play_queue_track(state, &track);
+            lyria_core::playback::play_queue_track(state, &track);
         }
     });
 }

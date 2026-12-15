@@ -326,29 +326,7 @@ impl HomeViewState {
     }
 
     pub fn play_federated_track(&self, state: &AppState, track: &FederatedTrack) {
-        let source = track.sources.first().cloned().unwrap_or_else(|| {
-            TrackSourceInfo::Remote {
-                provider_id: "youtube-wasm".to_string(),
-                remote_track_id: track.canonical_key.clone(),
-                stream_url: None,
-                quality_hint: Some("lossless".to_string()),
-                cover_art_url: track.cover_art_url.clone(),
-                duration_ms: track.duration_ms,
-            }
-        });
-
-        let queue_track = QueueTrack {
-            instance_id: uuid::Uuid::new_v4().to_string(),
-            title: track.title.clone(),
-            artist: Some(track.artist.clone()),
-            track_number: Some(1),
-            source,
-        };
-
-        if let Ok(mut q) = state.queue.lock() {
-            let _ = q.set_queue(vec![queue_track.clone()], 0);
-        }
-        crate::ui::player_bar::play_queue_track(state, &queue_track);
+        lyria_core::playback::play_federated_track(state, track);
     }
 
     pub fn play_cold_start_seed(&self, state: &AppState, seed: &ColdStartSeedItem) {
@@ -367,7 +345,7 @@ impl HomeViewState {
         if let Ok(mut q) = state.queue.lock() {
             let _ = q.set_queue(vec![queue_track.clone()], 0);
         }
-        crate::ui::player_bar::play_queue_track(state, &queue_track);
+        lyria_core::playback::play_queue_track(state, &queue_track);
     }
 
     pub fn play_incomplete_session(&self, state: &AppState, session: &IncompleteSessionItem) {
@@ -394,7 +372,7 @@ impl HomeViewState {
         if let Ok(mut q) = state.queue.lock() {
             let _ = q.set_queue(vec![queue_track.clone()], 0);
         }
-        crate::ui::player_bar::play_queue_track(state, &queue_track);
+        lyria_core::playback::play_queue_track(state, &queue_track);
     }
 
     pub fn play_radio_mix(&self, state: &AppState, card: &RadioMixCard) {
@@ -402,7 +380,7 @@ impl HomeViewState {
         let seed = card.seed.clone();
         let app_state_clone = Arc::new(state.clone());
 
-        tokio::spawn(async move {
+        state.tokio_handle.spawn(async move {
             if let Ok(res) = compiler.compile_federated_radio(&seed).await {
                 if !res.tracks.is_empty() {
                     let queue_tracks: Vec<QueueTrack> = res
@@ -432,7 +410,7 @@ impl HomeViewState {
                         if let Ok(mut q) = app_state_clone.queue.lock() {
                             let _ = q.set_queue(queue_tracks, 0);
                         }
-                        crate::ui::player_bar::play_queue_track(&app_state_clone, &first_track);
+                        lyria_core::playback::play_queue_track(&app_state_clone, &first_track);
                     }
                 }
             }

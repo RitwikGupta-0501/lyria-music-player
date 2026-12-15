@@ -12,7 +12,6 @@ use lyria_core::AppState;
 use super::cards::format_bytes;
 use super::icons::DownloadsIcons;
 use super::state::DownloadsViewState;
-use crate::ui::player_bar::play_queue_track;
 use crate::ui::theme::{
     ECHO_BORDER, ECHO_PRIMARY, ECHO_TEXT_1, ECHO_TEXT_2, ECHO_TEXT_3, ECHO_VOID,
 };
@@ -137,7 +136,7 @@ pub fn render_completed_section(
                 if let Ok(mut q) = state.queue.lock() {
                     let _ = q.set_queue(vec![queue_track.clone()], 0);
                 }
-                play_queue_track(state, &queue_track);
+                lyria_core::playback::play_queue_track(state, &queue_track);
             }
         }
     });

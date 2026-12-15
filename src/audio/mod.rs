@@ -102,8 +102,7 @@ pub enum AudioCommand {
     SyncState,
     AttachMediaControls {
         hwnd: Option<isize>,
-        queue: std::sync::Arc<std::sync::Mutex<crate::queue::QueueState>>,
-        audio_tx: std::sync::Arc<std::sync::Mutex<std::sync::mpsc::Sender<AudioCommand>>>,
+        state: crate::AppState,
         ui_callback: Option<MediaUiCallback>,
     },
     Quit,
@@ -113,6 +112,7 @@ pub enum AudioCommand {
 pub(crate) fn handle_media_control_event(
     event: souvlaki::MediaControlEvent,
     shared_audio: &SharedAudioState,
+    app_state: Option<&crate::AppState>,
     queue: &std::sync::Mutex<crate::queue::QueueState>,
     audio_tx: &std::sync::Mutex<std::sync::mpsc::Sender<AudioCommand>>,
     ui_callback: Option<&MediaUiCallback>,
@@ -149,13 +149,21 @@ pub(crate) fn handle_media_control_event(
             }
         }
         MediaControlEvent::Stop => {
-            if let Ok(tx) = audio_tx.lock() {
+            if let Some(state) = app_state {
+                crate::queue::playback::stop_playback(state);
+                notify_repaint = true;
+            } else if let Ok(tx) = audio_tx.lock() {
                 let _ = tx.send(AudioCommand::Stop);
                 notify_repaint = true;
             }
         }
         MediaControlEvent::Next => {
-            if crate::queue::skip_next_in_queue(queue, audio_tx) {
+            let skipped = if let Some(state) = app_state {
+                crate::queue::playback::skip_next_in_queue(state)
+            } else {
+                crate::queue::skip_next_in_queue(queue, audio_tx)
+            };
+            if skipped {
                 notify_repaint = true;
             }
         }
@@ -167,12 +175,19 @@ pub(crate) fn handle_media_control_event(
                     let _ = tx.send(AudioCommand::Seek(0.0));
                     notify_repaint = true;
                 }
-            } else if crate::queue::skip_prev_in_queue(queue, audio_tx) {
-                notify_repaint = true;
-            } else if dur_ms > 0 {
-                if let Ok(tx) = audio_tx.lock() {
-                    let _ = tx.send(AudioCommand::Seek(0.0));
+            } else {
+                let skipped = if let Some(state) = app_state {
+                    crate::queue::playback::skip_prev_in_queue(state)
+                } else {
+                    crate::queue::skip_prev_in_queue(queue, audio_tx)
+                };
+                if skipped {
                     notify_repaint = true;
+                } else if dur_ms > 0 {
+                    if let Ok(tx) = audio_tx.lock() {
+                        let _ = tx.send(AudioCommand::Seek(0.0));
+                        notify_repaint = true;
+                    }
                 }
             }
         }
@@ -266,6 +281,7 @@ fn recreate_sink(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn start_audio_thread(
     rx: Receiver<AudioCommand>,
     shared_audio: std::sync::Arc<SharedAudioState>,
@@ -273,6 +289,8 @@ pub fn start_audio_thread(
     reqwest_client: reqwest::Client,
     runtime_handle: tokio::runtime::Handle,
     db_tx: std::sync::mpsc::Sender<DbRequest>,
+    playback_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    pending_stop_acks: std::sync::Arc<std::sync::atomic::AtomicU64>,
 ) -> thread::JoinHandle<()> {
     thread::spawn(move || {
         let mut audio_output: Option<(OutputStream, OutputStreamHandle)> = OutputStream::try_default().ok();
@@ -807,6 +825,18 @@ pub fn start_audio_thread(
                         );
                     }
                     AudioCommand::Stop => {
+                        let consumed_ack = pending_stop_acks
+                            .try_update(
+                                std::sync::atomic::Ordering::SeqCst,
+                                std::sync::atomic::Ordering::SeqCst,
+                                |n| if n > 0 { Some(n - 1) } else { None },
+                            )
+                            .is_ok();
+                        if !consumed_ack {
+                            playback_generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        }
+                        seek_generation += 1;
+                        is_loading = false;
                         is_seeking = false;
                         queued_tracks.clear();
                         if let Some(s) = &sink {
@@ -921,8 +951,7 @@ pub fn start_audio_thread(
                     }
                     AudioCommand::AttachMediaControls {
                         hwnd,
-                        queue,
-                        audio_tx,
+                        state,
                         ui_callback,
                     } => {
                         let controls = OSMediaControls::new(hwnd);
@@ -931,8 +960,9 @@ pub fn start_audio_thread(
                             handle_media_control_event(
                                 event,
                                 &shared_clone,
-                                &queue,
-                                &audio_tx,
+                                Some(&state),
+                                &state.queue,
+                                &state.audio_tx,
                                 ui_callback.as_ref(),
                             );
                         }) {
@@ -1079,6 +1109,7 @@ mod tests {
         handle_media_control_event(
             MediaControlEvent::Previous,
             &shared,
+            None,
             &queue,
             &audio_tx,
             None,
@@ -1094,6 +1125,7 @@ mod tests {
         handle_media_control_event(
             MediaControlEvent::Previous,
             &shared,
+            None,
             &queue,
             &audio_tx,
             None,
@@ -1125,12 +1157,13 @@ mod tests {
             actions_clone.lock().unwrap().push(act);
         });
 
-        handle_media_control_event(MediaControlEvent::Toggle, &shared, &queue, &audio_tx, Some(&cb));
+        handle_media_control_event(MediaControlEvent::Toggle, &shared, None, &queue, &audio_tx, Some(&cb));
         assert!(matches!(rx.try_recv().unwrap(), AudioCommand::Pause));
 
         handle_media_control_event(
             MediaControlEvent::SeekBy(SeekDirection::Forward, Duration::from_secs(15)),
             &shared,
+            None,
             &queue,
             &audio_tx,
             Some(&cb),
@@ -1143,6 +1176,7 @@ mod tests {
         handle_media_control_event(
             MediaControlEvent::SetPosition(MediaPosition(Duration::from_secs(250))),
             &shared,
+            None,
             &queue,
             &audio_tx,
             Some(&cb),
@@ -1152,8 +1186,8 @@ mod tests {
             _ => panic!("expected clamped Seek(100.0)"),
         }
 
-        handle_media_control_event(MediaControlEvent::Raise, &shared, &queue, &audio_tx, Some(&cb));
-        handle_media_control_event(MediaControlEvent::Quit, &shared, &queue, &audio_tx, Some(&cb));
+        handle_media_control_event(MediaControlEvent::Raise, &shared, None, &queue, &audio_tx, Some(&cb));
+        handle_media_control_event(MediaControlEvent::Quit, &shared, None, &queue, &audio_tx, Some(&cb));
 
         let recorded = actions.lock().unwrap();
         assert_eq!(
@@ -1166,5 +1200,278 @@ mod tests {
                 MediaUiAction::Close,
             ]
         );
+    }
+
+    struct AudioTestEnv {
+        state: crate::AppState,
+        audio_rx: Option<std::sync::mpsc::Receiver<AudioCommand>>,
+        audio_thread: Option<thread::JoinHandle<()>>,
+        _temp_dir: tempfile::TempDir,
+        rt: Option<tokio::runtime::Runtime>,
+    }
+
+    impl AudioTestEnv {
+        fn new(spawn_audio: bool) -> Self {
+            use std::sync::atomic::AtomicU64;
+            use std::sync::{mpsc, Arc, Mutex};
+
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let temp_dir = tempfile::tempdir().unwrap();
+            let db_path = temp_dir.path().join("audio_test.db");
+            let conn = crate::db::schema::init_db(&db_path).unwrap();
+            let (db_tx, db_rx) = mpsc::channel();
+            let db_thread_handle = crate::db::start_db_thread(conn, db_rx);
+
+            let (audio_tx, audio_rx) = mpsc::channel();
+            let shared_audio = Arc::new(SharedAudioState::new());
+            let playback_generation = Arc::new(AtomicU64::new(0));
+            let pending_stop_acks = Arc::new(AtomicU64::new(0));
+            let resolving_track_id = Arc::new(Mutex::new(None));
+            let (playback_event_tx, playback_event_rx) = crossbeam_channel::unbounded();
+            let ui_wake_callback = Arc::new(Mutex::new(None));
+
+            let reqwest_client = reqwest::Client::new();
+            let sandbox_client = Arc::new(crate::sandbox::SandboxClient::new());
+            let provider_manager = Arc::new(crate::providers::ProviderManager::new(
+                (*sandbox_client).clone(),
+                reqwest_client.clone(),
+                db_tx.clone(),
+            ));
+            let lyrics_manager = Arc::new(crate::lyrics::LyricsManager::new(
+                provider_manager.clone(),
+                db_tx.clone(),
+            ));
+            let recommendation_compiler = Arc::new(
+                crate::providers::recommendations::RecommendationCompiler::new(
+                    provider_manager.clone(),
+                    db_path,
+                ),
+            );
+            let download_resolver = Arc::new(crate::download::DownloadResolver::new(Arc::new(
+                crate::download::CircuitBreaker::default(),
+            )));
+            let download_manager = Arc::new(crate::download::DownloadManager::new(
+                None,
+                reqwest_client.clone(),
+                db_tx.clone(),
+                provider_manager.clone(),
+                download_resolver.clone(),
+                1,
+            ));
+
+            let (audio_thread, rx_opt) = if spawn_audio {
+                let handle = start_audio_thread(
+                    audio_rx,
+                    shared_audio.clone(),
+                    None,
+                    reqwest_client.clone(),
+                    rt.handle().clone(),
+                    db_tx.clone(),
+                    playback_generation.clone(),
+                    pending_stop_acks.clone(),
+                );
+                (Some(handle), None)
+            } else {
+                (None, Some(audio_rx))
+            };
+
+            let state = crate::AppState {
+                audio_tx: Arc::new(Mutex::new(audio_tx)),
+                db_tx,
+                provider_manager,
+                recommendation_compiler,
+                in_flight_recommendation_cancel: Arc::new(Mutex::new(None)),
+                audio_thread: Arc::new(Mutex::new(None)),
+                db_thread: Arc::new(Mutex::new(Some(db_thread_handle))),
+                queue: Arc::new(Mutex::new(crate::queue::QueueState::new())),
+                reqwest_client,
+                sandbox_client,
+                download_resolver,
+                download_manager,
+                lyrics_manager,
+                shared_audio,
+                tokio_handle: rt.handle().clone(),
+                playback_generation,
+                pending_stop_acks,
+                resolving_track_id,
+                playback_event_tx,
+                playback_event_rx,
+                ui_wake_callback,
+            };
+
+            Self {
+                state,
+                audio_rx: rx_opt,
+                audio_thread,
+                _temp_dir: temp_dir,
+                rt: Some(rt),
+            }
+        }
+    }
+
+    impl Drop for AudioTestEnv {
+        fn drop(&mut self) {
+            if self.audio_thread.is_some() {
+                if let Ok(tx) = self.state.audio_tx.lock() {
+                    let _ = tx.send(AudioCommand::Quit);
+                }
+                if let Some(handle) = self.audio_thread.take() {
+                    let _ = handle.join();
+                }
+            }
+            drop(self.audio_rx.take());
+            let _ = self.state.db_tx.send(DbRequest::Quit);
+            if let Ok(mut lock) = self.state.db_thread.lock() {
+                if let Some(handle) = lock.take() {
+                    let _ = handle.join();
+                }
+            }
+            if let Some(rt) = self.rt.take() {
+                rt.shutdown_timeout(Duration::from_secs(2));
+            }
+        }
+    }
+
+    #[test]
+    fn media_control_next_with_app_state_triggers_async_resolution_for_remote_track() {
+        use std::sync::{Arc, Mutex};
+        use souvlaki::MediaControlEvent;
+
+        let env = AudioTestEnv::new(false);
+        let remote_next = crate::queue::QueueTrack {
+            instance_id: "rem-next".to_string(),
+            title: "Remote Next".to_string(),
+            artist: Some("Artist".to_string()),
+            track_number: Some(2),
+            source: crate::queue::TrackSourceInfo::Remote {
+                provider_id: "yt-mock".to_string(),
+                remote_track_id: "vid-next".to_string(),
+                stream_url: None,
+                quality_hint: None,
+                cover_art_url: None,
+                duration_ms: None,
+            },
+        };
+        env.state
+            .queue
+            .lock()
+            .unwrap()
+            .set_queue(vec![make_local_queue_track("loc-0"), remote_next], 0)
+            .unwrap();
+
+        let actions = Arc::new(Mutex::new(Vec::new()));
+        let actions_c = actions.clone();
+        let cb: MediaUiCallback = Arc::new(move |act| {
+            actions_c.lock().unwrap().push(act);
+        });
+
+        handle_media_control_event(
+            MediaControlEvent::Next,
+            &env.state.shared_audio,
+            Some(&env.state),
+            &env.state.queue,
+            &env.state.audio_tx,
+            Some(&cb),
+        );
+
+        assert_eq!(env.state.queue.lock().unwrap().current_position, 1);
+        assert_eq!(*actions.lock().unwrap(), vec![MediaUiAction::Repaint]);
+
+        // Verify ResolvingChanged(Some("rem-next")) was emitted and async pipeline ran to completion
+        let start = std::time::Instant::now();
+        let mut seen_resolving_some = false;
+        let mut seen_error = false;
+        while start.elapsed() < Duration::from_secs(2) {
+            while let Ok(ev) = env.state.playback_event_rx.try_recv() {
+                match ev {
+                    crate::PlaybackUiEvent::ResolvingChanged(Some(id)) if id == "rem-next" => {
+                        seen_resolving_some = true;
+                    }
+                    crate::PlaybackUiEvent::Error { .. } => {
+                        seen_error = true;
+                    }
+                    _ => {}
+                }
+            }
+            if seen_resolving_some && seen_error {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            seen_resolving_some,
+            "expected ResolvingChanged(Some(\"rem-next\")) from MediaControlEvent::Next"
+        );
+        assert!(
+            seen_error,
+            "expected async resolution completion event for unregistered provider"
+        );
+    }
+
+    #[test]
+    fn media_control_stop_and_raw_audio_stop_generation_acks() {
+        use std::sync::{atomic::Ordering, Arc, Mutex};
+        use souvlaki::MediaControlEvent;
+
+        let env = AudioTestEnv::new(true);
+        *env.state.resolving_track_id.lock().unwrap() = Some("in-flight-id".to_string());
+
+        let actions = Arc::new(Mutex::new(Vec::new()));
+        let actions_c = actions.clone();
+        let cb: MediaUiCallback = Arc::new(move |act| {
+            actions_c.lock().unwrap().push(act);
+        });
+
+        assert_eq!(env.state.playback_generation.load(Ordering::SeqCst), 0);
+        assert_eq!(env.state.pending_stop_acks.load(Ordering::SeqCst), 0);
+
+        handle_media_control_event(
+            MediaControlEvent::Stop,
+            &env.state.shared_audio,
+            Some(&env.state),
+            &env.state.queue,
+            &env.state.audio_tx,
+            Some(&cb),
+        );
+
+        // stop_playback bumps generation once immediately and clears resolving_track_id
+        assert_eq!(env.state.playback_generation.load(Ordering::SeqCst), 1);
+        assert_eq!(*env.state.resolving_track_id.lock().unwrap(), None);
+        assert_eq!(*actions.lock().unwrap(), vec![MediaUiAction::Repaint]);
+
+        // Wait for start_audio_thread to consume the pending_stop_ack
+        let start = std::time::Instant::now();
+        while env.state.pending_stop_acks.load(Ordering::SeqCst) != 0 {
+            if start.elapsed() > Duration::from_secs(3) {
+                panic!("timed out waiting for audio thread to consume pending_stop_acks");
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        // Give audio loop a brief moment to pass the increment branch if it were going to
+        thread::sleep(Duration::from_millis(30));
+        assert_eq!(
+            env.state.playback_generation.load(Ordering::SeqCst),
+            1,
+            "start_audio_thread must NOT double-bump playback_generation when consuming pending_stop_acks"
+        );
+
+        // Raw AudioCommand::Stop with pending_stop_acks == 0 must bump playback_generation once
+        {
+            let tx = env.state.audio_tx.lock().unwrap();
+            tx.send(AudioCommand::Stop).unwrap();
+        }
+        let start2 = std::time::Instant::now();
+        while env.state.playback_generation.load(Ordering::SeqCst) < 2 {
+            if start2.elapsed() > Duration::from_secs(3) {
+                panic!("timed out waiting for raw AudioCommand::Stop to bump playback_generation");
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(env.state.playback_generation.load(Ordering::SeqCst), 2);
+        assert_eq!(env.state.pending_stop_acks.load(Ordering::SeqCst), 0);
     }
 }
