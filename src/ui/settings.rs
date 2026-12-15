@@ -3,11 +3,14 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use egui::{
-    pos2, vec2, Align2, Color32, CornerRadius, FontId, Rect, Response, RichText, Sense, Stroke, Ui,
+    pos2, vec2, Align2, Color32, CornerRadius, FontId, Key, Order, Rect, Response, RichText,
+    Sense, Stroke, Ui,
 };
 use lyria_core::db::queries::DataCategory;
 use lyria_core::db::DbRequest;
 use lyria_core::AppState;
+
+use crate::ui::components::render_spinner;
 
 use crate::ui::sidebar::ActiveTab;
 use crate::ui::theme::{
@@ -43,18 +46,125 @@ impl SettingsTab {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PurgeModalStep {
+    #[default]
+    Select,
+    Confirm,
+}
+
+pub struct PurgeCategorySpec {
+    pub group: &'static str,
+    pub label: &'static str,
+    pub description: &'static str,
+    pub is_destructive: bool,
+    pub is_cache: bool,
+    pub category: DataCategory,
+}
+
+pub const PURGE_CATEGORY_COUNT: usize = 10;
+
+pub const PURGE_CATEGORY_SPECS: [PurgeCategorySpec; PURGE_CATEGORY_COUNT] = [
+    PurgeCategorySpec {
+        group: "Library & Collections",
+        label: "Indexed Songs & Albums",
+        description: "Removes indexed local tracks and albums from the database. Physical audio files on disk are never touched.",
+        is_destructive: false,
+        is_cache: false,
+        category: DataCategory::LocalLibrary,
+    },
+    PurgeCategorySpec {
+        group: "Library & Collections",
+        label: "Liked Songs",
+        description: "Clears all liked/favorited songs while keeping listening counts and play history intact.",
+        is_destructive: true,
+        is_cache: false,
+        category: DataCategory::LikedSongs,
+    },
+    PurgeCategorySpec {
+        group: "Library & Collections",
+        label: "Playlists & Saved Collections",
+        description: "Deletes custom user playlists, saved remote albums, and saved playlists.",
+        is_destructive: true,
+        is_cache: false,
+        category: DataCategory::Playlists,
+    },
+    PurgeCategorySpec {
+        group: "History & Artists",
+        label: "Listening History & Play Counts",
+        description: "Clears playback logs, Heavy Rotation analytics, and play counts without deleting liked songs.",
+        is_destructive: true,
+        is_cache: false,
+        category: DataCategory::PlaybackHistory,
+    },
+    PurgeCategorySpec {
+        group: "History & Artists",
+        label: "Artist Profiles & Images",
+        description: "Deletes cached artist avatars, bios, and metadata.",
+        is_destructive: false,
+        is_cache: true,
+        category: DataCategory::ArtistMetadata,
+    },
+    PurgeCategorySpec {
+        group: "Caches & Media",
+        label: "Album & Track Artwork Cache",
+        description: "Purges extracted cover thumbnails and cached artwork from disk and memory.",
+        is_destructive: false,
+        is_cache: true,
+        category: DataCategory::ArtworkCache,
+    },
+    PurgeCategorySpec {
+        group: "Caches & Media",
+        label: "Recommendation, Explore & Lyrics Caches",
+        description: "Clears cached Daily Discover shelves, Explore feeds, and synchronized lyrics.",
+        is_destructive: false,
+        is_cache: true,
+        category: DataCategory::RecommendationAndFeedCache,
+    },
+    PurgeCategorySpec {
+        group: "System & Playback",
+        label: "Extensions & Plugin Storage",
+        description: "Deletes all installed WASM extension bundles on disk, plugin storage, and extension metrics.",
+        is_destructive: true,
+        is_cache: false,
+        category: DataCategory::Extensions,
+    },
+    PurgeCategorySpec {
+        group: "System & Playback",
+        label: "Settings & Feature Flags",
+        description: "Resets all audio preferences, appearance, shortcuts, and feature flags to defaults.",
+        is_destructive: false,
+        is_cache: false,
+        category: DataCategory::Settings,
+    },
+    PurgeCategorySpec {
+        group: "System & Playback",
+        label: "Active Queue & Playback State",
+        description: "Stops audio playback and clears the active queue, shuffle history, and recovery snapshots.",
+        is_destructive: false,
+        is_cache: false,
+        category: DataCategory::Queue,
+    },
+];
+
+type PurgeResultReceiver =
+    tokio::sync::oneshot::Receiver<(Vec<DataCategory>, Result<(), String>)>;
+
 pub struct SettingsViewState {
     pub active_tab: SettingsTab,
     pub settings_cache: HashMap<String, String>,
     pub loaded: bool,
     pending_load_rx: Option<tokio::sync::oneshot::Receiver<Result<HashMap<String, String>, String>>>,
-    // Modal state for Data Purge
+    // Modal state for Data Deletion / Purge
     pub show_purge_modal: bool,
-    pub purge_selected: [bool; 7],
-    #[allow(dead_code)]
+    pub purge_selected: [bool; PURGE_CATEGORY_COUNT],
+    pub purge_step: PurgeModalStep,
     pub purge_in_progress: bool,
-    #[allow(dead_code)]
     pub purge_status: Option<String>,
+    pub clear_cache_in_progress: bool,
+    pending_purge_rx: Option<PurgeResultReceiver>,
+    pending_clear_cache_rx: Option<tokio::sync::oneshot::Receiver<Result<(), String>>>,
+    pub completed_purges: Vec<Vec<DataCategory>>,
     // Feedback / toast
     pub toast: Option<(String, Instant, bool)>,
     pub copied_logs_instant: Option<Instant>,
@@ -75,12 +185,100 @@ impl SettingsViewState {
             loaded: false,
             pending_load_rx: Some(rx),
             show_purge_modal: false,
-            purge_selected: [false; 7],
+            purge_selected: [false; PURGE_CATEGORY_COUNT],
+            purge_step: PurgeModalStep::Select,
             purge_in_progress: false,
             purge_status: None,
+            clear_cache_in_progress: false,
+            pending_purge_rx: None,
+            pending_clear_cache_rx: None,
+            completed_purges: Vec::new(),
             toast: None,
             copied_logs_instant: None,
             downloads_dir,
+        }
+    }
+
+    pub fn has_in_flight(&self) -> bool {
+        self.pending_load_rx.is_some()
+            || self.pending_purge_rx.is_some()
+            || self.pending_clear_cache_rx.is_some()
+    }
+
+    pub fn select_all_purge(&mut self) {
+        self.purge_selected = [true; PURGE_CATEGORY_COUNT];
+    }
+
+    pub fn clear_purge_selection(&mut self) {
+        self.purge_selected = [false; PURGE_CATEGORY_COUNT];
+    }
+
+    pub fn select_caches_only_purge(&mut self) {
+        for (idx, spec) in PURGE_CATEGORY_SPECS.iter().enumerate() {
+            self.purge_selected[idx] = spec.is_cache;
+        }
+    }
+
+    pub fn selected_purge_categories(&self) -> Vec<DataCategory> {
+        PURGE_CATEGORY_SPECS
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, spec)| {
+                if self.purge_selected[idx] {
+                    Some(spec.category.clone())
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
+    pub fn has_destructive_purge_selected(&self) -> bool {
+        PURGE_CATEGORY_SPECS
+            .iter()
+            .enumerate()
+            .any(|(idx, spec)| self.purge_selected[idx] && spec.is_destructive)
+    }
+
+    pub fn trigger_clear_recommendations_cache(&mut self, state: &AppState) {
+        if self.clear_cache_in_progress {
+            return;
+        }
+        self.clear_cache_in_progress = true;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.pending_clear_cache_rx = Some(rx);
+        let state_clone = state.clone();
+        state.tokio_handle.spawn(async move {
+            let res = lyria_core::clear_recommendations_cache(&state_clone).await;
+            let _ = tx.send(res);
+            state_clone.wake_ui();
+        });
+    }
+
+    pub fn execute_purge(&mut self, state: &AppState, categories: Vec<DataCategory>) {
+        if self.purge_in_progress || categories.is_empty() {
+            return;
+        }
+        self.purge_in_progress = true;
+        self.purge_status = Some(format!(
+            "Deleting {} selected {}...",
+            categories.len(),
+            if categories.len() == 1 { "category" } else { "categories" }
+        ));
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.pending_purge_rx = Some(rx);
+        let state_clone = state.clone();
+        state.tokio_handle.spawn(async move {
+            let res = lyria_core::purge_data(&state_clone, categories.clone()).await;
+            let _ = tx.send((categories, res));
+            state_clone.wake_ui();
+        });
+    }
+
+    pub fn reload_settings(&mut self, state: &AppState) {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        if state.db_tx.send(DbRequest::GetAllSettings { resp: tx }).is_ok() {
+            self.pending_load_rx = Some(rx);
         }
     }
 
@@ -127,7 +325,7 @@ impl SettingsViewState {
                     self.loaded = true;
                 }
                 Ok(Err(e)) => {
-                    eprintln!("Failed to load settings: {}", e);
+                    tracing::warn!("Failed to load settings: {}", e);
                     self.loaded = true;
                 }
                 Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {
@@ -135,6 +333,62 @@ impl SettingsViewState {
                 }
                 Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
                     self.loaded = true;
+                }
+            }
+        }
+
+        if let Some(mut rx) = self.pending_clear_cache_rx.take() {
+            match rx.try_recv() {
+                Ok(Ok(())) => {
+                    self.clear_cache_in_progress = false;
+                    self.completed_purges
+                        .push(vec![DataCategory::RecommendationAndFeedCache]);
+                    self.show_toast("Recommendation & feed caches cleared.", false);
+                }
+                Ok(Err(e)) => {
+                    self.clear_cache_in_progress = false;
+                    self.show_toast(format!("Failed to clear recommendation cache: {e}"), true);
+                }
+                Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {
+                    self.pending_clear_cache_rx = Some(rx);
+                }
+                Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
+                    self.clear_cache_in_progress = false;
+                    self.show_toast("Cache clear task terminated unexpectedly.", true);
+                }
+            }
+        }
+
+        if let Some(mut rx) = self.pending_purge_rx.take() {
+            match rx.try_recv() {
+                Ok((cats, Ok(()))) => {
+                    let count = cats.len();
+                    self.purge_in_progress = false;
+                    self.purge_status = None;
+                    self.show_purge_modal = false;
+                    self.purge_step = PurgeModalStep::Select;
+                    self.clear_purge_selection();
+                    self.completed_purges.push(cats);
+                    self.show_toast(
+                        format!(
+                            "Deleted {count} data {}.",
+                            if count == 1 { "category" } else { "categories" }
+                        ),
+                        false,
+                    );
+                }
+                Ok((_, Err(e))) => {
+                    self.purge_in_progress = false;
+                    self.purge_status = Some(format!("Delete failed: {e}"));
+                    self.show_toast(format!("Failed to delete data: {e}"), true);
+                }
+                Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {
+                    self.pending_purge_rx = Some(rx);
+                }
+                Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
+                    self.purge_in_progress = false;
+                    self.purge_status = Some("Delete task terminated unexpectedly.".to_string());
+                    self.show_toast("Delete task terminated unexpectedly.", true);
                 }
             }
         }
@@ -690,24 +944,32 @@ impl SettingsViewState {
     fn render_data_tab(&mut self, ui: &mut Ui, state: &AppState) {
         section_header(ui, "Data Management");
 
-        // Clear Recommendation Cache
+        // Clear Recommendation Cache (preserves playback history, likes, and artist images)
+        let clear_label = if self.clear_cache_in_progress {
+            "Clearing..."
+        } else {
+            "Clear Cache"
+        };
         if setting_row(
             ui,
             "Clear Recommendation Cache",
-            "Purge all cached Daily Discover recommendations and reload sandboxed extension plugins into memory.",
-            |ui| action_button(ui, "Clear Cache", ButtonStyle::Primary),
-        ).clicked() {
-            let (tx, _rx) = tokio::sync::oneshot::channel();
-            let _ = state.db_tx.send(DbRequest::PurgeData {
-                categories: vec![DataCategory::PlaybackHistory],
-                resp: tx,
-            });
-            self.show_toast("Recommendation cache cleared & plugins reloaded.", false);
+            "Purge cached Daily Discover recommendations & Explore feeds and reload sandboxed extension plugins. Your listening history and liked songs are preserved.",
+            |ui| {
+                ui.add_enabled_ui(!self.clear_cache_in_progress, |ui| {
+                    action_button(ui, clear_label, ButtonStyle::Primary)
+                })
+                .inner
+            },
+        )
+        .clicked()
+            && !self.clear_cache_in_progress
+        {
+            self.trigger_clear_recommendations_cache(state);
         }
 
         ui.add_space(12.0);
 
-        // Purge Application Data (Soft transparent red background)
+        // Delete Application Data (Soft transparent red background)
         egui::Frame::NONE
             .fill(DANGER_BG)
             .stroke(Stroke::new(1.0_f32, DANGER_BORDER))
@@ -716,7 +978,7 @@ impl SettingsViewState {
             .show(ui, |ui| {
                 ui.vertical(|ui| {
                     ui.label(
-                        RichText::new("Purge Application Data")
+                        RichText::new("Delete Application Data")
                             .size(15.0)
                             .strong()
                             .color(DANGER_RED),
@@ -724,16 +986,17 @@ impl SettingsViewState {
                     ui.add_space(6.0);
                     ui.add(
                         egui::Label::new(
-                            RichText::new("Selectively delete cached artwork, listening telemetry, playlists, extension data, or perform a full factory reset. Your physical music files are never modified.")
+                            RichText::new("Choose specific categories to delete — indexed songs, liked songs, playlists, artist images, playback history, caches, extensions, or active queue. Physical audio files on disk are never modified.")
                                 .size(12.0)
                                 .color(TEXT_MUTED),
                         )
                         .wrap(),
                     );
                     ui.add_space(14.0);
-                    if action_button(ui, "Purge Data...", ButtonStyle::Danger).clicked() {
+                    if action_button(ui, "Delete My Data...", ButtonStyle::Danger).clicked() {
                         self.show_purge_modal = true;
-                        self.purge_selected = [false; 7];
+                        self.purge_step = PurgeModalStep::Select;
+                        self.clear_purge_selection();
                         self.purge_status = None;
                     }
                 });
@@ -839,131 +1102,210 @@ impl SettingsViewState {
     }
 
     // ─────────────────────────────────────────────────────────────────────────────
-    // MODAL: Data Purge Dialog
+    // MODAL: Granular Data Deletion Dialog
     // ─────────────────────────────────────────────────────────────────────────────
     fn render_purge_modal(&mut self, ui: &mut Ui, state: &AppState) {
-        let screen_rect = ui.ctx().viewport_rect();
-        let painter = ui.painter();
+        let ctx = ui.ctx().clone();
+        let screen_rect = ctx.viewport_rect();
 
-        // 1. Semi-transparent dark backdrop
-        painter.rect_filled(
-            screen_rect,
-            CornerRadius::ZERO,
-            Color32::from_rgba_unmultiplied(0, 0, 0, 180),
-        );
+        if !self.purge_in_progress && ctx.input(|i| i.key_pressed(Key::Escape)) {
+            match self.purge_step {
+                PurgeModalStep::Confirm => self.purge_step = PurgeModalStep::Select,
+                PurgeModalStep::Select => self.show_purge_modal = false,
+            }
+            return;
+        }
 
-        // 2. Centered dialog box
-        let modal_width = 540.0;
-        let modal_height = 580.0;
-        let modal_rect = Rect::from_center_size(
-            screen_rect.center(),
-            vec2(modal_width, modal_height),
-        );
+        let modal_width = (screen_rect.width() - 32.0).clamp(320.0, 560.0);
+        let modal_height = (screen_rect.height() - 48.0).clamp(320.0, 620.0);
+        let modal_rect = Rect::from_center_size(screen_rect.center(), vec2(modal_width, modal_height));
 
-        // Modal background frame
-        painter.rect_filled(modal_rect, CornerRadius::same(10), Color32::from_rgb(20, 20, 24));
-        painter.rect_stroke(modal_rect, CornerRadius::same(10), Stroke::new(1.0_f32, BORDER_SUBTLE), egui::StrokeKind::Inside);
+        egui::Area::new(egui::Id::unique("data_purge_modal_layer"))
+            .order(Order::Foreground)
+            .fixed_pos(screen_rect.min)
+            .show(&ctx, |ui| {
+                // Full-viewport backdrop blocking pointer leaks to underlying views/player bar
+                let backdrop_resp = ui.interact(
+                    screen_rect,
+                    egui::Id::unique("data_purge_backdrop"),
+                    Sense::click_and_drag(),
+                );
+                ui.painter().rect_filled(
+                    screen_rect,
+                    CornerRadius::ZERO,
+                    Color32::from_rgba_unmultiplied(0, 0, 0, 185),
+                );
 
-        let categories = [
-            (
-                "Local Library Index",
-                "Deletes all indexed tracks and albums from the local database. Your physical audio files are not touched.",
-                false,
-                DataCategory::LocalLibrary,
-            ),
-            (
-                "Playback History & Analytics",
-                "Clears listening logs, Heavy Rotation analytics, song play counts, and recommendation caches.",
-                true,
-                DataCategory::PlaybackHistory,
-            ),
-            (
-                "Playlists & Liked Songs",
-                "Deletes custom user playlists, saved remote albums, and liked songs telemetry.",
-                true,
-                DataCategory::PlaylistsAndLikes,
-            ),
-            (
-                "Artwork Disk Cache",
-                "Purges extracted thumbnail images and cached album covers from disk.",
-                false,
-                DataCategory::ArtworkCache,
-            ),
-            (
-                "Extensions & Plugin Storage",
-                "Deletes all installed WASM extension bundles, isolated plugin settings, and metrics.",
-                true,
-                DataCategory::Extensions,
-            ),
-            (
-                "Settings & Feature Flags",
-                "Resets all audio preferences, theme settings, shortcuts, and feature flags to defaults.",
-                false,
-                DataCategory::Settings,
-            ),
-            (
-                "Active Queue & Playback State",
-                "Stops audio playback and clears the active queue, shuffle history, and recovery snapshots.",
-                false,
-                DataCategory::Queue,
-            ),
-        ];
+                // Absorb clicks on the modal card itself before checking backdrop click
+                let card_resp = ui.interact(
+                    modal_rect,
+                    egui::Id::unique("data_purge_card_blocker"),
+                    Sense::click_and_drag(),
+                );
+                if !self.purge_in_progress
+                    && backdrop_resp.clicked()
+                    && !card_resp.hovered()
+                {
+                    match self.purge_step {
+                        PurgeModalStep::Confirm => self.purge_step = PurgeModalStep::Select,
+                        PurgeModalStep::Select => self.show_purge_modal = false,
+                    }
+                    return;
+                }
 
-        // Allocate modal contents UI
-        ui.scope_builder(egui::UiBuilder::new().max_rect(modal_rect.shrink(20.0)), |ui| {
-            ui.vertical(|ui| {
-                // Header
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("Purge Application Data")
-                            .size(18.0)
-                            .strong()
-                            .color(DANGER_RED),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let (close_rect, close_resp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
-                        let close_bg = if close_resp.hovered() { Color32::from_rgb(36, 36, 44) } else { Color32::TRANSPARENT };
-                        ui.painter().rect_filled(close_rect, CornerRadius::same(4), close_bg);
-                        ui.painter().text(close_rect.center(), Align2::CENTER_CENTER, "✕", FontId::proportional(14.0), TEXT_MUTED);
-                        if close_resp.clicked() {
-                            self.show_purge_modal = false;
+                ui.painter().rect_filled(
+                    modal_rect,
+                    CornerRadius::same(10),
+                    Color32::from_rgb(20, 20, 24),
+                );
+                ui.painter().rect_stroke(
+                    modal_rect,
+                    CornerRadius::same(10),
+                    Stroke::new(1.0_f32, BORDER_SUBTLE),
+                    egui::StrokeKind::Inside,
+                );
+
+                let inner_rect = modal_rect.shrink(20.0);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(inner_rect), |ui| {
+                    ui.vertical(|ui| {
+                        // Header
+                        ui.horizontal(|ui| {
+                            let header_title = match self.purge_step {
+                                PurgeModalStep::Select => "Delete My Data",
+                                PurgeModalStep::Confirm => "Confirm Data Deletion",
+                            };
+                            ui.label(
+                                RichText::new(header_title)
+                                    .size(18.0)
+                                    .strong()
+                                    .color(DANGER_RED),
+                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.add_enabled_ui(!self.purge_in_progress, |ui| {
+                                    let (close_rect, close_resp) =
+                                        ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
+                                    let close_bg = if close_resp.hovered() {
+                                        Color32::from_rgb(36, 36, 44)
+                                    } else {
+                                        Color32::TRANSPARENT
+                                    };
+                                    ui.painter().rect_filled(
+                                        close_rect,
+                                        CornerRadius::same(4),
+                                        close_bg,
+                                    );
+                                    ui.painter().text(
+                                        close_rect.center(),
+                                        Align2::CENTER_CENTER,
+                                        "✕",
+                                        FontId::proportional(14.0),
+                                        TEXT_MUTED,
+                                    );
+                                    if close_resp.clicked() {
+                                        self.show_purge_modal = false;
+                                        self.purge_step = PurgeModalStep::Select;
+                                    }
+                                });
+                            });
+                        });
+
+                        ui.add_space(4.0);
+                        match self.purge_step {
+                            PurgeModalStep::Select => {
+                                self.render_purge_select_step(ui, state, inner_rect.height());
+                            }
+                            PurgeModalStep::Confirm => {
+                                self.render_purge_confirm_step(ui, state, inner_rect.height());
+                            }
                         }
                     });
                 });
+            });
+    }
 
-                ui.add_space(4.0);
-                ui.add(
-                    egui::Label::new(
-                        RichText::new("Select ancient databases, telemetry logs, and cache indexes to delete.")
-                            .size(12.0)
-                            .color(TEXT_MUTED),
-                    )
-                    .wrap(),
+    fn render_purge_select_step(&mut self, ui: &mut Ui, state: &AppState, inner_h: f32) {
+        ui.add(
+            egui::Label::new(
+                RichText::new("Choose the specific data categories you want to delete. Your local music files on disk are never touched.")
+                    .size(12.0)
+                    .color(TEXT_MUTED),
+            )
+            .wrap(),
+        );
+        ui.add_space(10.0);
+
+        let selected_count = self.purge_selected.iter().filter(|&&b| b).count();
+
+        // Preset buttons & selection counter
+        ui.horizontal_wrapped(|ui| {
+            if action_button(ui, "Select All", ButtonStyle::Secondary).clicked() {
+                self.select_all_purge();
+            }
+            if action_button(ui, "Clear Selection", ButtonStyle::Secondary).clicked() {
+                self.clear_purge_selection();
+            }
+            if action_button(ui, "Caches Only", ButtonStyle::Secondary).clicked() {
+                self.select_caches_only_purge();
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    RichText::new(format!("{selected_count} of {PURGE_CATEGORY_COUNT} selected"))
+                        .size(11.5)
+                        .color(TEXT_MUTED),
                 );
+            });
+        });
 
-                ui.add_space(12.0);
+        ui.add_space(10.0);
 
-                // Quick Select / Deselect All with soft gray styling
-                ui.horizontal(|ui| {
-                    if action_button(ui, "Select All", ButtonStyle::Secondary).clicked() {
-                        self.purge_selected = [true; 7];
+        let footer_reserve = 64.0;
+        let scroll_h = (inner_h - 140.0 - footer_reserve).max(120.0);
+
+        egui::ScrollArea::vertical()
+            .id_salt("data_purge_categories_scroll")
+            .max_height(scroll_h)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let mut current_group = "";
+                for (idx, spec) in PURGE_CATEGORY_SPECS.iter().enumerate() {
+                    if spec.group != current_group {
+                        if !current_group.is_empty() {
+                            ui.add_space(6.0);
+                        }
+                        current_group = spec.group;
+                        ui.label(
+                            RichText::new(current_group.to_uppercase())
+                                .size(10.5)
+                                .strong()
+                                .color(ACCENT_AMBER),
+                        );
+                        ui.add_space(4.0);
                     }
-                    if action_button(ui, "Deselect All", ButtonStyle::Secondary).clicked() {
-                        self.purge_selected = [false; 7];
-                    }
-                });
 
-                ui.add_space(10.0);
-
-                // Category checklist
-                for (idx, (label, desc, is_destructive, _)) in categories.iter().enumerate() {
                     ui.horizontal(|ui| {
                         ui.checkbox(&mut self.purge_selected[idx], "");
                         ui.vertical(|ui| {
                             ui.horizontal(|ui| {
-                                let label_color = if *is_destructive { DANGER_RED } else { TEXT_PRIMARY };
-                                ui.label(RichText::new(*label).size(13.0).strong().color(label_color));
-                                if *is_destructive {
+                                let label_color = if spec.is_destructive {
+                                    DANGER_RED
+                                } else {
+                                    TEXT_PRIMARY
+                                };
+                                if ui
+                                    .add(
+                                        egui::Label::new(
+                                            RichText::new(spec.label)
+                                                .size(13.0)
+                                                .strong()
+                                                .color(label_color),
+                                        )
+                                        .sense(Sense::click()),
+                                    )
+                                    .clicked()
+                                {
+                                    self.purge_selected[idx] = !self.purge_selected[idx];
+                                }
+                                if spec.is_destructive {
                                     ui.label(
                                         RichText::new("[Destructive]")
                                             .size(10.0)
@@ -973,7 +1315,7 @@ impl SettingsViewState {
                             });
                             ui.add(
                                 egui::Label::new(
-                                    RichText::new(*desc)
+                                    RichText::new(spec.description)
                                         .size(11.0)
                                         .color(TEXT_MUTED),
                                 )
@@ -981,39 +1323,130 @@ impl SettingsViewState {
                             );
                         });
                     });
-                    ui.add_space(8.0);
+                    ui.add_space(6.0);
                 }
+            });
 
-                ui.add_space(14.0);
+        ui.add_space(12.0);
+        if let Some(status) = &self.purge_status {
+            ui.label(RichText::new(status).size(11.5).color(DANGER_RED));
+            ui.add_space(6.0);
+        }
 
-                // Footer Buttons
-                let selected_count = self.purge_selected.iter().filter(|&&b| b).count();
-                ui.horizontal(|ui| {
-                    if action_button(ui, "Cancel", ButtonStyle::Secondary).clicked() {
-                        self.show_purge_modal = false;
-                    }
+        // Footer Buttons
+        ui.horizontal(|ui| {
+            ui.add_enabled_ui(!self.purge_in_progress, |ui| {
+                if action_button(ui, "Cancel", ButtonStyle::Secondary).clicked() {
+                    self.show_purge_modal = false;
+                }
+            });
 
-                    if selected_count > 0 {
-                        let btn_label = format!("Purge Selected ({})", selected_count);
-                        if action_button(ui, &btn_label, ButtonStyle::Danger).clicked() {
-                            let mut cats_to_purge = Vec::new();
-                            for (idx, (_, _, _, cat)) in categories.iter().enumerate() {
-                                if self.purge_selected[idx] {
-                                    cats_to_purge.push(cat.clone());
-                                }
-                            }
-
-                            let (tx, _rx) = tokio::sync::oneshot::channel();
-                            let _ = state.db_tx.send(DbRequest::PurgeData {
-                                categories: cats_to_purge,
-                                resp: tx,
-                            });
-
-                            self.show_purge_modal = false;
-                            self.show_toast("Selected data purged successfully.", false);
+            if selected_count > 0 {
+                ui.add_space(8.0);
+                let btn_label = if self.purge_in_progress {
+                    "Deleting...".to_string()
+                } else {
+                    format!("Delete Selected ({selected_count})")
+                };
+                ui.add_enabled_ui(!self.purge_in_progress, |ui| {
+                    if action_button(ui, &btn_label, ButtonStyle::Danger).clicked() {
+                        if self.has_destructive_purge_selected() {
+                            self.purge_step = PurgeModalStep::Confirm;
+                            self.purge_status = None;
+                        } else {
+                            let cats = self.selected_purge_categories();
+                            self.execute_purge(state, cats);
                         }
                     }
                 });
+            }
+        });
+    }
+
+    fn render_purge_confirm_step(&mut self, ui: &mut Ui, state: &AppState, inner_h: f32) {
+        ui.add(
+            egui::Label::new(
+                RichText::new("You selected irreversible categories. Review the items below before confirming deletion:")
+                    .size(12.5)
+                    .color(TEXT_MUTED),
+            )
+            .wrap(),
+        );
+        ui.add_space(12.0);
+
+        let scroll_h = (inner_h - 170.0).max(100.0);
+        egui::ScrollArea::vertical()
+            .id_salt("data_purge_confirm_scroll")
+            .max_height(scroll_h)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                egui::Frame::NONE
+                    .fill(DANGER_BG)
+                    .stroke(Stroke::new(1.0_f32, DANGER_BORDER))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(12)
+                    .show(ui, |ui| {
+                        for (idx, spec) in PURGE_CATEGORY_SPECS.iter().enumerate() {
+                            if !self.purge_selected[idx] {
+                                continue;
+                            }
+                            ui.horizontal(|ui| {
+                                let bullet_col = if spec.is_destructive {
+                                    DANGER_RED
+                                } else {
+                                    TEXT_PRIMARY
+                                };
+                                ui.label(RichText::new("•").color(bullet_col));
+                                ui.label(
+                                    RichText::new(spec.label)
+                                        .size(13.0)
+                                        .strong()
+                                        .color(bullet_col),
+                                );
+                                if spec.is_destructive {
+                                    ui.label(
+                                        RichText::new("(Permanent)")
+                                            .size(10.5)
+                                            .color(DANGER_RED),
+                                    );
+                                }
+                            });
+                        }
+                    });
+            });
+
+        ui.add_space(10.0);
+        if let Some(status) = &self.purge_status {
+            ui.horizontal(|ui| {
+                if self.purge_in_progress {
+                    render_spinner(ui, 14.0, DANGER_RED);
+                    ui.add_space(6.0);
+                }
+                ui.label(
+                    RichText::new(status)
+                        .size(12.0)
+                        .color(if self.purge_in_progress { TEXT_MUTED } else { DANGER_RED }),
+                );
+            });
+            ui.add_space(8.0);
+        }
+
+        ui.horizontal(|ui| {
+            ui.add_enabled_ui(!self.purge_in_progress, |ui| {
+                if action_button(ui, "Back", ButtonStyle::Secondary).clicked() {
+                    self.purge_step = PurgeModalStep::Select;
+                    self.purge_status = None;
+                }
+                ui.add_space(8.0);
+                let confirm_label = if self.purge_in_progress {
+                    "Deleting..."
+                } else {
+                    "Confirm Delete"
+                };
+                if action_button(ui, confirm_label, ButtonStyle::Danger).clicked() {
+                    let cats = self.selected_purge_categories();
+                    self.execute_purge(state, cats);
+                }
             });
         });
     }
@@ -1555,25 +1988,34 @@ pub mod tests {
         assert_eq!(SettingsTab::Advanced.label(), "Advanced & Debug");
     }
 
+    fn dummy_settings_state(cache: HashMap<String, String>) -> SettingsViewState {
+        SettingsViewState {
+            active_tab: SettingsTab::Playback,
+            settings_cache: cache,
+            loaded: true,
+            pending_load_rx: None,
+            show_purge_modal: false,
+            purge_selected: [false; PURGE_CATEGORY_COUNT],
+            purge_step: PurgeModalStep::Select,
+            purge_in_progress: false,
+            purge_status: None,
+            clear_cache_in_progress: false,
+            pending_purge_rx: None,
+            pending_clear_cache_rx: None,
+            completed_purges: Vec::new(),
+            toast: None,
+            copied_logs_instant: None,
+            downloads_dir: None,
+        }
+    }
+
     #[test]
     fn test_settings_cache_getters() {
         let mut cache = HashMap::new();
         cache.insert("autoplay".to_string(), "false".to_string());
         cache.insert("track_click_behavior".to_string(), "append".to_string());
 
-        let state = SettingsViewState {
-            active_tab: SettingsTab::Playback,
-            settings_cache: cache,
-            loaded: true,
-            pending_load_rx: None,
-            show_purge_modal: false,
-            purge_selected: [false; 7],
-            purge_in_progress: false,
-            purge_status: None,
-            toast: None,
-            copied_logs_instant: None,
-            downloads_dir: None,
-        };
+        let state = dummy_settings_state(cache);
 
         assert!(!state.get_bool_setting("autoplay", true));
         assert!(state.get_bool_setting("remote_streaming_fallback", true)); // default fallback
@@ -1584,25 +2026,82 @@ pub mod tests {
 
     #[test]
     fn test_settings_toast() {
-        let mut state = SettingsViewState {
-            active_tab: SettingsTab::Playback,
-            settings_cache: HashMap::new(),
-            loaded: true,
-            pending_load_rx: None,
-            show_purge_modal: false,
-            purge_selected: [false; 7],
-            purge_in_progress: false,
-            purge_status: None,
-            toast: None,
-            copied_logs_instant: None,
-            downloads_dir: None,
-        };
+        let mut state = dummy_settings_state(HashMap::new());
 
         state.show_toast("Operation successful", false);
         assert!(state.toast.is_some());
         let (msg, _, is_error) = state.toast.unwrap();
         assert_eq!(msg, "Operation successful");
         assert!(!is_error);
+    }
+
+    #[test]
+    fn test_purge_modal_presets_and_destructive_guard() {
+        let mut state = dummy_settings_state(HashMap::new());
+        assert!(state.selected_purge_categories().is_empty());
+        assert!(!state.has_destructive_purge_selected());
+
+        state.select_caches_only_purge();
+        let caches = state.selected_purge_categories();
+        assert_eq!(
+            caches,
+            vec![
+                DataCategory::ArtistMetadata,
+                DataCategory::ArtworkCache,
+                DataCategory::RecommendationAndFeedCache,
+            ]
+        );
+        assert!(!state.has_destructive_purge_selected());
+
+        state.select_all_purge();
+        assert_eq!(state.selected_purge_categories().len(), PURGE_CATEGORY_COUNT);
+        assert!(state.has_destructive_purge_selected());
+
+        state.clear_purge_selection();
+        assert!(state.selected_purge_categories().is_empty());
+    }
+
+    #[test]
+    fn test_purge_and_clear_cache_poll_updates_state() {
+        let mut state = dummy_settings_state(HashMap::new());
+
+        // Clear cache completion populates completed_purges and toast
+        let (clear_tx, clear_rx) = tokio::sync::oneshot::channel();
+        state.clear_cache_in_progress = true;
+        state.pending_clear_cache_rx = Some(clear_rx);
+        let _ = clear_tx.send(Ok(()));
+        state.poll_pending();
+        assert!(!state.clear_cache_in_progress);
+        assert_eq!(
+            state.completed_purges,
+            vec![vec![DataCategory::RecommendationAndFeedCache]]
+        );
+        assert!(state.toast.is_some());
+
+        // Purge failure keeps modal open and records error status
+        let (purge_tx, purge_rx) = tokio::sync::oneshot::channel();
+        state.show_purge_modal = true;
+        state.purge_in_progress = true;
+        state.pending_purge_rx = Some(purge_rx);
+        let _ = purge_tx.send((vec![DataCategory::LikedSongs], Err("disk locked".to_string())));
+        state.poll_pending();
+        assert!(!state.purge_in_progress);
+        assert!(state.show_purge_modal);
+        assert!(state.purge_status.as_deref().unwrap().contains("disk locked"));
+
+        // Purge success closes modal, resets selections, and emits completed_purges
+        state.select_all_purge();
+        state.purge_step = PurgeModalStep::Confirm;
+        let (purge_tx2, purge_rx2) = tokio::sync::oneshot::channel();
+        state.purge_in_progress = true;
+        state.pending_purge_rx = Some(purge_rx2);
+        let _ = purge_tx2.send((vec![DataCategory::LikedSongs, DataCategory::ArtworkCache], Ok(())));
+        state.poll_pending();
+        assert!(!state.purge_in_progress);
+        assert!(!state.show_purge_modal);
+        assert_eq!(state.purge_step, PurgeModalStep::Select);
+        assert!(state.selected_purge_categories().is_empty());
+        assert_eq!(state.completed_purges.len(), 2);
     }
 
     #[test]

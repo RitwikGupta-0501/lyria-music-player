@@ -226,6 +226,13 @@ impl eframe::App for LyriaApp {
         // Poll downloads & settings async events & telemetry
         self.downloads_state.poll(&self.state, &ctx);
         self.settings_state.poll_pending();
+        if !self.settings_state.completed_purges.is_empty() {
+            let purges = std::mem::take(&mut self.settings_state.completed_purges);
+            for cats in purges {
+                self.apply_purged_categories(&cats);
+            }
+            ctx.request_repaint();
+        }
 
         if self.settings_state.loaded
             && !self.explore_state.is_initialized
@@ -403,6 +410,7 @@ impl eframe::App for LyriaApp {
             ctx.request_repaint(); // 60 FPS smooth progress bar interpolation during active transfers
         } else if self.pending_library_rx.is_some()
             || !self.settings_state.loaded
+            || self.settings_state.has_in_flight()
             || self.library_state.has_in_flight()
             || self.explore_state.has_in_flight()
             || self.resolving_track_id.is_some()
@@ -416,6 +424,81 @@ impl eframe::App for LyriaApp {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.state.shutdown();
+    }
+}
+
+impl LyriaApp {
+    fn apply_purged_categories(&mut self, cats: &[lyria_core::db::queries::DataCategory]) {
+        use lyria_core::db::queries::DataCategory;
+
+        let mut refresh_library_views = false;
+        let mut refresh_home_all = false;
+        let mut refresh_home_remote = false;
+        let mut clear_image_caches = false;
+
+        for cat in cats {
+            match cat {
+                DataCategory::LocalLibrary => {
+                    self.library_generation += 1;
+                    self.track_table.set_tracks(Vec::new(), self.library_generation);
+                    self.refresh_library();
+                    refresh_library_views = true;
+                    refresh_home_all = true;
+                }
+                DataCategory::LikedSongs => {
+                    self.player_bar_state.liked_keys.clear();
+                    refresh_library_views = true;
+                    refresh_home_all = true;
+                }
+                DataCategory::Playlists => {
+                    self.library_state.active_collection = None;
+                    refresh_library_views = true;
+                }
+                DataCategory::PlaybackHistory => {
+                    refresh_library_views = true;
+                    refresh_home_all = true;
+                }
+                DataCategory::ArtistMetadata | DataCategory::ArtworkCache => {
+                    clear_image_caches = true;
+                    refresh_home_all = true;
+                }
+                DataCategory::RecommendationAndFeedCache => {
+                    self.explore_state = ExploreState::default();
+                    refresh_home_remote = true;
+                }
+                DataCategory::Extensions => {
+                    self.extensions_state.active_provider_path = None;
+                    self.extensions_state.search_results.clear();
+                    self.extensions_state.load_providers(&self.state);
+                }
+                DataCategory::Settings => {
+                    self.settings_state.reload_settings(&self.state);
+                    self.volume = 1.0;
+                    self.is_muted = false;
+                }
+                DataCategory::Queue => {
+                    self.seekbar_state = SeekbarState::default();
+                    self.player_bar_state.fullscreen_open = false;
+                    self.player_bar_state.cached_track_id = None;
+                    self.artwork_cache.clear();
+                }
+            }
+        }
+
+        if clear_image_caches {
+            self.artwork_cache.clear();
+            self.explore_image_cache.clear();
+            self.library_state.clear_textures();
+            self.extensions_state.cover_cache.clear();
+        }
+        if refresh_library_views {
+            self.library_state.refresh(&self.state);
+        }
+        if refresh_home_all {
+            self.home_state.refresh_all(&self.state);
+        } else if refresh_home_remote {
+            self.home_state.refresh_remote(&self.state);
+        }
     }
 }
 

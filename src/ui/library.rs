@@ -169,6 +169,11 @@ impl LibraryViewState {
         inst
     }
 
+    pub fn clear_textures(&mut self) {
+        self.texture_cache.clear();
+        self.remote_image_cache.clear();
+    }
+
     pub fn refresh(&mut self, state: &AppState) {
         // 1. Fetch Local Albums
         let (tx, rx) = oneshot::channel();
