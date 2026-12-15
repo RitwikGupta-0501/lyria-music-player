@@ -328,12 +328,26 @@ pub fn set_setting(conn: &Connection, key: &str, value: &str) -> Result<(), Stri
 #[serde(rename_all = "snake_case")]
 pub enum DataCategory {
     LocalLibrary,
+    LikedSongs,
+    #[serde(alias = "playlists_and_likes")]
+    Playlists,
     PlaybackHistory,
-    PlaylistsAndLikes,
+    ArtistMetadata,
     ArtworkCache,
+    RecommendationAndFeedCache,
     Extensions,
     Settings,
     Queue,
+}
+
+fn delete_if_table_exists(tx: &rusqlite::Transaction<'_>, sql: &str) -> Result<(), String> {
+    match tx.execute(sql, []) {
+        Ok(_) => Ok(()),
+        Err(rusqlite::Error::SqliteFailure(_, Some(ref msg))) if msg.contains("no such table") => {
+            Ok(())
+        }
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 pub fn purge_data(conn: &Connection, categories: &[DataCategory]) -> Result<(), String> {
@@ -342,40 +356,54 @@ pub fn purge_data(conn: &Connection, categories: &[DataCategory]) -> Result<(), 
     for category in categories {
         match category {
             DataCategory::LocalLibrary => {
-                let _ = tx.execute("DELETE FROM tracks", []);
-                let _ = tx.execute("DELETE FROM albums", []);
+                delete_if_table_exists(&tx, "DELETE FROM tracks")?;
+                delete_if_table_exists(&tx, "DELETE FROM albums")?;
+                delete_if_table_exists(&tx, "UPDATE song_telemetry SET local_track_id = NULL")?;
+            }
+            DataCategory::LikedSongs => {
+                delete_if_table_exists(&tx, "UPDATE song_telemetry SET liked = 0")?;
+                delete_if_table_exists(
+                    &tx,
+                    "DELETE FROM song_telemetry WHERE liked = 0 AND play_count = 0",
+                )?;
+            }
+            DataCategory::Playlists => {
+                delete_if_table_exists(&tx, "DELETE FROM playlist_tracks")?;
+                delete_if_table_exists(&tx, "DELETE FROM playlists")?;
+                delete_if_table_exists(&tx, "DELETE FROM saved_albums")?;
+                delete_if_table_exists(&tx, "DELETE FROM saved_playlists")?;
             }
             DataCategory::PlaybackHistory => {
-                let _ = tx.execute("DELETE FROM playback_events", []);
-                let _ = tx.execute("DELETE FROM song_telemetry", []);
-                let _ = tx.execute("DELETE FROM recommendation_cache", []);
-                let _ = tx.execute("DELETE FROM feed_cache", []);
-                let _ = tx.execute("DELETE FROM artist_metadata", []);
+                delete_if_table_exists(&tx, "DELETE FROM playback_events")?;
+                delete_if_table_exists(&tx, "UPDATE song_telemetry SET play_count = 0")?;
+                delete_if_table_exists(&tx, "DELETE FROM song_telemetry WHERE liked = 0")?;
             }
-            DataCategory::PlaylistsAndLikes => {
-                let _ = tx.execute("DELETE FROM playlists", []);
-                let _ = tx.execute("DELETE FROM playlist_tracks", []);
-                let _ = tx.execute("DELETE FROM saved_albums", []);
-                let _ = tx.execute("DELETE FROM saved_playlists", []);
+            DataCategory::ArtistMetadata => {
+                delete_if_table_exists(&tx, "DELETE FROM artist_metadata")?;
             }
             DataCategory::ArtworkCache => {
-                // Filesystem cleanup handled in Tauri command layer
+                // Filesystem & in-memory texture cleanup handled in lyria_core::purge_data + UI layer
+            }
+            DataCategory::RecommendationAndFeedCache => {
+                delete_if_table_exists(&tx, "DELETE FROM recommendation_cache")?;
+                delete_if_table_exists(&tx, "DELETE FROM feed_cache")?;
+                delete_if_table_exists(&tx, "DELETE FROM lyrics_cache")?;
             }
             DataCategory::Extensions => {
-                let _ = tx.execute("DELETE FROM provider_storage", []);
-                let _ = tx.execute("DELETE FROM extension_metrics", []);
-                let _ = tx.execute("DELETE FROM providers", []);
+                delete_if_table_exists(&tx, "DELETE FROM provider_storage")?;
+                delete_if_table_exists(&tx, "DELETE FROM extension_metrics")?;
+                delete_if_table_exists(&tx, "DELETE FROM providers")?;
             }
             DataCategory::Settings => {
-                let _ = tx.execute("DELETE FROM settings", []);
-                let _ = tx.execute("DELETE FROM feature_flags", []);
+                delete_if_table_exists(&tx, "DELETE FROM settings")?;
+                delete_if_table_exists(&tx, "DELETE FROM feature_flags")?;
             }
             DataCategory::Queue => {
-                let _ = tx.execute("DELETE FROM queue_state", []);
-                let _ = tx.execute("DELETE FROM queued_tracks", []);
-                let _ = tx.execute("DELETE FROM shuffle_order", []);
-                let _ = tx.execute("DELETE FROM queue_history", []);
-                let _ = tx.execute("DELETE FROM queue_snapshots", []);
+                delete_if_table_exists(&tx, "DELETE FROM queue_state")?;
+                delete_if_table_exists(&tx, "DELETE FROM queued_tracks")?;
+                delete_if_table_exists(&tx, "DELETE FROM shuffle_order")?;
+                delete_if_table_exists(&tx, "DELETE FROM queue_history")?;
+                delete_if_table_exists(&tx, "DELETE FROM queue_snapshots")?;
             }
         }
     }
@@ -387,9 +415,12 @@ pub fn purge_data(conn: &Connection, categories: &[DataCategory]) -> Result<(), 
 pub fn factory_reset(conn: &Connection) -> Result<(), String> {
     purge_data(conn, &[
         DataCategory::LocalLibrary,
+        DataCategory::LikedSongs,
+        DataCategory::Playlists,
         DataCategory::PlaybackHistory,
-        DataCategory::PlaylistsAndLikes,
+        DataCategory::ArtistMetadata,
         DataCategory::ArtworkCache,
+        DataCategory::RecommendationAndFeedCache,
         DataCategory::Extensions,
         DataCategory::Settings,
         DataCategory::Queue,
@@ -1653,35 +1684,83 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         init_db_in_memory(&conn).unwrap();
 
-        conn.execute("INSERT INTO albums (title, artist) VALUES ('Album 1', 'Artist 1')", []).unwrap();
-        conn.execute("INSERT INTO tracks (title, artist, file_path) VALUES ('Track 1', 'Artist 1', '/t1.mp3')", []).unwrap();
+        conn.execute("INSERT INTO albums (id, title, artist) VALUES (1, 'Album 1', 'Artist 1')", []).unwrap();
+        conn.execute("INSERT INTO tracks (id, title, artist, album_id, file_path) VALUES (1, 'Track 1', 'Artist 1', 1, '/t1.mp3')", []).unwrap();
         conn.execute("INSERT INTO settings (key, value) VALUES ('volume', '0.8')", []).unwrap();
         conn.execute("INSERT INTO playback_events (canonical_key, provider_id, source_id, duration_ms, played_at) VALUES ('art::song', 'local', 't1', 200, datetime('now'))", []).unwrap();
+        conn.execute(
+            "INSERT INTO song_telemetry (canonical_key, title, artist, play_count, liked, local_track_id, last_provider_id, last_source_id)
+             VALUES ('art::liked', 'Liked Song', 'Artist 1', 5, 1, 1, 'local', '/t1.mp3')",
+            [],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO song_telemetry (canonical_key, title, artist, play_count, liked, last_provider_id, last_source_id)
+             VALUES ('art::played', 'Played Only', 'Artist 2', 3, 0, 'local', '/t2.mp3')",
+            [],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO artist_metadata (id, name, avatar_url, provider_id) VALUES ('a1', 'Artist 1', 'https://img/a1.jpg', 'yt')",
+            [],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO playlists (id, name) VALUES (1, 'My Mix')",
+            [],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO recommendation_cache (canonical_seed, cache_payload, expires_at) VALUES ('s1', '{}', datetime('now', '+1 day'))",
+            [],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO feed_cache (provider_id, module_id, payload_json, expires_at, cached_at) VALUES ('yt', 'charts_top', '{}', 86400, 1)",
+            [],
+        ).unwrap();
 
         // 1. Purge only settings
         purge_data(&conn, &[DataCategory::Settings]).unwrap();
         let settings_count: i64 = conn.query_row("SELECT COUNT(*) FROM settings", [], |r| r.get(0)).unwrap();
         assert_eq!(settings_count, 0);
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM tracks", [], |r| r.get(0)).unwrap(), 1);
 
-        // Tracks and history must still exist
-        let tracks_count: i64 = conn.query_row("SELECT COUNT(*) FROM tracks", [], |r| r.get(0)).unwrap();
-        assert_eq!(tracks_count, 1);
-        let events_count: i64 = conn.query_row("SELECT COUNT(*) FROM playback_events", [], |r| r.get(0)).unwrap();
-        assert_eq!(events_count, 1);
+        // 2. Purge RecommendationAndFeedCache only (must preserve history, likes, and artists)
+        purge_data(&conn, &[DataCategory::RecommendationAndFeedCache]).unwrap();
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM recommendation_cache", [], |r| r.get(0)).unwrap(), 0);
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM feed_cache", [], |r| r.get(0)).unwrap(), 0);
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM playback_events", [], |r| r.get(0)).unwrap(), 1);
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM song_telemetry WHERE liked = 1", [], |r| r.get(0)).unwrap(), 1);
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM artist_metadata", [], |r| r.get(0)).unwrap(), 1);
 
-        // 2. Purge local library
+        // 3. Purge PlaybackHistory (must clear events & unliked rows, reset play_count, and PRESERVE liked songs!)
+        purge_data(&conn, &[DataCategory::PlaybackHistory]).unwrap();
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM playback_events", [], |r| r.get(0)).unwrap(), 0);
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM song_telemetry WHERE liked = 0", [], |r| r.get(0)).unwrap(), 0);
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM song_telemetry WHERE liked = 1", [], |r| r.get(0)).unwrap(), 1);
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT play_count FROM song_telemetry WHERE liked = 1", [], |r| r.get(0)).unwrap(), 0);
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM artist_metadata", [], |r| r.get(0)).unwrap(), 1);
+
+        // 4. Purge ArtistMetadata (must preserve liked songs & playlists)
+        purge_data(&conn, &[DataCategory::ArtistMetadata]).unwrap();
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM artist_metadata", [], |r| r.get(0)).unwrap(), 0);
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM song_telemetry WHERE liked = 1", [], |r| r.get(0)).unwrap(), 1);
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM playlists", [], |r| r.get(0)).unwrap(), 1);
+
+        // 5. Purge Playlists (must preserve liked songs)
+        purge_data(&conn, &[DataCategory::Playlists]).unwrap();
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM playlists", [], |r| r.get(0)).unwrap(), 0);
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM song_telemetry WHERE liked = 1", [], |r| r.get(0)).unwrap(), 1);
+
+        // 6. Purge LocalLibrary (must null local_track_id while preserving liked songs)
         purge_data(&conn, &[DataCategory::LocalLibrary]).unwrap();
-        let tracks_count_after: i64 = conn.query_row("SELECT COUNT(*) FROM tracks", [], |r| r.get(0)).unwrap();
-        assert_eq!(tracks_count_after, 0);
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM tracks", [], |r| r.get(0)).unwrap(), 0);
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM song_telemetry WHERE liked = 1", [], |r| r.get(0)).unwrap(), 1);
 
-        // Playback history still untouched
-        let events_count_after: i64 = conn.query_row("SELECT COUNT(*) FROM playback_events", [], |r| r.get(0)).unwrap();
-        assert_eq!(events_count_after, 1);
+        // 7. Purge LikedSongs (clears liked = 0 and removes rows with play_count == 0)
+        purge_data(&conn, &[DataCategory::LikedSongs]).unwrap();
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM song_telemetry", [], |r| r.get(0)).unwrap(), 0);
 
-        // 3. Factory reset purges everything
+        // 8. Factory reset clears everything cleanly
+        conn.execute("INSERT INTO playback_events (canonical_key, provider_id, source_id, duration_ms, played_at) VALUES ('art::song', 'local', 't1', 200, datetime('now'))", []).unwrap();
         factory_reset(&conn).unwrap();
-        let events_count_final: i64 = conn.query_row("SELECT COUNT(*) FROM playback_events", [], |r| r.get(0)).unwrap();
-        assert_eq!(events_count_final, 0);
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM playback_events", [], |r| r.get(0)).unwrap(), 0);
     }
 
     #[test]

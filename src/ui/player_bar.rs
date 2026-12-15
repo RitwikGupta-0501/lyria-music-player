@@ -102,6 +102,12 @@ impl Default for ArtworkCache {
 }
 
 impl ArtworkCache {
+    pub fn clear(&mut self) {
+        self.current_key = None;
+        self.texture = None;
+        while self.rx.try_recv().is_ok() {}
+    }
+
     pub fn update(&mut self, ctx: &egui::Context, track: Option<&QueueTrack>) {
         while let Ok((key, color_image)) = self.rx.try_recv() {
             if self.current_key.as_deref() == Some(&key) {

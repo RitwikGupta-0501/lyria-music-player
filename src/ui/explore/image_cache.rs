@@ -17,6 +17,12 @@ impl Default for RemoteImageCache {
 }
 
 impl RemoteImageCache {
+    pub fn clear(&mut self) {
+        self.textures.clear();
+        self.pending_urls.clear();
+        while self.rx.try_recv().is_ok() {}
+    }
+
     pub fn new() -> Self {
         let (tx, rx) = channel();
         Self {

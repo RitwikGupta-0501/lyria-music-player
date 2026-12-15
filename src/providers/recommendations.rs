@@ -763,6 +763,26 @@ impl RecommendationCompiler {
         }
     }
 
+    pub async fn clear_all_cache_async(&self) -> Result<(), String> {
+        if let Some(pm) = &self.provider_manager {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            pm.db_tx
+                .send(crate::db::DbRequest::ClearRecommendationCache { resp: tx })
+                .map_err(|e| e.to_string())?;
+            return rx.await.map_err(|e| e.to_string())?;
+        }
+        let db_path = self.db_path.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = rusqlite::Connection::open(db_path).map_err(|e| e.to_string())?;
+            crate::db::queries::purge_data(
+                &conn,
+                &[crate::db::queries::DataCategory::RecommendationAndFeedCache],
+            )
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
     pub fn clear_all_cache(&self) {
         if let Some(pm) = &self.provider_manager {
             let (tx, rx) = tokio::sync::oneshot::channel();

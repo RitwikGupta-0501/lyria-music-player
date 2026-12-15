@@ -512,7 +512,10 @@ pub fn start_db_thread(mut conn: Connection, rx: Receiver<DbRequest>) -> std::th
                     let _ = resp.send(res);
                 }
                 DbRequest::ClearRecommendationCache { resp } => {
-                    let res = conn.execute("DELETE FROM recommendation_cache;", []).map_err(|e| e.to_string()).map(|_| ());
+                    let res = queries::purge_data(
+                        &conn,
+                        &[queries::DataCategory::RecommendationAndFeedCache],
+                    );
                     let _ = resp.send(res);
                 }
                 DbRequest::RecordProviderSuccess { provider_id, resp } => {

@@ -1393,19 +1393,30 @@ pub async fn remove_track_by_path(state: &AppState, path: String) -> Result<(), 
     rx.await.map_err(|e| e.to_string())?
 }
 
+fn recreate_clean_dir(dir: &std::path::Path) -> Result<(), String> {
+    if dir.exists() {
+        std::fs::remove_dir_all(dir)
+            .map_err(|e| format!("Failed to remove directory '{}': {e}", dir.display()))?;
+    }
+    std::fs::create_dir_all(dir)
+        .map_err(|e| format!("Failed to recreate directory '{}': {e}", dir.display()))
+}
+
 pub async fn purge_data(state: &AppState, categories: Vec<db::queries::DataCategory>) -> Result<(), String> {
     let app_data_dir = get_lyria_data_dir()?;
 
     if categories.contains(&db::queries::DataCategory::ArtworkCache) {
-        let artwork_dir = app_data_dir.join("artwork");
-        let _ = std::fs::remove_dir_all(&artwork_dir);
-        let _ = std::fs::create_dir_all(&artwork_dir);
+        recreate_clean_dir(&app_data_dir.join("artwork"))?;
     }
 
     if categories.contains(&db::queries::DataCategory::Extensions) {
-        let extensions_dir = app_data_dir.join("extensions");
-        let _ = std::fs::remove_dir_all(&extensions_dir);
-        let _ = std::fs::create_dir_all(&extensions_dir);
+        state.provider_manager.clear_all_plugin_cache();
+        recreate_clean_dir(&app_data_dir.join("extensions"))?;
+        state.provider_manager.sync_registry(Vec::new());
+    }
+
+    if categories.contains(&db::queries::DataCategory::RecommendationAndFeedCache) {
+        state.provider_manager.clear_all_plugin_cache();
     }
 
     if categories.contains(&db::queries::DataCategory::Queue) {
@@ -1413,6 +1424,10 @@ pub async fn purge_data(state: &AppState, categories: Vec<db::queries::DataCateg
         if let Ok(mut q) = state.queue.lock() {
             let _ = q.clear();
         }
+    }
+
+    if categories.contains(&db::queries::DataCategory::Settings) {
+        feature_flags::FEATURE_FLAGS.reset_defaults();
     }
 
     let (tx, rx) = oneshot::channel();
@@ -1425,9 +1440,12 @@ pub async fn purge_data(state: &AppState, categories: Vec<db::queries::DataCateg
 pub async fn factory_reset(state: &AppState) -> Result<(), String> {
     purge_data(state, vec![
             db::queries::DataCategory::LocalLibrary,
+            db::queries::DataCategory::LikedSongs,
+            db::queries::DataCategory::Playlists,
             db::queries::DataCategory::PlaybackHistory,
-            db::queries::DataCategory::PlaylistsAndLikes,
+            db::queries::DataCategory::ArtistMetadata,
             db::queries::DataCategory::ArtworkCache,
+            db::queries::DataCategory::RecommendationAndFeedCache,
             db::queries::DataCategory::Extensions,
             db::queries::DataCategory::Settings,
             db::queries::DataCategory::Queue,
@@ -1634,7 +1652,7 @@ pub fn open_in_file_explorer(path: String) -> Result<(), String> {
 }
 
 pub async fn clear_recommendations_cache(state: &AppState) -> Result<(), String> {
-    state.recommendation_compiler.clear_all_cache();
+    state.recommendation_compiler.clear_all_cache_async().await?;
     state.provider_manager.clear_all_plugin_cache();
     tracing::info!("Cleared recommendation cache and reloaded providers");
     Ok(())
@@ -1822,6 +1840,116 @@ mod tests {
         assert!(is_supported_audio_extension("ogg"));
         assert!(!is_supported_audio_extension("txt"));
         assert!(!is_supported_audio_extension("exe"));
+    }
+
+    #[tokio::test]
+    async fn test_clear_recommendations_cache_preserves_history_and_likes() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let db_path = temp_dir.path().join("test.db");
+        let conn = db::schema::init_db(&db_path).unwrap();
+        conn.execute(
+            "INSERT INTO playback_events (canonical_key, provider_id, source_id, duration_ms, played_at)
+             VALUES ('artist::song', 'local', 't1', 1000, datetime('now'))",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO song_telemetry (canonical_key, title, artist, play_count, liked, last_provider_id, last_source_id)
+             VALUES ('artist::song', 'Song', 'Artist', 2, 1, 'local', 't1')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO recommendation_cache (seed_canonical_key, provider_id, shelf_type, payload_json)
+             VALUES ('seed', 'yt', 'radio', '{}')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO feed_cache (provider_id, module_id, payload_json, fetched_at, ttl_seconds)
+             VALUES ('yt', 'charts_top', '{}', 1, 86400)",
+            [],
+        )
+        .unwrap();
+
+        let (db_tx, db_rx) = mpsc::channel();
+        let db_thread_handle = db::start_db_thread(conn, db_rx);
+        let (audio_tx, _audio_rx) = mpsc::channel();
+        let shared_audio = Arc::new(audio::SharedAudioState::new());
+        let sandbox_client = Arc::new(sandbox::SandboxClient::default());
+        let reqwest_client = reqwest::Client::new();
+        let provider_manager = Arc::new(ProviderManager::new(
+            (*sandbox_client).clone(),
+            reqwest_client.clone(),
+            db_tx.clone(),
+        ));
+        let lyrics_manager = Arc::new(lyrics::LyricsManager::new(
+            provider_manager.clone(),
+            db_tx.clone(),
+        ));
+        let recommendation_compiler = Arc::new(
+            providers::recommendations::RecommendationCompiler::new(
+                provider_manager.clone(),
+                db_path.clone(),
+            ),
+        );
+        let download_resolver = Arc::new(download::DownloadResolver::new(Arc::new(
+            download::CircuitBreaker::default(),
+        )));
+        let download_manager = Arc::new(download::DownloadManager::new(
+            None,
+            reqwest_client.clone(),
+            db_tx.clone(),
+            provider_manager.clone(),
+            download_resolver.clone(),
+            1,
+        ));
+        let (playback_event_tx, playback_event_rx) = crossbeam_channel::unbounded();
+
+        let state = AppState {
+            tokio_handle: tokio::runtime::Handle::current(),
+            audio_tx: Arc::new(std::sync::Mutex::new(audio_tx)),
+            db_tx: db_tx.clone(),
+            provider_manager,
+            recommendation_compiler,
+            in_flight_recommendation_cancel: Arc::new(std::sync::Mutex::new(None)),
+            audio_thread: Arc::new(std::sync::Mutex::new(None)),
+            db_thread: Arc::new(std::sync::Mutex::new(Some(db_thread_handle))),
+            queue: Arc::new(std::sync::Mutex::new(queue::QueueState::new())),
+            reqwest_client,
+            sandbox_client,
+            download_resolver,
+            download_manager,
+            lyrics_manager,
+            shared_audio,
+            playback_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            pending_stop_acks: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            resolving_track_id: Arc::new(std::sync::Mutex::new(None)),
+            playback_event_tx,
+            playback_event_rx,
+            ui_wake_callback: Arc::new(std::sync::Mutex::new(None)),
+        };
+
+        clear_recommendations_cache(&state).await.unwrap();
+
+        let read_conn = rusqlite::Connection::open(&db_path).unwrap();
+        assert_eq!(
+            read_conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM recommendation_cache", [], |r| r.get(0)).unwrap(),
+            0
+        );
+        assert_eq!(
+            read_conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM feed_cache", [], |r| r.get(0)).unwrap(),
+            0
+        );
+        assert_eq!(
+            read_conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM playback_events", [], |r| r.get(0)).unwrap(),
+            1
+        );
+        assert_eq!(
+            read_conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM song_telemetry WHERE liked = 1", [], |r| r.get(0)).unwrap(),
+            1
+        );
+        state.shutdown();
     }
 }
 
