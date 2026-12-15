@@ -41,6 +41,10 @@ pub fn render_thematic_shelf(
     let gap = 16.0_f32;
 
     let albums: Vec<AlbumItem> = explore_state.trending_albums.clone();
+    if albums.is_empty() {
+        return;
+    }
+    let fallback_provider = explore_state.fallback_provider().to_string();
 
     ScrollArea::horizontal()
         .id_salt("trending_albums_horizontal_shelf")
@@ -50,17 +54,28 @@ pub fn render_thematic_shelf(
                 ui.spacing_mut().item_spacing = vec2(gap, 0.0);
                 for album in albums.iter() {
                     ui.allocate_ui(vec2(card_w, card_h), |ui| {
-                        render_shelf_album_card(ui, state, album, icons, image_cache, card_w, card_h);
+                        render_shelf_album_card(
+                            ui,
+                            state,
+                            album,
+                            &fallback_provider,
+                            icons,
+                            image_cache,
+                            card_w,
+                            card_h,
+                        );
                     });
                 }
             });
         });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_shelf_album_card(
     ui: &mut Ui,
     state: &AppState,
     album: &AlbumItem,
+    fallback_provider: &str,
     icons: &ExploreIcons,
     image_cache: &mut RemoteImageCache,
     width: f32,
@@ -158,6 +173,6 @@ fn render_shelf_album_card(
     ui.painter().galley(pos2(card_rect.left() + pad + 2.0, meta_y + 18.0), artist_galley, TEXT_MUTED);
 
     if resp.clicked() {
-        play_album_item_helper(state, album, "youtube-wasm");
+        play_album_item_helper(state, album, fallback_provider);
     }
 }

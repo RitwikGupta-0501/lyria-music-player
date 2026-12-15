@@ -6,6 +6,7 @@ pub mod search_bar;
 pub mod search_feed;
 pub mod spotlight;
 pub mod state;
+pub mod thematic_shelf;
 
 use egui::{ScrollArea, Ui};
 use lyria_core::providers::SearchItem;
@@ -23,8 +24,8 @@ use self::search_feed::render_search_results_feed;
 use self::spotlight::render_spotlight_carousel;
 use self::state::SearchResultsFeedData;
 use self::thematic_shelf::render_thematic_shelf;
-
-pub mod thematic_shelf;
+use crate::ui::components::{ghost_button, render_spinner, EmptyState, ErrorState};
+use crate::ui::theme::{ACCENT_AMBER, TEXT_MUTED};
 
 #[allow(clippy::too_many_arguments)]
 pub fn render_explore_view(
@@ -34,25 +35,19 @@ pub fn render_explore_view(
     icons: &ExploreIcons,
     image_cache: &mut RemoteImageCache,
 ) {
-    // ── 1. Debounce and Asynchronous Search Dispatch ──
-    handle_search_dispatch(state, explore_state);
+    // ── 1. Poll all in-flight Explore async tasks (feed, charts, category hub, search) ──
+    explore_state.poll(ui.ctx());
 
-    // ── 2. Poll Pending Search Task ──
-    if let Some(mut rx) = explore_state.pending_search_rx.take() {
-        match rx.try_recv() {
-            Ok(data) => {
-                explore_state.search_results = Some(data);
-                explore_state.is_searching = false;
-            }
-            Err(oneshot::error::TryRecvError::Empty) => {
-                // Task is still running in background
-                explore_state.pending_search_rx = Some(rx);
-            }
-            Err(oneshot::error::TryRecvError::Closed) => {
-                explore_state.is_searching = false;
-            }
-        }
+    // Lazy initial fetch on first Explore view render (if not already started eagerly)
+    if !explore_state.is_initialized
+        && !explore_state.is_loading
+        && explore_state.feed_error.is_none()
+    {
+        explore_state.refresh_feed(state, false);
     }
+
+    // ── 2. Debounce and Asynchronous Search Dispatch ──
+    handle_search_dispatch(state, explore_state);
 
     // ── 3. Main Scrollable Canvas ──
     ScrollArea::vertical()
@@ -65,7 +60,7 @@ pub fn render_explore_view(
             render_discovery_search_bar(ui, state, explore_state, icons, image_cache);
             ui.add_space(24.0);
 
-            // B. Canvas View Branching (Matching SvelteKit ExploreView.svelte 1:1)
+            // B. Canvas View Branching
             let query = explore_state.search_query.trim();
             if !query.is_empty() {
                 // View 1: Search Results Feed
@@ -75,25 +70,102 @@ pub fn render_explore_view(
                 render_category_hub_view(ui, state, explore_state, icons, image_cache);
             } else {
                 // View 3: Curated Explore Canvas
-                // 1. Editorial Spotlight Hero Carousel
-                render_spotlight_carousel(ui, state, explore_state, icons, image_cache);
-                ui.add_space(28.0);
-
-                // 2. Discovery Split: Top Charts Ledger (58%) & New Release Radar (42%)
-                render_charts_and_radar(ui, state, explore_state, icons, image_cache);
-                ui.add_space(28.0);
-
-                // 3. Mood & Genre Matrix (4-column grid with theme accent strips)
-                render_category_grid(ui, explore_state, icons);
-                ui.add_space(28.0);
-
-                // 4. Thematic Collections: Trending Albums Shelf
-                render_thematic_shelf(ui, state, explore_state, icons, image_cache);
+                render_curated_explore_canvas(ui, state, explore_state, icons, image_cache);
             }
 
             // Floating Player Bar bottom clearance (160px so all content scrolls cleanly past it)
             ui.add_space(160.0);
         });
+}
+
+fn render_curated_explore_canvas(
+    ui: &mut Ui,
+    state: &AppState,
+    explore_state: &mut ExploreState,
+    icons: &ExploreIcons,
+    image_cache: &mut RemoteImageCache,
+) {
+    let canvas_empty = explore_state.is_canvas_empty();
+
+    if explore_state.is_loading && canvas_empty {
+        ui.vertical_centered(|ui| {
+            ui.add_space(80.0);
+            render_spinner(ui, 28.0, ACCENT_AMBER);
+            ui.add_space(12.0);
+            ui.label(
+                egui::RichText::new("Loading Explore feed...")
+                    .size(14.0)
+                    .color(TEXT_MUTED),
+            );
+            ui.add_space(80.0);
+        });
+        return;
+    }
+
+    if canvas_empty {
+        if let Some(err) = explore_state.feed_error.clone() {
+            if ErrorState::render_large(ui, "Failed to load Explore", &err, Some("Retry")) {
+                explore_state.refresh_feed(state, true);
+            }
+            return;
+        }
+
+        if explore_state.is_initialized {
+            EmptyState::render_large(
+                ui,
+                Some(icons.disc),
+                "No Explore content available",
+                "Enable an Explore-capable extension in Extensions to discover charts, releases, and categories.",
+            );
+            ui.vertical_centered(|ui| {
+                if ghost_button(
+                    ui,
+                    Some(icons.refresh),
+                    "Refresh",
+                    explore_state.is_loading,
+                    false,
+                )
+                .clicked()
+                {
+                    explore_state.refresh_feed(state, true);
+                }
+            });
+            return;
+        }
+    }
+
+    if let Some(err) = explore_state.feed_error.clone() {
+        if ErrorState::render(
+            ui,
+            "Some Explore modules failed to load",
+            &err,
+            Some("Retry"),
+        ) {
+            explore_state.refresh_feed(state, true);
+        }
+        ui.add_space(16.0);
+    }
+
+    // 1. Editorial Spotlight Hero Carousel
+    if !explore_state.spotlights.is_empty() {
+        render_spotlight_carousel(ui, state, explore_state, icons, image_cache);
+        ui.add_space(28.0);
+    }
+
+    // 2. Discovery Split: Top Charts Ledger (58%) & New Release Radar (42%)
+    render_charts_and_radar(ui, state, explore_state, icons, image_cache);
+    ui.add_space(28.0);
+
+    // 3. Mood & Genre Matrix (4-column grid with theme accent strips)
+    if !explore_state.category_grid.is_empty() {
+        render_category_grid(ui, state, explore_state, icons);
+        ui.add_space(28.0);
+    }
+
+    // 4. Thematic Collections: Trending Albums Shelf
+    if !explore_state.trending_albums.is_empty() {
+        render_thematic_shelf(ui, state, explore_state, icons, image_cache);
+    }
 }
 
 fn handle_search_dispatch(state: &AppState, explore_state: &mut ExploreState) {
@@ -104,86 +176,126 @@ fn handle_search_dispatch(state: &AppState, explore_state: &mut ExploreState) {
 
             if query != explore_state.last_searched_query {
                 explore_state.last_searched_query = query.clone();
+                explore_state.search_error = None;
 
                 if query.is_empty() {
+                    explore_state.search_generation = explore_state.search_generation.wrapping_add(1);
                     explore_state.search_results = None;
                     explore_state.is_searching = false;
                 } else {
+                    explore_state.search_generation = explore_state.search_generation.wrapping_add(1);
+                    let gen = explore_state.search_generation;
                     explore_state.is_searching = true;
                     let (tx, rx) = oneshot::channel();
                     explore_state.pending_search_rx = Some(rx);
 
                     let state_clone = state.clone();
-                    let query_clone = query.clone();
+                    let query_clone = query;
                     let active_sources = explore_state.active_sources.clone();
+                    let preferred_provider = explore_state.primary_explore_provider.clone();
 
-                    if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                        handle.spawn(async move {
-                            let mut feed = SearchResultsFeedData::default();
+                    state.tokio_handle.spawn(async move {
+                        let mut feed = SearchResultsFeedData::default();
+                        let mut errors = Vec::new();
 
-                            // 1. Remote Provider Search (YouTube Music)
-                            if active_sources.contains("youtube-wasm") {
-                                if let Ok(categorized) = lyria_core::search_provider_categorized(
+                        // 1. Remote Provider Search
+                        let remote_provider = state_clone
+                            .provider_manager
+                            .resolve_explore_provider_id(preferred_provider.as_deref())
+                            .or_else(|| {
+                                active_sources
+                                    .iter()
+                                    .find(|s| s.as_str() != "local")
+                                    .cloned()
+                            });
+
+                        if active_sources.iter().any(|s| s != "local") {
+                            if let Some(p_id) = remote_provider {
+                                match lyria_core::search_provider_categorized(
                                     &state_clone,
-                                    "youtube-wasm".to_string(),
+                                    p_id.clone(),
                                     query_clone.clone(),
                                     None,
-                                ).await {
-                                    for section in categorized.sections {
-                                        match section.category.as_str() {
-                                            "Top Result" => {
-                                                for item in section.items {
-                                                    if let SearchItem::TopResult(top) = item {
-                                                        if feed.top_result.is_none() {
-                                                            feed.top_result = Some(top);
+                                )
+                                .await
+                                {
+                                    Ok(categorized) => {
+                                        for section in categorized.sections {
+                                            match section.category.as_str() {
+                                                "Top Result" => {
+                                                    for item in section.items {
+                                                        if let SearchItem::TopResult(mut top) = item {
+                                                            if top.provider_id.is_none() {
+                                                                top.provider_id = Some(p_id.clone());
+                                                            }
+                                                            if feed.top_result.is_none() {
+                                                                feed.top_result = Some(top);
+                                                            }
                                                         }
                                                     }
                                                 }
-                                            }
-                                            "Songs" => {
-                                                for item in section.items {
-                                                    if let SearchItem::Track(t) = item {
-                                                        feed.songs.push(t);
+                                                "Songs" => {
+                                                    for item in section.items {
+                                                        if let SearchItem::Track(mut t) = item {
+                                                            if t.provider_id.is_none() {
+                                                                t.provider_id = Some(p_id.clone());
+                                                            }
+                                                            feed.songs.push(t);
+                                                        }
                                                     }
                                                 }
-                                            }
-                                            "Albums" => {
-                                                for item in section.items {
-                                                    if let SearchItem::Album(a) = item {
-                                                        feed.albums.push(a);
+                                                "Albums" => {
+                                                    for item in section.items {
+                                                        if let SearchItem::Album(mut a) = item {
+                                                            if a.provider_id.is_none() {
+                                                                a.provider_id = Some(p_id.clone());
+                                                            }
+                                                            feed.albums.push(a);
+                                                        }
                                                     }
                                                 }
-                                            }
-                                            "Artists" => {
-                                                for item in section.items {
-                                                    if let SearchItem::Artist(art) = item {
-                                                        feed.artists.push(art);
+                                                "Artists" => {
+                                                    for item in section.items {
+                                                        if let SearchItem::Artist(art) = item {
+                                                            feed.artists.push(art);
+                                                        }
                                                     }
                                                 }
-                                            }
-                                            "Playlists" => {
-                                                for item in section.items {
-                                                    if let SearchItem::Playlist(pl) = item {
-                                                        feed.playlists.push(pl);
+                                                "Playlists" => {
+                                                    for item in section.items {
+                                                        if let SearchItem::Playlist(mut pl) = item {
+                                                            if pl.provider_id.is_none() {
+                                                                pl.provider_id = Some(p_id.clone());
+                                                            }
+                                                            feed.playlists.push(pl);
+                                                        }
                                                     }
                                                 }
+                                                _ => {}
                                             }
-                                            _ => {}
                                         }
                                     }
+                                    Err(err) => errors.push(err),
                                 }
                             }
+                        }
 
-                            // 2. Local SQLite Library Search
-                            if active_sources.contains("local") {
-                                if let Ok(locals) = lyria_core::search_library(&state_clone, query_clone, 15).await {
-                                    feed.local_tracks = locals;
-                                }
+                        // 2. Local SQLite Library Search
+                        if active_sources.contains("local") {
+                            match lyria_core::search_library(&state_clone, query_clone, 15).await {
+                                Ok(locals) => feed.local_tracks = locals,
+                                Err(err) => errors.push(err),
                             }
+                        }
 
-                            let _ = tx.send(feed);
-                        });
-                    }
+                        let res = if feed.is_empty() && !errors.is_empty() {
+                            Err(errors.join("; "))
+                        } else {
+                            Ok(feed)
+                        };
+                        let _ = tx.send((gen, res));
+                        state_clone.wake_ui();
+                    });
                 }
             }
         }

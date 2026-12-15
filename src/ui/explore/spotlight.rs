@@ -189,7 +189,11 @@ pub fn render_spotlight_carousel(
         let spot_title = spot.title.clone();
         let spot_artist = spot.artist.clone();
         let spot_art = spot.cover_art_url.clone();
-        let p_id = "youtube-wasm".to_string();
+        let p_id = spot
+            .provider_id
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| explore_state.fallback_provider().to_string());
 
         let queue_track = QueueTrack {
             instance_id: uuid::Uuid::new_v4().to_string(),

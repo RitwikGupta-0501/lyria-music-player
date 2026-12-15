@@ -223,8 +223,21 @@ impl eframe::App for LyriaApp {
             }
         }
 
-        // Poll downloads async events & telemetry
+        // Poll downloads & settings async events & telemetry
         self.downloads_state.poll(&self.state, &ctx);
+        self.settings_state.poll_pending();
+
+        if self.settings_state.loaded
+            && !self.explore_state.is_initialized
+            && !self.explore_state.is_loading
+            && self.explore_state.feed_error.is_none()
+            && self.settings_state.get_bool_setting("explore_eager_load", false)
+        {
+            self.explore_state.refresh_feed(&self.state, false);
+        }
+        if self.explore_state.has_in_flight() {
+            self.explore_state.poll(&ctx);
+        }
 
         let active_dl_count = self.state.download_manager.active_downloads_count();
 
@@ -389,7 +402,9 @@ impl eframe::App for LyriaApp {
         } else if self.downloads_state.has_active_transfers() {
             ctx.request_repaint(); // 60 FPS smooth progress bar interpolation during active transfers
         } else if self.pending_library_rx.is_some()
+            || !self.settings_state.loaded
             || self.library_state.has_in_flight()
+            || self.explore_state.has_in_flight()
             || self.resolving_track_id.is_some()
         {
             ctx.request_repaint_after(Duration::from_millis(50)); // Repaint when async DB or stream resolution is in flight

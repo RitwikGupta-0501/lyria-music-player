@@ -1,5 +1,6 @@
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Stroke, Ui};
 use lyria_core::providers::GenreItem;
+use lyria_core::AppState;
 
 use super::state::{ExploreIcons, ExploreState};
 use crate::ui::player_bar::paint_icon;
@@ -7,6 +8,7 @@ use crate::ui::theme::{ACCENT_AMBER, TEXT_PRIMARY};
 
 pub fn render_category_grid(
     ui: &mut Ui,
+    state: &AppState,
     explore_state: &mut ExploreState,
     icons: &ExploreIcons,
 ) {
@@ -110,8 +112,7 @@ pub fn render_category_grid(
             for (idx, cat) in categories.iter().enumerate() {
                 ui.allocate_ui(vec2(tile_w, tile_h), |ui| {
                     if render_category_tile(ui, cat, tile_w, tile_h) {
-                        explore_state.active_category = Some(cat.clone());
-                        explore_state.is_category_loading = true;
+                        explore_state.open_category(state, cat.clone(), false);
                     }
                 });
                 if (idx + 1) % num_cols == 0 {

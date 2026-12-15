@@ -119,7 +119,7 @@ impl SettingsViewState {
         self.set_setting(state, key, val_str);
     }
 
-    fn poll_pending(&mut self) {
+    pub fn poll_pending(&mut self) {
         if let Some(mut rx) = self.pending_load_rx.take() {
             match rx.try_recv() {
                 Ok(Ok(settings)) => {
@@ -398,6 +398,17 @@ impl SettingsViewState {
             |ui| custom_select(ui, "artist_ceiling_select", &mut selected_ceiling, &ceiling_options, 195.0),
         ).changed() {
             self.set_setting(state, "discovery_artist_diversity_ceiling", &selected_ceiling);
+        }
+
+        // Preload Explore Feed on Startup
+        let mut explore_eager = self.get_bool_setting("explore_eager_load", false);
+        if setting_row(
+            ui,
+            "Preload Explore Feed on Startup",
+            "Fetch Explore charts, releases, and categories in the background at startup instead of waiting until you open the Explore tab.",
+            |ui| toggle_switch(ui, &mut explore_eager),
+        ).changed() {
+            self.set_bool_setting(state, "explore_eager_load", explore_eager);
         }
 
         // Default Streaming / Fallback Provider
@@ -1566,6 +1577,7 @@ pub mod tests {
 
         assert!(!state.get_bool_setting("autoplay", true));
         assert!(state.get_bool_setting("remote_streaming_fallback", true)); // default fallback
+        assert!(!state.get_bool_setting("explore_eager_load", false)); // lazy by default
         assert_eq!(state.get_setting("track_click_behavior", "interrupt"), "append");
         assert_eq!(state.get_setting("discovery_artist_diversity_ceiling", "3"), "3");
     }

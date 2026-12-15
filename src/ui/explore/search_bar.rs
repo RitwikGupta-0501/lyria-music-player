@@ -65,10 +65,12 @@ pub fn render_discovery_search_bar(
     if ui.input(|i| i.key_pressed(Key::Escape)) {
         if has_query {
             explore_state.search_query.clear();
+            explore_state.last_searched_query.clear();
             explore_state.search_results = None;
+            explore_state.search_error = None;
             explore_state.is_searching = false;
         } else if explore_state.active_category.is_some() {
-            explore_state.active_category = None;
+            explore_state.close_category();
         }
     }
 
@@ -95,19 +97,13 @@ pub fn render_discovery_search_bar(
 
     if refresh_resp.clicked() {
         if has_query {
-            explore_state.search_debounce = Some(std::time::Instant::now() - std::time::Duration::from_millis(500));
+            explore_state.last_searched_query.clear();
+            explore_state.search_debounce =
+                Some(std::time::Instant::now() - std::time::Duration::from_millis(500));
+        } else if let Some(cat) = explore_state.active_category.clone() {
+            explore_state.open_category(state, cat, true);
         } else {
-            // Re-fetch explore feed
-            explore_state.is_loading = true;
-            let (tx, rx) = tokio::sync::oneshot::channel();
-            let state_clone = state.clone();
-            if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                handle.spawn(async move {
-                    let res = lyria_core::get_explore_feed(&state_clone).await;
-                    let _ = tx.send(res);
-                });
-            }
-            drop(rx); // Pending result handled by coordinator
+            explore_state.refresh_feed(state, true);
         }
     }
     right_cursor_x -= 30.0;
@@ -127,7 +123,9 @@ pub fn render_discovery_search_bar(
 
         if clear_resp.clicked() {
             explore_state.search_query.clear();
+            explore_state.last_searched_query.clear();
             explore_state.search_results = None;
+            explore_state.search_error = None;
             explore_state.is_searching = false;
         }
     }

@@ -1,13 +1,14 @@
 use std::collections::HashSet;
 use std::time::Instant;
 use egui::Context;
+use lyria_core::providers::{
+    AggregatedModule, AlbumItem, ArtistItem, CategoryShelf, EditorialSpotlight, GenreItem,
+    ModuleData, ModuleItem, PlaylistItem, TopResultItem, TrackResult,
+};
 use lyria_core::queue::{QueueTrack, TrackSourceInfo};
 use lyria_core::AppState;
 use lyria_core::LocalTrack;
-use lyria_core::providers::{
-    AlbumItem, ArtistItem, CategoryShelf, EditorialSpotlight, GenreItem, PlaylistItem, TopResultItem,
-    TrackResult,
-};
+use tokio::sync::oneshot;
 
 // ── Explore Vector Icons ──
 
@@ -106,7 +107,7 @@ impl SearchFilter {
     }
 }
 
-// ── Search Result Structure ──
+// ── Search & Async Payloads ──
 
 #[derive(Debug, Clone, Default)]
 pub struct SearchResultsFeedData {
@@ -138,10 +139,48 @@ impl SearchResultsFeedData {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExploreFeedPayload {
+    pub primary_provider_id: Option<String>,
+    pub spotlights: Vec<EditorialSpotlight>,
+    pub global_charts: Vec<TrackResult>,
+    pub new_releases: Vec<AlbumItem>,
+    pub category_grid: Vec<GenreItem>,
+    pub trending_albums: Vec<AlbumItem>,
+    pub partial_error: Option<String>,
+}
+
+impl ExploreFeedPayload {
+    pub fn is_empty(&self) -> bool {
+        self.spotlights.is_empty()
+            && self.global_charts.is_empty()
+            && self.new_releases.is_empty()
+            && self.category_grid.is_empty()
+            && self.trending_albums.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CategoryHubPayload {
+    pub shelves: Vec<CategoryShelf>,
+    pub playlists: Vec<PlaylistItem>,
+    pub tracks: Vec<TrackResult>,
+    pub albums: Vec<AlbumItem>,
+}
+
+type SearchFetchReceiver = oneshot::Receiver<(u64, Result<SearchResultsFeedData, String>)>;
+type ChartFetchReceiver = oneshot::Receiver<(ChartTab, u64, Result<Vec<TrackResult>, String>)>;
+type CategoryFetchReceiver = oneshot::Receiver<(u64, Result<CategoryHubPayload, String>)>;
+type FeedFetchReceiver = oneshot::Receiver<(u64, Result<ExploreFeedPayload, String>)>;
+
 // ── Playback Dispatch Helpers ──
 
 pub fn play_track_result_helper(state: &AppState, track: &TrackResult, default_provider: &str) {
-    let p_id = track.provider_id.clone().unwrap_or_else(|| default_provider.to_string());
+    let p_id = track
+        .provider_id
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| default_provider.to_string());
     let queue_track = QueueTrack {
         instance_id: uuid::Uuid::new_v4().to_string(),
         title: track.title.clone(),
@@ -159,11 +198,15 @@ pub fn play_track_result_helper(state: &AppState, track: &TrackResult, default_p
     if let Ok(mut q) = state.queue.lock() {
         let _ = q.set_queue(vec![queue_track.clone()], 0);
     }
-    lyria_core::playback::play_queue_track(state, &queue_track);
+    crate::ui::player_bar::play_queue_track(state, &queue_track);
 }
 
 pub fn play_album_item_helper(state: &AppState, album: &AlbumItem, default_provider: &str) {
-    let p_id = default_provider.to_string();
+    let p_id = album
+        .provider_id
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| default_provider.to_string());
     let queue_track = QueueTrack {
         instance_id: uuid::Uuid::new_v4().to_string(),
         title: album.title.clone(),
@@ -199,12 +242,11 @@ pub fn play_local_track_helper(state: &AppState, track: &LocalTrack) {
     if let Ok(mut q) = state.queue.lock() {
         let _ = q.set_queue(vec![queue_track.clone()], 0);
     }
-    lyria_core::playback::play_queue_track(state, &queue_track);
+    crate::ui::player_bar::play_queue_track(state, &queue_track);
 }
 
 // ── Main Explore Tab State ──
 
-#[allow(dead_code)]
 pub struct ExploreState {
     // Search
     pub search_query: String,
@@ -215,7 +257,9 @@ pub struct ExploreState {
     pub active_sources: HashSet<String>,
     pub is_source_menu_open: bool,
     pub search_results: Option<SearchResultsFeedData>,
-    pub pending_search_rx: Option<tokio::sync::oneshot::Receiver<SearchResultsFeedData>>,
+    pub search_error: Option<String>,
+    pub pending_search_rx: Option<SearchFetchReceiver>,
+    pub search_generation: u64,
 
     // Spotlight Carousel
     pub spotlights: Vec<EditorialSpotlight>,
@@ -228,6 +272,10 @@ pub struct ExploreState {
     pub global_charts: Vec<TrackResult>,
     pub viral_charts: Vec<TrackResult>,
     pub regional_charts: Vec<TrackResult>,
+    pub is_chart_loading: bool,
+    pub chart_error: Option<String>,
+    pending_chart_rx: Option<ChartFetchReceiver>,
+    chart_generation: u64,
 
     // New Releases
     pub new_releases: Vec<AlbumItem>,
@@ -243,12 +291,21 @@ pub struct ExploreState {
     // Category Hub View
     pub active_category: Option<GenreItem>,
     pub category_shelves: Vec<CategoryShelf>,
+    pub category_playlists: Vec<PlaylistItem>,
     pub category_tracks: Vec<TrackResult>,
     pub category_albums: Vec<AlbumItem>,
     pub is_category_loading: bool,
+    pub category_error: Option<String>,
+    pending_category_rx: Option<CategoryFetchReceiver>,
+    category_generation: u64,
 
+    // Feed Loading & Errors
+    pub primary_explore_provider: Option<String>,
     pub is_loading: bool,
     pub is_initialized: bool,
+    pub feed_error: Option<String>,
+    pending_feed_rx: Option<FeedFetchReceiver>,
+    feed_generation: u64,
 }
 
 impl Default for ExploreState {
@@ -266,34 +323,48 @@ impl Default for ExploreState {
             active_sources,
             is_source_menu_open: false,
             search_results: None,
+            search_error: None,
             pending_search_rx: None,
+            search_generation: 0,
 
-            spotlights: default_spotlights(),
+            spotlights: Vec::new(),
             active_spotlight_idx: 0,
             last_spotlight_advance: Instant::now(),
             is_spotlight_hovered: false,
 
             chart_tab: ChartTab::Global,
-            global_charts: default_global_charts(),
-            viral_charts: default_viral_charts(),
-            regional_charts: default_regional_charts(),
+            global_charts: Vec::new(),
+            viral_charts: Vec::new(),
+            regional_charts: Vec::new(),
+            is_chart_loading: false,
+            chart_error: None,
+            pending_chart_rx: None,
+            chart_generation: 0,
 
-            new_releases: default_new_releases(),
+            new_releases: Vec::new(),
             new_releases_page: 0,
 
-            category_grid: default_category_grid(),
+            category_grid: Vec::new(),
             show_all_categories: false,
 
-            trending_albums: default_trending_albums(),
+            trending_albums: Vec::new(),
 
             active_category: None,
             category_shelves: Vec::new(),
+            category_playlists: Vec::new(),
             category_tracks: Vec::new(),
             category_albums: Vec::new(),
             is_category_loading: false,
+            category_error: None,
+            pending_category_rx: None,
+            category_generation: 0,
 
+            primary_explore_provider: None,
             is_loading: false,
             is_initialized: false,
+            feed_error: None,
+            pending_feed_rx: None,
+            feed_generation: 0,
         }
     }
 }
@@ -306,350 +377,769 @@ impl ExploreState {
             ChartTab::Regional => &self.regional_charts,
         }
     }
+
+    pub fn is_canvas_empty(&self) -> bool {
+        self.spotlights.is_empty()
+            && self.global_charts.is_empty()
+            && self.viral_charts.is_empty()
+            && self.regional_charts.is_empty()
+            && self.new_releases.is_empty()
+            && self.category_grid.is_empty()
+            && self.trending_albums.is_empty()
+    }
+
+    pub fn is_category_empty(&self) -> bool {
+        self.category_shelves.is_empty()
+            && self.category_playlists.is_empty()
+            && self.category_tracks.is_empty()
+            && self.category_albums.is_empty()
+    }
+
+    pub fn has_in_flight(&self) -> bool {
+        self.pending_feed_rx.is_some()
+            || self.pending_chart_rx.is_some()
+            || self.pending_category_rx.is_some()
+            || self.pending_search_rx.is_some()
+    }
+
+    pub fn fallback_provider(&self) -> &str {
+        self.primary_explore_provider
+            .as_deref()
+            .unwrap_or("youtube-wasm")
+    }
+
+    pub fn refresh_feed(&mut self, state: &AppState, force_refresh: bool) {
+        self.feed_generation = self.feed_generation.wrapping_add(1);
+        let gen = self.feed_generation;
+        self.is_loading = true;
+        self.feed_error = None;
+
+        let (tx, rx) = oneshot::channel();
+        self.pending_feed_rx = Some(rx);
+
+        let state_clone = state.clone();
+        state.tokio_handle.spawn(async move {
+            let result = fetch_explore_feed_payload(&state_clone, force_refresh).await;
+            let _ = tx.send((gen, result));
+            state_clone.wake_ui();
+        });
+    }
+
+    pub fn select_chart_tab(&mut self, state: &AppState, tab: ChartTab, force_refresh: bool) {
+        self.chart_tab = tab;
+        self.chart_error = None;
+
+        let (module_id, needs_fetch) = match tab {
+            ChartTab::Global => ("charts_top".to_string(), force_refresh),
+            ChartTab::Viral => (
+                "charts_viral".to_string(),
+                force_refresh || self.viral_charts.is_empty(),
+            ),
+            ChartTab::Regional => (
+                format!("charts_regional_{}", detect_region_code()),
+                force_refresh || self.regional_charts.is_empty(),
+            ),
+        };
+
+        if !needs_fetch {
+            self.is_chart_loading = false;
+            self.pending_chart_rx = None;
+            return;
+        }
+
+        let Some(provider_id) = state
+            .provider_manager
+            .resolve_explore_provider_id(self.primary_explore_provider.as_deref())
+        else {
+            self.is_chart_loading = false;
+            self.pending_chart_rx = None;
+            self.chart_error = Some("No Explore-capable provider extension is enabled.".to_string());
+            return;
+        };
+
+        self.chart_generation = self.chart_generation.wrapping_add(1);
+        let gen = self.chart_generation;
+        self.is_chart_loading = true;
+
+        let (tx, rx) = oneshot::channel();
+        self.pending_chart_rx = Some(rx);
+
+        let state_clone = state.clone();
+        state.tokio_handle.spawn(async move {
+            let res = lyria_core::fetch_provider_module(
+                &state_clone,
+                provider_id.clone(),
+                module_id,
+                Some(force_refresh),
+            )
+            .await
+            .map(|data| {
+                data.items
+                    .into_iter()
+                    .filter_map(|item| match item {
+                        ModuleItem::Track(mut t) => {
+                            if t.provider_id.as_deref().is_none_or(|s| s.trim().is_empty()) {
+                                t.provider_id = Some(provider_id.clone());
+                            }
+                            Some(t)
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            });
+            let _ = tx.send((tab, gen, res));
+            state_clone.wake_ui();
+        });
+    }
+
+    pub fn open_category(&mut self, state: &AppState, category: GenreItem, force_refresh: bool) {
+        self.category_generation = self.category_generation.wrapping_add(1);
+        let gen = self.category_generation;
+
+        self.active_category = Some(category.clone());
+        self.category_shelves.clear();
+        self.category_playlists.clear();
+        self.category_tracks.clear();
+        self.category_albums.clear();
+        self.category_error = None;
+
+        let Some(provider_id) = category
+            .provider_id
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                state
+                    .provider_manager
+                    .resolve_explore_provider_id(self.primary_explore_provider.as_deref())
+            })
+        else {
+            self.is_category_loading = false;
+            self.pending_category_rx = None;
+            self.category_error =
+                Some("No Explore-capable provider extension is enabled.".to_string());
+            return;
+        };
+
+        let module_id = category_module_id(&category);
+        self.is_category_loading = true;
+
+        let (tx, rx) = oneshot::channel();
+        self.pending_category_rx = Some(rx);
+
+        let state_clone = state.clone();
+        state.tokio_handle.spawn(async move {
+            let res = lyria_core::fetch_provider_module(
+                &state_clone,
+                provider_id.clone(),
+                module_id,
+                Some(force_refresh),
+            )
+            .await
+            .map(|data| build_category_hub_payload(&provider_id, data));
+            let _ = tx.send((gen, res));
+            state_clone.wake_ui();
+        });
+    }
+
+    pub fn close_category(&mut self) {
+        self.category_generation = self.category_generation.wrapping_add(1);
+        self.active_category = None;
+        self.category_shelves.clear();
+        self.category_playlists.clear();
+        self.category_tracks.clear();
+        self.category_albums.clear();
+        self.is_category_loading = false;
+        self.category_error = None;
+        self.pending_category_rx = None;
+    }
+
+    pub fn poll(&mut self, ctx: &Context) {
+        if let Some(mut rx) = self.pending_feed_rx.take() {
+            match rx.try_recv() {
+                Ok((gen, result)) => {
+                    if gen == self.feed_generation {
+                        self.is_loading = false;
+                        self.is_initialized = true;
+                        match result {
+                            Ok(payload) => {
+                                if payload.primary_provider_id.is_some() {
+                                    self.primary_explore_provider = payload.primary_provider_id;
+                                }
+                                self.spotlights = payload.spotlights;
+                                if self.active_spotlight_idx >= self.spotlights.len() {
+                                    self.active_spotlight_idx = 0;
+                                }
+                                self.global_charts = payload.global_charts;
+                                self.new_releases = payload.new_releases;
+                                let total_pages = self.new_releases.len().div_ceil(4);
+                                if total_pages == 0 || self.new_releases_page >= total_pages {
+                                    self.new_releases_page = 0;
+                                }
+                                self.category_grid = payload.category_grid;
+                                self.trending_albums = payload.trending_albums;
+                                self.feed_error = payload.partial_error;
+                            }
+                            Err(err) => {
+                                self.feed_error = Some(err);
+                            }
+                        }
+                        ctx.request_repaint();
+                    }
+                }
+                Err(oneshot::error::TryRecvError::Empty) => {
+                    self.pending_feed_rx = Some(rx);
+                }
+                Err(oneshot::error::TryRecvError::Closed) => {
+                    self.is_loading = false;
+                    self.is_initialized = true;
+                    self.feed_error =
+                        Some("Explore feed task terminated unexpectedly.".to_string());
+                    ctx.request_repaint();
+                }
+            }
+        }
+
+        if let Some(mut rx) = self.pending_chart_rx.take() {
+            match rx.try_recv() {
+                Ok((tab, gen, result)) => {
+                    if gen == self.chart_generation {
+                        self.is_chart_loading = false;
+                        match result {
+                            Ok(tracks) => {
+                                self.chart_error = None;
+                                match tab {
+                                    ChartTab::Global => self.global_charts = tracks,
+                                    ChartTab::Viral => self.viral_charts = tracks,
+                                    ChartTab::Regional => self.regional_charts = tracks,
+                                }
+                            }
+                            Err(err) => {
+                                self.chart_error = Some(err);
+                            }
+                        }
+                        ctx.request_repaint();
+                    }
+                }
+                Err(oneshot::error::TryRecvError::Empty) => {
+                    self.pending_chart_rx = Some(rx);
+                }
+                Err(oneshot::error::TryRecvError::Closed) => {
+                    self.is_chart_loading = false;
+                    self.chart_error = Some("Chart fetch task terminated unexpectedly.".to_string());
+                    ctx.request_repaint();
+                }
+            }
+        }
+
+        if let Some(mut rx) = self.pending_category_rx.take() {
+            match rx.try_recv() {
+                Ok((gen, result)) => {
+                    if gen == self.category_generation {
+                        self.is_category_loading = false;
+                        match result {
+                            Ok(payload) => {
+                                self.category_error = None;
+                                self.category_shelves = payload.shelves;
+                                self.category_playlists = payload.playlists;
+                                self.category_tracks = payload.tracks;
+                                self.category_albums = payload.albums;
+                            }
+                            Err(err) => {
+                                self.category_error = Some(err);
+                            }
+                        }
+                        ctx.request_repaint();
+                    }
+                }
+                Err(oneshot::error::TryRecvError::Empty) => {
+                    self.pending_category_rx = Some(rx);
+                }
+                Err(oneshot::error::TryRecvError::Closed) => {
+                    self.is_category_loading = false;
+                    self.category_error =
+                        Some("Category fetch task terminated unexpectedly.".to_string());
+                    ctx.request_repaint();
+                }
+            }
+        }
+
+        if let Some(mut rx) = self.pending_search_rx.take() {
+            match rx.try_recv() {
+                Ok((gen, result)) => {
+                    if gen == self.search_generation {
+                        self.is_searching = false;
+                        match result {
+                            Ok(data) => {
+                                self.search_error = None;
+                                self.search_results = Some(data);
+                            }
+                            Err(err) => {
+                                self.search_error = Some(err);
+                                self.search_results = None;
+                            }
+                        }
+                        ctx.request_repaint();
+                    }
+                }
+                Err(oneshot::error::TryRecvError::Empty) => {
+                    self.pending_search_rx = Some(rx);
+                }
+                Err(oneshot::error::TryRecvError::Closed) => {
+                    self.is_searching = false;
+                    self.search_error = Some("Search task terminated unexpectedly.".to_string());
+                    ctx.request_repaint();
+                }
+            }
+        }
+    }
 }
 
-// ── Default Curated Data ──
+// ── Async Feed Fetch & Payload Builders ──
 
-fn default_spotlights() -> Vec<EditorialSpotlight> {
-    vec![
-        EditorialSpotlight {
-            id: "spotlight-ram".to_string(),
-            title: "Random Access Memories".to_string(),
-            artist: "Daft Punk".to_string(),
-            cover_art_url: Some("https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=600&auto=format&fit=crop".to_string()),
-            description: Some("Grammy-winning electronic masterpiece featuring organic instrumentation and analog synthesizers.".to_string()),
-            release_year: Some("2013".to_string()),
-            track_count: Some(13),
-        },
-        EditorialSpotlight {
-            id: "spotlight-starboy".to_string(),
-            title: "Starboy".to_string(),
-            artist: "The Weeknd".to_string(),
-            cover_art_url: Some("https://images.unsplash.com/photo-1514525253161-7a46d19cd819?q=80&w=600&auto=format&fit=crop".to_string()),
-            description: Some("Chart-topping electropop and R&B with moody synths and infectious kinetic rhythms.".to_string()),
-            release_year: Some("2016".to_string()),
-            track_count: Some(18),
-        },
-        EditorialSpotlight {
-            id: "spotlight-nightcall".to_string(),
-            title: "OutRun".to_string(),
-            artist: "Kavinsky".to_string(),
-            cover_art_url: Some("https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?q=80&w=600&auto=format&fit=crop".to_string()),
-            description: Some("Pioneering synthwave and cinematic French electro featuring the iconic anthem Nightcall.".to_string()),
-            release_year: Some("2013".to_string()),
-            track_count: Some(14),
-        },
-    ]
+async fn fetch_explore_feed_payload(
+    state: &AppState,
+    force_refresh: bool,
+) -> Result<ExploreFeedPayload, String> {
+    let modules = lyria_core::get_explore_feed(state).await?;
+    if modules.is_empty() {
+        return Ok(ExploreFeedPayload::default());
+    }
+
+    let mut join_set = tokio::task::JoinSet::new();
+    for (idx, agg) in modules.into_iter().enumerate() {
+        let state_clone = state.clone();
+        join_set.spawn(async move {
+            let res = lyria_core::fetch_provider_module(
+                &state_clone,
+                agg.provider_id.clone(),
+                agg.module.id.clone(),
+                Some(force_refresh),
+            )
+            .await;
+            (idx, agg, res)
+        });
+    }
+
+    let mut collected = Vec::new();
+    while let Some(joined) = join_set.join_next().await {
+        match joined {
+            Ok(tuple) => collected.push(tuple),
+            Err(join_err) => {
+                tracing::warn!("Explore module task panicked: {}", join_err);
+            }
+        }
+    }
+    collected.sort_by_key(|(idx, _, _)| *idx);
+
+    let ordered: Vec<(AggregatedModule, Result<ModuleData, String>)> = collected
+        .into_iter()
+        .map(|(_, agg, res)| (agg, res))
+        .collect();
+    build_explore_feed_payload(ordered)
 }
 
-fn default_global_charts() -> Vec<TrackResult> {
-    vec![
-        TrackResult {
-            id: "dQw4w9WgXcQ".to_string(),
-            title: "Starboy".to_string(),
-            artist: "The Weeknd ft. Daft Punk".to_string(),
-            album: Some("Starboy".to_string()),
-            cover_art_url: Some("https://images.unsplash.com/photo-1514525253161-7a46d19cd819?q=80&w=400&auto=format&fit=crop".to_string()),
-            stream_url: None,
-            quality_hint: Some("lossless".to_string()),
-            duration_ms: Some(230_000),
-            isrc: None,
-            plays: Some("2.8B".to_string()),
-            provider_id: Some("youtube-wasm".to_string()),
-        },
-        TrackResult {
-            id: "4NRXx6U8ABQ".to_string(),
-            title: "Nightcall".to_string(),
-            artist: "Kavinsky".to_string(),
-            album: Some("OutRun".to_string()),
-            cover_art_url: Some("https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=400&auto=format&fit=crop".to_string()),
-            stream_url: None,
-            quality_hint: Some("hi-res".to_string()),
-            duration_ms: Some(259_000),
-            isrc: None,
-            plays: Some("840M".to_string()),
-            provider_id: Some("youtube-wasm".to_string()),
-        },
-        TrackResult {
-            id: "dX3k_QDnzHE".to_string(),
-            title: "Midnight City".to_string(),
-            artist: "M83".to_string(),
-            album: Some("Hurry Up, We're Dreaming".to_string()),
-            cover_art_url: Some("https://images.unsplash.com/photo-1518709268805-4e9042af9f23?q=80&w=400&auto=format&fit=crop".to_string()),
-            stream_url: None,
-            quality_hint: Some("lossless".to_string()),
-            duration_ms: Some(243_000),
-            isrc: None,
-            plays: Some("1.2B".to_string()),
-            provider_id: Some("youtube-wasm".to_string()),
-        },
-        TrackResult {
-            id: "a5uQMwRMHcs".to_string(),
-            title: "Instant Crush".to_string(),
-            artist: "Daft Punk ft. Julian Casablancas".to_string(),
-            album: Some("Random Access Memories".to_string()),
-            cover_art_url: Some("https://images.unsplash.com/photo-1598488035139-bdbb2231ce04?q=80&w=400&auto=format&fit=crop".to_string()),
-            stream_url: None,
-            quality_hint: Some("lossless".to_string()),
-            duration_ms: Some(337_000),
-            isrc: None,
-            plays: Some("680M".to_string()),
-            provider_id: Some("youtube-wasm".to_string()),
-        },
-        TrackResult {
-            id: "5NV6Rdv1a3I".to_string(),
-            title: "Get Lucky".to_string(),
-            artist: "Daft Punk ft. Pharrell Williams".to_string(),
-            album: Some("Random Access Memories".to_string()),
-            cover_art_url: Some("https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?q=80&w=400&auto=format&fit=crop".to_string()),
-            stream_url: None,
-            quality_hint: Some("lossless".to_string()),
-            duration_ms: Some(248_000),
-            isrc: None,
-            plays: Some("1.5B".to_string()),
-            provider_id: Some("youtube-wasm".to_string()),
-        },
-    ]
+pub fn build_explore_feed_payload(
+    modules_with_data: Vec<(AggregatedModule, Result<ModuleData, String>)>,
+) -> Result<ExploreFeedPayload, String> {
+    let mut primary_provider_id: Option<String> = None;
+    let mut spotlights = Vec::new();
+    let mut global_charts = Vec::new();
+    let mut all_genres = Vec::new();
+    let mut new_releases_albums = Vec::new();
+    let mut trending_albums_list = Vec::new();
+    let mut all_albums = Vec::new();
+    let mut errors = Vec::new();
+
+    for (agg, res) in modules_with_data {
+        if primary_provider_id.is_none() {
+            primary_provider_id = Some(agg.provider_id.clone());
+        }
+        match res {
+            Err(err) => {
+                errors.push(format!("{}/{}: {}", agg.provider_name, agg.module.id, err));
+            }
+            Ok(data) => {
+                for item in data.items {
+                    match item {
+                        ModuleItem::Spotlight(mut s) => {
+                            if s.provider_id.as_deref().is_none_or(|v| v.trim().is_empty()) {
+                                s.provider_id = Some(agg.provider_id.clone());
+                            }
+                            spotlights.push(s);
+                        }
+                        ModuleItem::Genre(mut g) => {
+                            if g.provider_id.as_deref().is_none_or(|v| v.trim().is_empty()) {
+                                g.provider_id = Some(agg.provider_id.clone());
+                            }
+                            if g.color_hex.as_deref().is_none_or(|c| c.trim().is_empty()) {
+                                g.color_hex = Some(default_category_color(&g.title).to_string());
+                            }
+                            all_genres.push(g);
+                        }
+                        ModuleItem::Track(mut t) => {
+                            if t.provider_id.as_deref().is_none_or(|v| v.trim().is_empty()) {
+                                t.provider_id = Some(agg.provider_id.clone());
+                            }
+                            global_charts.push(t);
+                        }
+                        ModuleItem::Album(mut a) => {
+                            if a.provider_id.as_deref().is_none_or(|v| v.trim().is_empty()) {
+                                a.provider_id = Some(agg.provider_id.clone());
+                            }
+                            if agg.module.id == "new_releases" {
+                                new_releases_albums.push(a.clone());
+                            } else if agg.module.id == "trending_albums" {
+                                trending_albums_list.push(a.clone());
+                            }
+                            all_albums.push(a);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    let mut seen_genres = HashSet::new();
+    let mut category_grid = Vec::new();
+    for g in all_genres {
+        let norm = g.title.trim().to_lowercase();
+        if !norm.is_empty() && seen_genres.insert(norm) {
+            category_grid.push(g);
+        }
+    }
+
+    let new_releases: Vec<AlbumItem> = if !new_releases_albums.is_empty() {
+        new_releases_albums
+    } else {
+        all_albums.iter().take(4).cloned().collect()
+    };
+
+    let trending_albums: Vec<AlbumItem> = if !trending_albums_list.is_empty() {
+        trending_albums_list
+    } else {
+        all_albums
+            .into_iter()
+            .filter(|a| !new_releases.iter().any(|nr| nr.id == a.id))
+            .collect()
+    };
+
+    let payload = ExploreFeedPayload {
+        primary_provider_id,
+        spotlights,
+        global_charts,
+        new_releases,
+        category_grid,
+        trending_albums,
+        partial_error: None,
+    };
+
+    if payload.is_empty() && !errors.is_empty() {
+        return Err(errors.join("; "));
+    }
+
+    let mut payload = payload;
+    if !errors.is_empty() {
+        payload.partial_error = Some(errors.join("; "));
+    }
+    Ok(payload)
 }
 
-fn default_viral_charts() -> Vec<TrackResult> {
-    vec![
-        TrackResult {
-            id: "viral-1".to_string(),
-            title: "Birds of a Feather".to_string(),
-            artist: "Billie Eilish".to_string(),
-            album: Some("HIT ME HARD AND SOFT".to_string()),
-            cover_art_url: Some("https://images.unsplash.com/photo-1534447677768-be436bb09401?q=80&w=400&auto=format&fit=crop".to_string()),
-            stream_url: None,
-            quality_hint: Some("lossless".to_string()),
-            duration_ms: Some(198_000),
-            isrc: None,
-            plays: Some("1.1B".to_string()),
-            provider_id: Some("youtube-wasm".to_string()),
-        },
-        TrackResult {
-            id: "viral-2".to_string(),
-            title: "Espresso".to_string(),
-            artist: "Sabrina Carpenter".to_string(),
-            album: Some("Short n' Sweet".to_string()),
-            cover_art_url: Some("https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?q=80&w=400&auto=format&fit=crop".to_string()),
-            stream_url: None,
-            quality_hint: Some("lossless".to_string()),
-            duration_ms: Some(175_000),
-            isrc: None,
-            plays: Some("1.4B".to_string()),
-            provider_id: Some("youtube-wasm".to_string()),
-        },
-        TrackResult {
-            id: "viral-3".to_string(),
-            title: "Heat Waves".to_string(),
-            artist: "Glass Animals".to_string(),
-            album: Some("Dreamland".to_string()),
-            cover_art_url: Some("https://images.unsplash.com/photo-1501386761578-eac5c94b800a?q=80&w=400&auto=format&fit=crop".to_string()),
-            stream_url: None,
-            quality_hint: Some("lossless".to_string()),
-            duration_ms: Some(238_000),
-            isrc: None,
-            plays: Some("2.4B".to_string()),
-            provider_id: Some("youtube-wasm".to_string()),
-        },
-        TrackResult {
-            id: "viral-4".to_string(),
-            title: "Houdini".to_string(),
-            artist: "Dua Lipa".to_string(),
-            album: Some("Radical Optimism".to_string()),
-            cover_art_url: Some("https://images.unsplash.com/photo-1514525253161-7a46d19cd819?q=80&w=400&auto=format&fit=crop".to_string()),
-            stream_url: None,
-            quality_hint: Some("lossless".to_string()),
-            duration_ms: Some(185_000),
-            isrc: None,
-            plays: Some("580M".to_string()),
-            provider_id: Some("youtube-wasm".to_string()),
-        },
-    ]
+pub fn build_category_hub_payload(provider_id: &str, data: ModuleData) -> CategoryHubPayload {
+    let mut payload = CategoryHubPayload::default();
+    for item in data.items {
+        match item {
+            ModuleItem::Shelf(mut shelf) => {
+                for pl in &mut shelf.items {
+                    if pl.provider_id.as_deref().is_none_or(|v| v.trim().is_empty()) {
+                        pl.provider_id = Some(provider_id.to_string());
+                    }
+                }
+                payload.shelves.push(shelf);
+            }
+            ModuleItem::Playlist(mut pl) => {
+                if pl.provider_id.as_deref().is_none_or(|v| v.trim().is_empty()) {
+                    pl.provider_id = Some(provider_id.to_string());
+                }
+                payload.playlists.push(pl);
+            }
+            ModuleItem::Track(mut t) => {
+                if t.provider_id.as_deref().is_none_or(|v| v.trim().is_empty()) {
+                    t.provider_id = Some(provider_id.to_string());
+                }
+                payload.tracks.push(t);
+            }
+            ModuleItem::Album(mut a) => {
+                if a.provider_id.as_deref().is_none_or(|v| v.trim().is_empty()) {
+                    a.provider_id = Some(provider_id.to_string());
+                }
+                payload.albums.push(a);
+            }
+            _ => {}
+        }
+    }
+    payload
 }
 
-fn default_regional_charts() -> Vec<TrackResult> {
-    vec![
-        TrackResult {
-            id: "reg-1".to_string(),
-            title: "Chammak Challo".to_string(),
-            artist: "Vishal-Shekhar ft. Akon".to_string(),
-            album: Some("Ra.One".to_string()),
-            cover_art_url: Some("https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?q=80&w=400&auto=format&fit=crop".to_string()),
-            stream_url: None,
-            quality_hint: Some("lossless".to_string()),
-            duration_ms: Some(226_000),
-            isrc: None,
-            plays: Some("520M".to_string()),
-            provider_id: Some("youtube-wasm".to_string()),
-        },
-        TrackResult {
-            id: "reg-2".to_string(),
-            title: "Lover".to_string(),
-            artist: "Diljit Dosanjh".to_string(),
-            album: Some("MoonChild Era".to_string()),
-            cover_art_url: Some("https://images.unsplash.com/photo-1465847899084-d164df4dedc6?q=80&w=400&auto=format&fit=crop".to_string()),
-            stream_url: None,
-            quality_hint: Some("lossless".to_string()),
-            duration_ms: Some(191_000),
-            isrc: None,
-            plays: Some("320M".to_string()),
-            provider_id: Some("youtube-wasm".to_string()),
-        },
-        TrackResult {
-            id: "reg-3".to_string(),
-            title: "Kesariya".to_string(),
-            artist: "Arijit Singh & Pritam".to_string(),
-            album: Some("Brahmastra".to_string()),
-            cover_art_url: Some("https://images.unsplash.com/photo-1518709268805-4e9042af9f23?q=80&w=400&auto=format&fit=crop".to_string()),
-            stream_url: None,
-            quality_hint: Some("lossless".to_string()),
-            duration_ms: Some(268_000),
-            isrc: None,
-            plays: Some("710M".to_string()),
-            provider_id: Some("youtube-wasm".to_string()),
-        },
-    ]
+pub fn category_module_id(category: &GenreItem) -> String {
+    if !category.id.trim().is_empty() {
+        category.id.clone()
+    } else {
+        let param = category
+            .endpoint_params
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(&category.title);
+        format!("FEmusic_moods_and_genres_category:{param}")
+    }
 }
 
-fn default_new_releases() -> Vec<AlbumItem> {
-    vec![
-        AlbumItem {
-            id: "nr-1".to_string(),
-            title: "CHROMAKOPIA".to_string(),
-            artist: "Tyler, The Creator".to_string(),
-            year: Some("2024".to_string()),
-            cover_art_url: Some("https://images.unsplash.com/photo-1514525253161-7a46d19cd819?q=80&w=400&auto=format&fit=crop".to_string()),
-        },
-        AlbumItem {
-            id: "nr-2".to_string(),
-            title: "HIT ME HARD AND SOFT".to_string(),
-            artist: "Billie Eilish".to_string(),
-            year: Some("2024".to_string()),
-            cover_art_url: Some("https://images.unsplash.com/photo-1534447677768-be436bb09401?q=80&w=400&auto=format&fit=crop".to_string()),
-        },
-        AlbumItem {
-            id: "nr-3".to_string(),
-            title: "Short n' Sweet".to_string(),
-            artist: "Sabrina Carpenter".to_string(),
-            year: Some("2024".to_string()),
-            cover_art_url: Some("https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?q=80&w=400&auto=format&fit=crop".to_string()),
-        },
-        AlbumItem {
-            id: "nr-4".to_string(),
-            title: "GNX".to_string(),
-            artist: "Kendrick Lamar".to_string(),
-            year: Some("2024".to_string()),
-            cover_art_url: Some("https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?q=80&w=400&auto=format&fit=crop".to_string()),
-        },
-        AlbumItem {
-            id: "nr-5".to_string(),
-            title: "Brat".to_string(),
-            artist: "Charli xcx".to_string(),
-            year: Some("2024".to_string()),
-            cover_art_url: Some("https://images.unsplash.com/photo-1598488035139-bdbb2231ce04?q=80&w=400&auto=format&fit=crop".to_string()),
-        },
-        AlbumItem {
-            id: "nr-6".to_string(),
-            title: "The Tortured Poets Department".to_string(),
-            artist: "Taylor Swift".to_string(),
-            year: Some("2024".to_string()),
-            cover_art_url: Some("https://images.unsplash.com/photo-1470225620780-dba8ba36b745?q=80&w=400&auto=format&fit=crop".to_string()),
-        },
-    ]
+fn detect_region_code() -> String {
+    for var in ["LC_ALL", "LC_CTYPE", "LANG"] {
+        if let Ok(val) = std::env::var(var) {
+            let locale = val.split('.').next().unwrap_or("");
+            if let Some((_, region)) = locale.split_once('_') {
+                let code = region.trim();
+                if code.len() == 2 && code.chars().all(|c| c.is_ascii_alphabetic()) {
+                    return code.to_ascii_uppercase();
+                }
+            }
+        }
+    }
+    "US".to_string()
 }
 
-fn default_category_grid() -> Vec<GenreItem> {
-    vec![
-        GenreItem { id: "electronic".to_string(), title: "Electronic".to_string(), endpoint_params: None, color_hex: Some("#D48B38".to_string()) },
-        GenreItem { id: "classical".to_string(), title: "Classical".to_string(), endpoint_params: None, color_hex: Some("#946342".to_string()) },
-        GenreItem { id: "jazz".to_string(), title: "Jazz & Soul".to_string(), endpoint_params: None, color_hex: Some("#C69055".to_string()) },
-        GenreItem { id: "ambient".to_string(), title: "Ambient".to_string(), endpoint_params: None, color_hex: Some("#5C768D".to_string()) },
-        GenreItem { id: "rock".to_string(), title: "Rock".to_string(), endpoint_params: None, color_hex: Some("#A84C3C".to_string()) },
-        GenreItem { id: "hip-hop".to_string(), title: "Hip-Hop".to_string(), endpoint_params: None, color_hex: Some("#B5733A".to_string()) },
-        GenreItem { id: "focus".to_string(), title: "Focus".to_string(), endpoint_params: None, color_hex: Some("#4A6B6C".to_string()) },
-        GenreItem { id: "chill".to_string(), title: "Chill".to_string(), endpoint_params: None, color_hex: Some("#6A7B6E".to_string()) },
-        GenreItem { id: "pop".to_string(), title: "Pop".to_string(), endpoint_params: None, color_hex: Some("#D4A86E".to_string()) },
-        GenreItem { id: "workout".to_string(), title: "Workout".to_string(), endpoint_params: None, color_hex: Some("#C46B72".to_string()) },
-        GenreItem { id: "rnb".to_string(), title: "R&B".to_string(), endpoint_params: None, color_hex: Some("#8B7EA8".to_string()) },
-        GenreItem { id: "indie".to_string(), title: "Indie".to_string(), endpoint_params: None, color_hex: Some("#5E9E68".to_string()) },
-    ]
-}
-
-fn default_trending_albums() -> Vec<AlbumItem> {
-    vec![
-        AlbumItem {
-            id: "trend-1".to_string(),
-            title: "OutRun".to_string(),
-            artist: "Kavinsky".to_string(),
-            year: Some("2013".to_string()),
-            cover_art_url: Some("https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?q=80&w=400&auto=format&fit=crop".to_string()),
-        },
-        AlbumItem {
-            id: "trend-2".to_string(),
-            title: "Discovery".to_string(),
-            artist: "Daft Punk".to_string(),
-            year: Some("2001".to_string()),
-            cover_art_url: Some("https://images.unsplash.com/photo-1518709268805-4e9042af9f23?q=80&w=400&auto=format&fit=crop".to_string()),
-        },
-        AlbumItem {
-            id: "trend-3".to_string(),
-            title: "Hurry Up, We're Dreaming".to_string(),
-            artist: "M83".to_string(),
-            year: Some("2011".to_string()),
-            cover_art_url: Some("https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?q=80&w=400&auto=format&fit=crop".to_string()),
-        },
-        AlbumItem {
-            id: "trend-4".to_string(),
-            title: "Immunity".to_string(),
-            artist: "Jon Hopkins".to_string(),
-            year: Some("2013".to_string()),
-            cover_art_url: Some("https://images.unsplash.com/photo-1514525253161-7a46d19cd819?q=80&w=400&auto=format&fit=crop".to_string()),
-        },
-        AlbumItem {
-            id: "trend-5".to_string(),
-            title: "Epoch".to_string(),
-            artist: "Tycho".to_string(),
-            year: Some("2016".to_string()),
-            cover_art_url: Some("https://images.unsplash.com/photo-1534447677768-be436bb09401?q=80&w=400&auto=format&fit=crop".to_string()),
-        },
-    ]
+fn default_category_color(title: &str) -> &'static str {
+    match title.trim().to_ascii_lowercase().as_str() {
+        "electronic" | "dance & electronic" => "#D48B38",
+        "classical" => "#946342",
+        "jazz" | "jazz & soul" => "#C69055",
+        "ambient" | "sleep" => "#5C768D",
+        "rock" => "#A84C3C",
+        "hip-hop" | "hip hop" => "#B5733A",
+        "focus" => "#4A6B6C",
+        "chill" => "#6A7B6E",
+        "pop" => "#D4A86E",
+        "workout" | "energy & workout" => "#C46B72",
+        "r&b" | "rnb" | "r&b & soul" => "#8B7EA8",
+        "indie" => "#5E9E68",
+        _ => "#B58E62",
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use egui::Color32;
+    use lyria_core::providers::{ModuleLayout, ProviderModule};
     use crate::ui::explore::category_grid::parse_hex_color;
 
     #[test]
     fn test_explore_state_default_init() {
         let state = ExploreState::default();
-        assert!(!state.spotlights.is_empty(), "Spotlights should be populated");
-        assert_eq!(state.active_spotlight_idx, 0);
-        assert_eq!(state.global_charts.len(), 5);
-        assert_eq!(state.viral_charts.len(), 4);
-        assert_eq!(state.regional_charts.len(), 3);
-        assert_eq!(state.new_releases.len(), 6);
-        assert_eq!(state.category_grid.len(), 12);
-        assert_eq!(state.trending_albums.len(), 5);
+        assert!(state.spotlights.is_empty());
+        assert!(state.global_charts.is_empty());
+        assert!(state.viral_charts.is_empty());
+        assert!(state.regional_charts.is_empty());
+        assert!(state.new_releases.is_empty());
+        assert!(state.category_grid.is_empty());
+        assert!(state.trending_albums.is_empty());
+        assert!(state.category_playlists.is_empty());
+        assert!(state.is_canvas_empty());
         assert!(state.search_query.is_empty());
         assert!(state.active_category.is_none());
         assert!(!state.is_searching);
+        assert!(!state.is_loading);
+        assert!(!state.is_initialized);
+        assert!(state.feed_error.is_none());
+        assert!(state.category_error.is_none());
+        assert!(state.chart_error.is_none());
     }
 
     #[test]
     fn test_chart_tabs_and_current_tracks() {
         let mut state = ExploreState::default();
+        state.global_charts.push(TrackResult {
+            id: "g1".to_string(),
+            title: "Global".to_string(),
+            artist: "Artist".to_string(),
+            album: None,
+            cover_art_url: None,
+            stream_url: None,
+            quality_hint: None,
+            duration_ms: None,
+            isrc: None,
+            plays: None,
+            provider_id: Some("p1".to_string()),
+        });
+        state.viral_charts.push(TrackResult {
+            id: "v1".to_string(),
+            title: "Viral".to_string(),
+            artist: "Artist".to_string(),
+            album: None,
+            cover_art_url: None,
+            stream_url: None,
+            quality_hint: None,
+            duration_ms: None,
+            isrc: None,
+            plays: None,
+            provider_id: Some("p1".to_string()),
+        });
+
         assert_eq!(state.chart_tab, ChartTab::Global);
-        assert_eq!(state.current_chart_tracks().len(), 5);
+        assert_eq!(state.current_chart_tracks().len(), 1);
+        assert_eq!(state.current_chart_tracks()[0].id, "g1");
 
         state.chart_tab = ChartTab::Viral;
-        assert_eq!(state.current_chart_tracks().len(), 4);
+        assert_eq!(state.current_chart_tracks().len(), 1);
+        assert_eq!(state.current_chart_tracks()[0].id, "v1");
 
         state.chart_tab = ChartTab::Regional;
-        assert_eq!(state.current_chart_tracks().len(), 3);
+        assert!(state.current_chart_tracks().is_empty());
+    }
+
+    #[test]
+    fn test_build_explore_feed_payload_aggregates_and_dedups_genres() {
+        let make_agg = |id: &str| AggregatedModule {
+            provider_id: "yt-ext".to_string(),
+            provider_name: "YT".to_string(),
+            module: ProviderModule {
+                id: id.to_string(),
+                name: id.to_string(),
+                layout: ModuleLayout::Grid,
+            },
+        };
+
+        let modules = vec![
+            (
+                make_agg("spotlight"),
+                Ok(ModuleData {
+                    items: vec![ModuleItem::Spotlight(EditorialSpotlight {
+                        id: "sp1".to_string(),
+                        title: "Featured".to_string(),
+                        artist: "Artist".to_string(),
+                        cover_art_url: None,
+                        description: None,
+                        release_year: None,
+                        track_count: None,
+                        provider_id: None,
+                    })],
+                }),
+            ),
+            (
+                make_agg("genres"),
+                Ok(ModuleData {
+                    items: vec![
+                        ModuleItem::Genre(GenreItem {
+                            id: "g1".to_string(),
+                            title: "Jazz".to_string(),
+                            endpoint_params: None,
+                            color_hex: None,
+                            provider_id: None,
+                        }),
+                        ModuleItem::Genre(GenreItem {
+                            id: "g2".to_string(),
+                            title: " jazz ".to_string(),
+                            endpoint_params: None,
+                            color_hex: Some("#112233".to_string()),
+                            provider_id: None,
+                        }),
+                    ],
+                }),
+            ),
+            (
+                make_agg("new_releases"),
+                Ok(ModuleData {
+                    items: vec![ModuleItem::Album(AlbumItem {
+                        id: "alb-nr".to_string(),
+                        title: "Fresh Album".to_string(),
+                        artist: "Artist".to_string(),
+                        year: Some("2026".to_string()),
+                        cover_art_url: None,
+                        provider_id: None,
+                    })],
+                }),
+            ),
+            (
+                make_agg("trending_albums"),
+                Err("timeout".to_string()),
+            ),
+        ];
+
+        let payload = build_explore_feed_payload(modules).expect("partial success should return Ok");
+        assert_eq!(payload.primary_provider_id.as_deref(), Some("yt-ext"));
+        assert_eq!(payload.spotlights.len(), 1);
+        assert_eq!(payload.spotlights[0].provider_id.as_deref(), Some("yt-ext"));
+        assert_eq!(payload.category_grid.len(), 1);
+        assert_eq!(payload.category_grid[0].color_hex.as_deref(), Some("#C69055"));
+        assert_eq!(payload.new_releases.len(), 1);
+        assert!(payload.trending_albums.is_empty());
+        assert!(payload.partial_error.as_deref().unwrap().contains("timeout"));
+    }
+
+    #[test]
+    fn test_build_explore_feed_payload_all_failed_returns_err() {
+        let agg = AggregatedModule {
+            provider_id: "yt-ext".to_string(),
+            provider_name: "YT".to_string(),
+            module: ProviderModule {
+                id: "charts_top".to_string(),
+                name: "Charts".to_string(),
+                layout: ModuleLayout::Chart4Row,
+            },
+        };
+        let res = build_explore_feed_payload(vec![(agg, Err("network down".to_string()))]);
+        assert!(res.is_err());
+        assert!(res.unwrap_err().contains("network down"));
+    }
+
+    #[test]
+    fn test_explore_poll_error_and_closed_channel_clears_loading() {
+        let ctx = Context::default();
+        let mut state = ExploreState::default();
+
+        // Feed error clears is_loading and records feed_error
+        let (feed_tx, feed_rx) = oneshot::channel();
+        state.feed_generation = 1;
+        state.is_loading = true;
+        state.pending_feed_rx = Some(feed_rx);
+        let _ = feed_tx.send((1, Err("feed failed".to_string())));
+        state.poll(&ctx);
+        assert!(!state.is_loading);
+        assert!(state.is_initialized);
+        assert_eq!(state.feed_error.as_deref(), Some("feed failed"));
+
+        // Closed category channel clears is_category_loading and records category_error
+        let (cat_tx, cat_rx) = oneshot::channel::<(u64, Result<CategoryHubPayload, String>)>();
+        drop(cat_tx);
+        state.is_category_loading = true;
+        state.pending_category_rx = Some(cat_rx);
+        state.poll(&ctx);
+        assert!(!state.is_category_loading);
+        assert!(state.category_error.is_some());
+
+        // Stale generation result is ignored
+        let (cat_tx2, cat_rx2) = oneshot::channel();
+        state.category_generation = 5;
+        state.is_category_loading = true;
+        state.category_error = None;
+        state.pending_category_rx = Some(cat_rx2);
+        let _ = cat_tx2.send((4, Ok(CategoryHubPayload::default())));
+        state.poll(&ctx);
+        assert!(state.is_category_loading);
+
+        // close_category clears state and bumps generation
+        state.active_category = Some(GenreItem {
+            id: "rock".to_string(),
+            title: "Rock".to_string(),
+            endpoint_params: None,
+            color_hex: None,
+            provider_id: Some("p1".to_string()),
+        });
+        state.close_category();
+        assert!(state.active_category.is_none());
+        assert!(!state.is_category_loading);
+        assert!(!state.has_in_flight());
     }
 
     #[test]
