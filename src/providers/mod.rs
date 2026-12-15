@@ -81,6 +81,8 @@ pub struct AlbumItem {
     pub artist: String,
     pub year: Option<String>,
     pub cover_art_url: Option<String>,
+    #[serde(default)]
+    pub provider_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -90,6 +92,8 @@ pub struct PlaylistItem {
     pub author: Option<String>,
     pub item_count: Option<u32>,
     pub cover_art_url: Option<String>,
+    #[serde(default)]
+    pub provider_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -98,6 +102,8 @@ pub struct GenreItem {
     pub title: String,
     pub endpoint_params: Option<String>,
     pub color_hex: Option<String>,
+    #[serde(default)]
+    pub provider_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -191,6 +197,8 @@ pub struct EditorialSpotlight {
     pub description: Option<String>,
     pub release_year: Option<String>,
     pub track_count: Option<u32>,
+    #[serde(default)]
+    pub provider_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -859,27 +867,65 @@ impl ProviderManager {
     }
 
     pub async fn get_all_explore_modules(&self) -> Vec<AggregatedModule> {
-        let explore_providers: Vec<(String, String)> = self.providers
+        self.get_all_explore_modules_checked().await.unwrap_or_default()
+    }
+
+    pub async fn get_all_explore_modules_checked(&self) -> Result<Vec<AggregatedModule>, String> {
+        let mut explore_providers: Vec<(i32, String, String)> = self.providers
             .read()
             .unwrap()
             .values()
             .filter(|p| p.capabilities.iter().any(|c| c.eq_ignore_ascii_case("explore")))
-            .map(|p| (p.id.clone(), p.name.clone()))
+            .map(|p| (p.priority, p.id.clone(), p.name.clone()))
             .collect();
+        explore_providers.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+
+        if explore_providers.is_empty() {
+            return Ok(Vec::new());
+        }
 
         let mut aggregated = Vec::new();
-        for (pid, pname) in explore_providers {
-            if let Ok(modules) = self.get_modules(&pid).await {
-                for m in modules {
-                    aggregated.push(AggregatedModule {
-                        provider_id: pid.clone(),
-                        provider_name: pname.clone(),
-                        module: m,
-                    });
+        let mut errors = Vec::new();
+        for (_, pid, pname) in explore_providers {
+            match self.get_modules(&pid).await {
+                Ok(modules) => {
+                    for m in modules {
+                        aggregated.push(AggregatedModule {
+                            provider_id: pid.clone(),
+                            provider_name: pname.clone(),
+                            module: m,
+                        });
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!("Failed to fetch explore modules from provider '{}': {}", pid, e);
+                    errors.push(format!("{pname}: {e}"));
                 }
             }
         }
-        aggregated
+
+        if aggregated.is_empty() && !errors.is_empty() {
+            return Err(errors.join("; "));
+        }
+        Ok(aggregated)
+    }
+
+    /// Returns `preferred` if it is registered with the `"explore"` capability,
+    /// otherwise returns the highest-priority registered `"explore"` provider ID.
+    pub fn resolve_explore_provider_id(&self, preferred: Option<&str>) -> Option<String> {
+        let providers = self.providers.read().unwrap();
+        if let Some(pref) = preferred {
+            if let Some(p) = providers.get(pref) {
+                if p.capabilities.iter().any(|c| c.eq_ignore_ascii_case("explore")) {
+                    return Some(p.id.clone());
+                }
+            }
+        }
+        providers
+            .values()
+            .filter(|p| p.capabilities.iter().any(|c| c.eq_ignore_ascii_case("explore")))
+            .max_by(|a, b| a.priority.cmp(&b.priority).then_with(|| b.id.cmp(&a.id)))
+            .map(|p| p.id.clone())
     }
 
     pub async fn get_modules(&self, provider_id: &str) -> Result<Vec<ProviderModule>, SandboxError> {
@@ -1383,6 +1429,7 @@ mod provider_unit_tests {
             artist: "Star Artist".to_string(),
             year: Some("2026".to_string()),
             cover_art_url: Some("https://example.com/album.jpg".to_string()),
+            provider_id: None,
         });
 
         let json_album = serde_json::to_string(&album_item).unwrap();
@@ -1395,6 +1442,7 @@ mod provider_unit_tests {
             title: "Chill Vibes".to_string(),
             endpoint_params: Some("params_xyz".to_string()),
             color_hex: Some("#336699".to_string()),
+            provider_id: None,
         });
 
         let json_genre = serde_json::to_string(&genre_item).unwrap();
@@ -1472,5 +1520,68 @@ mod provider_unit_tests {
             .collect();
 
         assert_eq!(eligible, vec!["flac_downloader".to_string()]);
+    }
+
+    #[test]
+    fn test_explore_models_deserialize_without_provider_id() {
+        let album: AlbumItem = serde_json::from_str(
+            r#"{"id":"a1","title":"Album","artist":"Artist","year":null,"cover_art_url":null}"#,
+        )
+        .unwrap();
+        assert_eq!(album.provider_id, None);
+
+        let playlist: PlaylistItem = serde_json::from_str(
+            r#"{"id":"p1","title":"Mix","author":null,"item_count":12,"cover_art_url":null}"#,
+        )
+        .unwrap();
+        assert_eq!(playlist.provider_id, None);
+
+        let genre: GenreItem = serde_json::from_str(
+            r#"{"id":"g1","title":"Jazz","endpoint_params":null,"color_hex":null}"#,
+        )
+        .unwrap();
+        assert_eq!(genre.provider_id, None);
+
+        let spot: EditorialSpotlight = serde_json::from_str(
+            r#"{"id":"s1","title":"Spot","artist":"Artist","cover_art_url":null,"description":null,"release_year":null,"track_count":null}"#,
+        )
+        .unwrap();
+        assert_eq!(spot.provider_id, None);
+    }
+
+    #[tokio::test]
+    async fn test_get_all_explore_modules_checked_empty_and_error() {
+        let (db_tx, _db_rx) = std::sync::mpsc::channel();
+        let manager = ProviderManager::new(
+            crate::sandbox::SandboxClient::default(),
+            reqwest::Client::new(),
+            db_tx,
+        );
+
+        // With zero explore providers registered, returns Ok(empty)
+        let empty_res = manager.get_all_explore_modules_checked().await;
+        assert_eq!(empty_res, Ok(Vec::new()));
+
+        // With an explore provider pointing to a nonexistent WASM file, returns Err
+        manager.providers.write().unwrap().insert(
+            "broken-explore".to_string(),
+            ActiveProvider {
+                id: "broken-explore".to_string(),
+                name: "Broken Explore".to_string(),
+                script_path: std::path::PathBuf::from("/nonexistent/broken_explore.wasm"),
+                config: std::collections::HashMap::new(),
+                capabilities: vec!["explore".to_string()],
+                priority: 1,
+            },
+        );
+        assert_eq!(
+            manager.resolve_explore_provider_id(None).as_deref(),
+            Some("broken-explore")
+        );
+
+        let err_res = manager.get_all_explore_modules_checked().await;
+        assert!(err_res.is_err(), "expected Err when all explore providers fail");
+        let err_msg = err_res.unwrap_err();
+        assert!(err_msg.contains("Broken Explore"), "got error: {err_msg}");
     }
 }

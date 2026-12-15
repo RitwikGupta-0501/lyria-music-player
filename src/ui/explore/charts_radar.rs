@@ -6,6 +6,7 @@ use super::image_cache::RemoteImageCache;
 use super::state::{
     play_album_item_helper, play_track_result_helper, ChartTab, ExploreIcons, ExploreState,
 };
+use crate::ui::components::{render_spinner, EmptyState, ErrorState};
 use crate::ui::player_bar::paint_icon;
 use crate::ui::theme::{ACCENT_AMBER, TEXT_MUTED, TEXT_PRIMARY};
 
@@ -82,6 +83,7 @@ fn render_top_charts_ledger(
         ];
 
         let mut tab_x = header_rect.right();
+        let mut clicked_tab: Option<ChartTab> = None;
         for (tab, label, tab_icon) in tabs.iter().rev() {
             let is_active = explore_state.chart_tab == *tab;
             let pill_font = FontId::proportional(11.0);
@@ -131,10 +133,13 @@ fn render_top_charts_ledger(
             );
 
             if pill_resp.clicked() {
-                explore_state.chart_tab = *tab;
+                clicked_tab = Some(*tab);
             }
 
             tab_x -= 8.0; // gap between pills
+        }
+        if let Some(tab) = clicked_tab {
+            explore_state.select_chart_tab(state, tab, false);
         }
 
         ui.add_space(10.0);
@@ -155,17 +160,49 @@ fn render_top_charts_ledger(
         let mut child_ui = ui.new_child(egui::UiBuilder::new().max_rect(content_rect));
 
         let tracks = explore_state.current_chart_tracks().to_vec();
+        let fallback_provider = explore_state.fallback_provider().to_string();
 
-        ScrollArea::vertical()
-            .id_salt("charts_ledger_scroll")
-            .auto_shrink([false, false])
-            .show(&mut child_ui, |ui| {
-                ui.set_width(content_rect.width());
-                for (idx, track) in tracks.iter().take(20).enumerate() {
-                    render_chart_track_row(ui, state, track, idx + 1, icons, image_cache);
-                    ui.add_space(4.0);
-                }
+        if explore_state.is_chart_loading {
+            child_ui.vertical_centered(|ui| {
+                ui.add_space(150.0);
+                render_spinner(ui, 24.0, ACCENT_AMBER);
+                ui.add_space(10.0);
+                ui.label(egui::RichText::new("Loading chart...").size(13.0).color(TEXT_MUTED));
             });
+        } else if let Some(err) = explore_state.chart_error.clone() {
+            child_ui.add_space(60.0);
+            if ErrorState::render(&mut child_ui, "Failed to load chart", &err, Some("Retry")) {
+                explore_state.select_chart_tab(state, explore_state.chart_tab, true);
+            }
+        } else if tracks.is_empty() {
+            child_ui.add_space(80.0);
+            EmptyState::render(
+                &mut child_ui,
+                Some(icons.chart),
+                28.0,
+                "No chart tracks available",
+                Some("Switch chart tabs or refresh Explore to load tracks."),
+            );
+        } else {
+            ScrollArea::vertical()
+                .id_salt("charts_ledger_scroll")
+                .auto_shrink([false, false])
+                .show(&mut child_ui, |ui| {
+                    ui.set_width(content_rect.width());
+                    for (idx, track) in tracks.iter().take(20).enumerate() {
+                        render_chart_track_row(
+                            ui,
+                            state,
+                            track,
+                            &fallback_provider,
+                            idx + 1,
+                            icons,
+                            image_cache,
+                        );
+                        ui.add_space(4.0);
+                    }
+                });
+        }
     });
 }
 
@@ -173,6 +210,7 @@ fn render_chart_track_row(
     ui: &mut Ui,
     state: &AppState,
     track: &TrackResult,
+    fallback_provider: &str,
     rank: usize,
     icons: &ExploreIcons,
     image_cache: &mut RemoteImageCache,
@@ -298,7 +336,7 @@ fn render_chart_track_row(
     );
 
     if resp.clicked() || resp.double_clicked() {
-        play_track_result_helper(state, track, "youtube-wasm");
+        play_track_result_helper(state, track, fallback_provider);
     }
 }
 
@@ -394,19 +432,40 @@ fn render_new_release_radar(
         ui.add_space(10.0);
 
         // 2x2 Grid Layout
+        if explore_state.new_releases.is_empty() {
+            EmptyState::render(
+                ui,
+                Some(icons.disc),
+                28.0,
+                "No new releases",
+                Some("New album releases from enabled providers will appear here."),
+            );
+            return;
+        }
+
         let grid_gap = 12.0_f32;
         let col_w = ((width - grid_gap) / 2.0).floor();
         let card_h = 210.0_f32;
 
         let start_idx = cur_page * 4;
         let page_albums: Vec<_> = explore_state.new_releases.iter().skip(start_idx).take(4).cloned().collect();
+        let fallback_provider = explore_state.fallback_provider().to_string();
 
         egui::Grid::new("new_releases_2x2")
             .spacing(vec2(grid_gap, grid_gap))
             .show(ui, |ui| {
                 for (i, album) in page_albums.iter().enumerate() {
                     ui.allocate_ui(vec2(col_w, card_h), |ui| {
-                        render_radar_album_card(ui, state, album, icons, image_cache, col_w, card_h);
+                        render_radar_album_card(
+                            ui,
+                            state,
+                            album,
+                            &fallback_provider,
+                            icons,
+                            image_cache,
+                            col_w,
+                            card_h,
+                        );
                     });
                     if i % 2 == 1 {
                         ui.end_row();
@@ -416,10 +475,12 @@ fn render_new_release_radar(
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_radar_album_card(
     ui: &mut Ui,
     state: &AppState,
     album: &lyria_core::providers::AlbumItem,
+    fallback_provider: &str,
     icons: &ExploreIcons,
     image_cache: &mut RemoteImageCache,
     width: f32,
@@ -517,6 +578,6 @@ fn render_radar_album_card(
     ui.painter().galley(pos2(card_rect.left() + pad + 2.0, meta_y + 16.0), artist_galley, TEXT_MUTED);
 
     if resp.clicked() {
-        play_album_item_helper(state, album, "youtube-wasm");
+        play_album_item_helper(state, album, fallback_provider);
     }
 }

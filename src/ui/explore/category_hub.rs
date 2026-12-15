@@ -7,6 +7,7 @@ use super::image_cache::RemoteImageCache;
 use super::state::{
     play_album_item_helper, play_track_result_helper, ExploreIcons, ExploreState,
 };
+use crate::ui::components::{render_spinner, EmptyState, ErrorState};
 use crate::ui::player_bar::paint_icon;
 use crate::ui::theme::{ACCENT_AMBER, TEXT_MUTED, TEXT_PRIMARY};
 
@@ -26,7 +27,7 @@ pub fn render_category_hub_view(
 
     // Handle Esc key to go back
     if ui.input(|i| i.key_pressed(Key::Escape)) {
-        explore_state.active_category = None;
+        explore_state.close_category();
         return;
     }
 
@@ -63,7 +64,7 @@ pub fn render_category_hub_view(
     );
 
     if back_resp.clicked() {
-        explore_state.active_category = None;
+        explore_state.close_category();
         return;
     }
 
@@ -107,28 +108,108 @@ pub fn render_category_hub_view(
 
     ui.add_space(24.0);
 
-    // ── 2. Content Sections ──
-    // If provider returned shelves
+    // ── 2. Loading / Error / Empty / Content Sections ──
+    if explore_state.is_category_loading {
+        ui.vertical_centered(|ui| {
+            ui.add_space(64.0);
+            render_spinner(ui, 26.0, ACCENT_AMBER);
+            ui.add_space(12.0);
+            ui.label(
+                egui::RichText::new(format!("Loading {}...", cat.title))
+                    .size(14.0)
+                    .color(TEXT_MUTED),
+            );
+            ui.add_space(64.0);
+        });
+        return;
+    }
+
+    if let Some(err) = explore_state.category_error.clone() {
+        if ErrorState::render_large(ui, "Failed to load category", &err, Some("Retry")) {
+            explore_state.open_category(state, cat, true);
+        }
+        return;
+    }
+
+    if explore_state.is_category_empty() {
+        EmptyState::render_large(
+            ui,
+            Some(icons.squares_four),
+            &format!("No content in {}", cat.title),
+            "This category returned no playlists, songs, or albums.",
+        );
+        return;
+    }
+
+    let fallback_provider = cat
+        .provider_id
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| explore_state.fallback_provider())
+        .to_string();
+
     if !explore_state.category_shelves.is_empty() {
         let shelves = explore_state.category_shelves.clone();
         for shelf in &shelves {
-            render_category_playlist_shelf(ui, state, shelf, icons, image_cache);
+            render_category_playlist_shelf(
+                ui,
+                state,
+                shelf,
+                &fallback_provider,
+                icons,
+                image_cache,
+            );
             ui.add_space(24.0);
         }
     }
 
-    // Top Songs for this category
-    render_category_top_songs(ui, state, explore_state, &cat, icons, image_cache);
-    ui.add_space(24.0);
+    if !explore_state.category_playlists.is_empty() {
+        let playlist_shelf = CategoryShelf {
+            title: format!("{} Playlists", cat.title),
+            items: explore_state.category_playlists.clone(),
+        };
+        render_category_playlist_shelf(
+            ui,
+            state,
+            &playlist_shelf,
+            &fallback_provider,
+            icons,
+            image_cache,
+        );
+        ui.add_space(24.0);
+    }
 
-    // Albums for this category
-    render_category_albums(ui, state, explore_state, &cat, icons, image_cache);
+    if !explore_state.category_tracks.is_empty() {
+        render_category_top_songs(
+            ui,
+            state,
+            explore_state,
+            &cat,
+            &fallback_provider,
+            icons,
+            image_cache,
+        );
+        ui.add_space(24.0);
+    }
+
+    if !explore_state.category_albums.is_empty() {
+        render_category_albums(
+            ui,
+            state,
+            explore_state,
+            &cat,
+            &fallback_provider,
+            icons,
+            image_cache,
+        );
+    }
 }
 
 fn render_category_playlist_shelf(
     ui: &mut Ui,
     state: &AppState,
     shelf: &CategoryShelf,
+    fallback_provider: &str,
     icons: &ExploreIcons,
     image_cache: &mut RemoteImageCache,
 ) {
@@ -164,16 +245,18 @@ fn render_category_playlist_shelf(
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing = vec2(gap, 0.0);
                 for pl in &shelf.items {
-                    render_playlist_card(ui, state, pl, icons, image_cache, card_w, card_h);
+                    render_playlist_card(ui, state, pl, fallback_provider, icons, image_cache, card_w, card_h);
                 }
             });
         });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_playlist_card(
     ui: &mut Ui,
     state: &AppState,
     item: &PlaylistItem,
+    fallback_provider: &str,
     icons: &ExploreIcons,
     image_cache: &mut RemoteImageCache,
     width: f32,
@@ -245,7 +328,11 @@ fn render_playlist_card(
     ui.painter().galley(pos2(card_rect.left() + pad + 2.0, meta_y + 16.0), sub_galley, TEXT_MUTED);
 
     if resp.clicked() {
-        let p_id = "youtube-wasm".to_string();
+        let p_id = item
+            .provider_id
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| fallback_provider.to_string());
         let track = lyria_core::providers::TrackResult {
             id: item.id.clone(),
             title: item.title.clone(),
@@ -268,6 +355,7 @@ fn render_category_top_songs(
     state: &AppState,
     explore_state: &mut ExploreState,
     cat: &GenreItem,
+    fallback_provider: &str,
     icons: &ExploreIcons,
     image_cache: &mut RemoteImageCache,
 ) {
@@ -292,12 +380,7 @@ fn render_category_top_songs(
 
     ui.add_space(10.0);
 
-    // Fallback to global/viral charts if category_tracks is empty
-    let tracks: Vec<TrackResult> = if !explore_state.category_tracks.is_empty() {
-        explore_state.category_tracks.clone()
-    } else {
-        explore_state.global_charts.iter().take(8).cloned().collect()
-    };
+    let tracks = &explore_state.category_tracks;
 
     let box_h = (tracks.len().min(8) as f32) * 50.0 + 16.0;
     let (box_rect, _) = ui.allocate_exact_size(vec2(width, box_h), Sense::hover());
@@ -314,7 +397,7 @@ fn render_category_top_songs(
     let mut child_ui = ui.new_child(egui::UiBuilder::new().max_rect(content_rect));
 
     for (idx, track) in tracks.iter().take(8).enumerate() {
-        render_hub_track_row(&mut child_ui, state, track, idx + 1, icons, image_cache);
+        render_hub_track_row(&mut child_ui, state, track, fallback_provider, idx + 1, icons, image_cache);
         child_ui.add_space(4.0);
     }
 }
@@ -323,6 +406,7 @@ fn render_hub_track_row(
     ui: &mut Ui,
     state: &AppState,
     track: &TrackResult,
+    fallback_provider: &str,
     rank: usize,
     icons: &ExploreIcons,
     image_cache: &mut RemoteImageCache,
@@ -422,7 +506,7 @@ fn render_hub_track_row(
     );
 
     if resp.clicked() || resp.double_clicked() {
-        play_track_result_helper(state, track, "youtube-wasm");
+        play_track_result_helper(state, track, fallback_provider);
     }
 }
 
@@ -431,6 +515,7 @@ fn render_category_albums(
     state: &AppState,
     explore_state: &mut ExploreState,
     cat: &GenreItem,
+    fallback_provider: &str,
     icons: &ExploreIcons,
     image_cache: &mut RemoteImageCache,
 ) {
@@ -455,11 +540,7 @@ fn render_category_albums(
 
     ui.add_space(10.0);
 
-    let albums: Vec<AlbumItem> = if !explore_state.category_albums.is_empty() {
-        explore_state.category_albums.clone()
-    } else {
-        explore_state.trending_albums.clone()
-    };
+    let albums = &explore_state.category_albums;
 
     let card_w = 160.0_f32;
     let card_h = 220.0_f32;
@@ -471,17 +552,19 @@ fn render_category_albums(
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing = vec2(gap, 0.0);
-                for album in &albums {
-                    render_category_album_card(ui, state, album, icons, image_cache, card_w, card_h);
+                for album in albums {
+                    render_category_album_card(ui, state, album, fallback_provider, icons, image_cache, card_w, card_h);
                 }
             });
         });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_category_album_card(
     ui: &mut Ui,
     state: &AppState,
     album: &AlbumItem,
+    fallback_provider: &str,
     icons: &ExploreIcons,
     image_cache: &mut RemoteImageCache,
     width: f32,
@@ -568,6 +651,6 @@ fn render_category_album_card(
     ui.painter().galley(pos2(card_rect.left() + pad + 2.0, meta_y + 16.0), artist_galley, TEXT_MUTED);
 
     if resp.clicked() {
-        play_album_item_helper(state, album, "youtube-wasm");
+        play_album_item_helper(state, album, fallback_provider);
     }
 }

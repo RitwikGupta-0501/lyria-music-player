@@ -1,6 +1,7 @@
 pub mod buttons;
 pub mod bento_card;
 pub mod empty_state;
+pub mod error_state;
 pub mod modal;
 pub mod spinner;
 pub mod status_badge;
@@ -12,6 +13,7 @@ pub mod toggle_switch;
 pub use buttons::{bento_button, danger_button, ghost_button, ghost_button_with_trailing, primary_button};
 pub use bento_card::BentoCard;
 pub use empty_state::EmptyState;
+pub use error_state::ErrorState;
 pub use modal::ConfirmationModal;
 #[allow(unused_imports)]
 pub use spinner::{paint_spinner, render_spinner};

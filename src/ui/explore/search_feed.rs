@@ -7,6 +7,7 @@ use super::state::{
     play_album_item_helper, play_local_track_helper, play_track_result_helper, ExploreIcons,
     ExploreState, SearchFilter,
 };
+use crate::ui::components::ErrorState;
 use crate::ui::player_bar::paint_icon;
 use crate::ui::theme::{ACCENT_AMBER, TEXT_MUTED, TEXT_PRIMARY};
 
@@ -70,6 +71,15 @@ pub fn render_search_results_feed(
     // ── 3. Content Sections ──
     if explore_state.is_searching {
         render_search_loading(ui, width);
+        return;
+    }
+
+    if let Some(err) = explore_state.search_error.clone() {
+        if ErrorState::render(ui, "Search failed", &err, Some("Retry")) {
+            explore_state.last_searched_query.clear();
+            explore_state.search_debounce =
+                Some(std::time::Instant::now() - std::time::Duration::from_millis(500));
+        }
         return;
     }
 

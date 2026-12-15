@@ -965,7 +965,7 @@ pub async fn get_explore_feed(state: &AppState) -> Result<Vec<crate::providers::
     if !feature_flags::FEATURE_FLAGS.is_enabled(feature_flags::FeatureFlag::PageExplore) {
         return Ok(Vec::new());
     }
-    Ok(state.provider_manager.get_all_explore_modules().await)
+    state.provider_manager.get_all_explore_modules_checked().await
 }
 
 pub async fn get_provider_modules(state: &AppState, provider_id: String) -> Result<Vec<providers::ProviderModule>, String> {
