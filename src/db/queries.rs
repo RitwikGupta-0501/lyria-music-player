@@ -1187,7 +1187,7 @@ fn map_canonical_row(row: &rusqlite::Row) -> rusqlite::Result<CanonicalSong> {
         last_played_at: row.get(7)?,
         liked: liked_i64 == 1,
         local_track_id: row.get(9)?,
-        local_file_path: row.get(11)?,
+        local_file_path: row.get(10)?,
         last_provider_id: row.get(11)?,
         last_source_id: row.get(12)?,
         duration_ms: duration_i64.map(|d| d as u64),
@@ -1807,6 +1807,72 @@ mod tests {
         let ff_aged = get_canonical_forgotten_favorites(&conn, None, 5).unwrap();
         assert_eq!(ff_aged.len(), 1);
         assert_eq!(ff_aged[0].canonical_key, "daft punk::around the world");
+    }
+
+    #[test]
+    fn test_map_canonical_row_local_and_remote_liked_songs() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_db_in_memory(&conn).unwrap();
+
+        conn.execute(
+            "INSERT INTO tracks (id, title, artist, file_path) VALUES (7, 'Local Song', 'Local Artist', '/music/local_song.flac')",
+            [],
+        )
+        .unwrap();
+
+        toggle_canonical_like(
+            &conn,
+            "local artist::local song",
+            Some("Local Song"),
+            Some("Local Artist"),
+            Some("Local Album"),
+            None,
+            Some("local"),
+            Some("/music/local_song.flac"),
+            Some(7),
+            Some(195_000),
+        )
+        .unwrap();
+
+        toggle_canonical_like(
+            &conn,
+            "remote artist::remote song",
+            Some("Remote Song"),
+            Some("Remote Artist"),
+            Some("Remote Album"),
+            Some("https://img.example/cover.jpg"),
+            Some("youtube-wasm"),
+            Some("dQw4w9WgXcQ"),
+            None,
+            Some(212_000),
+        )
+        .unwrap();
+
+        let liked = get_canonical_liked_songs(&conn, 50).unwrap();
+        assert_eq!(liked.len(), 2);
+
+        let local = liked
+            .iter()
+            .find(|s| s.canonical_key == "local artist::local song")
+            .expect("local liked song present");
+        assert_eq!(local.local_file_path.as_deref(), Some("/music/local_song.flac"));
+        assert_eq!(local.last_provider_id, "local");
+        assert_eq!(local.local_track_id, Some(7));
+
+        let remote = liked
+            .iter()
+            .find(|s| s.canonical_key == "remote artist::remote song")
+            .expect("remote liked song present");
+        assert_eq!(remote.local_file_path, None);
+        assert_eq!(remote.last_provider_id, "youtube-wasm");
+        assert_eq!(remote.last_source_id, "dQw4w9WgXcQ");
+
+        let quick_picks = get_canonical_quick_picks(&conn, None, 10).unwrap();
+        let qp_local = quick_picks
+            .iter()
+            .find(|s| s.canonical_key == "local artist::local song")
+            .unwrap();
+        assert_eq!(qp_local.local_file_path.as_deref(), Some("/music/local_song.flac"));
     }
 
     fn init_db_in_memory(conn: &Connection) -> rusqlite::Result<()> {

@@ -100,7 +100,7 @@ impl ActiveCollection {
 pub struct LibraryViewState {
     pub active_sub_tab: LibrarySubTab,
     pub active_collection: Option<ActiveCollection>,
-    pub collection_tracks: Vec<LocalTrack>,
+    pub collection_tracks: Vec<QueueTrack>,
     pub collection_tracks_loading: bool,
 
     // Cached library data
@@ -289,28 +289,19 @@ impl LibraryViewState {
                 }
             }
             ActiveCollection::Favorites => {
-                // Synthesize local tracks from liked songs
-                let tracks: Vec<LocalTrack> = self
+                self.collection_tracks = self
                     .liked_songs
                     .iter()
-                    .filter_map(|s| {
-                        let file_path = s.local_file_path.clone()?;
-                        Some(LocalTrack {
-                            id: s.local_track_id.unwrap_or(s.id),
-                            title: s.title.clone(),
-                            artist: Some(s.artist.clone()),
-                            album_id: None,
-                            genre: None,
-                            track_number: None,
-                            file_path,
-                        })
-                    })
+                    .map(lyria_core::playback::canonical_song_to_queue_track)
                     .collect();
-                self.collection_tracks = tracks;
                 self.collection_tracks_loading = false;
             }
             ActiveCollection::Downloaded => {
-                self.collection_tracks = self.downloaded_tracks.clone();
+                self.collection_tracks = self
+                    .downloaded_tracks
+                    .iter()
+                    .map(local_track_to_queue_track)
+                    .collect();
                 self.collection_tracks_loading = false;
             }
             ActiveCollection::SavedAlbum { .. } | ActiveCollection::SavedPlaylist { .. } => {
@@ -371,7 +362,16 @@ impl LibraryViewState {
 
         if let Some(mut rx) = self.pending_liked_rx.take() {
             match rx.try_recv() {
-                Ok(Ok(liked)) => self.liked_songs = liked,
+                Ok(Ok(liked)) => {
+                    self.liked_songs = liked;
+                    if matches!(self.active_collection, Some(ActiveCollection::Favorites)) {
+                        self.collection_tracks = self
+                            .liked_songs
+                            .iter()
+                            .map(lyria_core::playback::canonical_song_to_queue_track)
+                            .collect();
+                    }
+                }
                 Ok(Err(e)) => tracing::warn!("Failed to fetch liked songs: {e}"),
                 Err(oneshot::error::TryRecvError::Empty) => self.pending_liked_rx = Some(rx),
                 Err(oneshot::error::TryRecvError::Closed) => {}
@@ -390,7 +390,8 @@ impl LibraryViewState {
         if let Some(mut rx) = self.pending_collection_tracks_rx.take() {
             match rx.try_recv() {
                 Ok(Ok(tracks)) => {
-                    self.collection_tracks = tracks;
+                    self.collection_tracks =
+                        tracks.iter().map(local_track_to_queue_track).collect();
                     self.collection_tracks_loading = false;
                 }
                 Ok(Err(e)) => {
@@ -1094,7 +1095,7 @@ impl LibraryViewState {
                         let total_dur_secs: i64 = self
                             .collection_tracks
                             .iter()
-                            .map(|_| 210) // default duration estimate
+                            .map(|t| track_source_duration_secs(&t.source).unwrap_or(210))
                             .sum();
                         let dur_text = format_duration_hm(total_dur_secs);
 
@@ -1218,23 +1219,20 @@ impl LibraryViewState {
                     });
                 } else {
                     let mut double_clicked_idx = None;
-                    let cur_playing_path = state
+                    let cur_playing_source = state
                         .queue
                         .lock()
                         .ok()
                         .and_then(|q| q.current_track().cloned())
-                        .and_then(|t| match t.source {
-                            TrackSourceInfo::Local { file_path, .. } => Some(file_path),
-                            _ => None,
-                        });
+                        .map(|t| t.source);
 
                     let row_h = 32.0_f32;
                     let tracks = self.collection_tracks.clone();
 
                     for (idx, track) in tracks.iter().enumerate() {
-                        let is_active = cur_playing_path
-                            .as_deref()
-                            .is_some_and(|p| p == track.file_path);
+                        let is_active = cur_playing_source
+                            .as_ref()
+                            .is_some_and(|src| is_same_track_source(src, &track.source));
 
                         let (row_rect, row_resp) = ui.allocate_exact_size(
                             vec2(ui.available_width() - 64.0_f32, row_h),
@@ -1302,10 +1300,11 @@ impl LibraryViewState {
                             x += col_art_w;
 
                             // Duration Column
+                            let dur_label = format_track_duration(&track.source);
                             painter.text(
                                 pos2(x + col_dur_w * 0.5_f32, y),
                                 Align2::CENTER_CENTER,
-                                "3:30",
+                                &dur_label,
                                 FontId::proportional(11.0),
                                 TEXT_MUTED,
                             );
@@ -1635,56 +1634,19 @@ impl LibraryViewState {
                 let queue_tracks: Vec<QueueTrack> = self
                     .liked_songs
                     .iter()
-                    .filter_map(|s| {
-                        let file_path = s.local_file_path.clone()?;
-                        Some(QueueTrack {
-                            instance_id: uuid::Uuid::new_v4().to_string(),
-                            title: s.title.clone(),
-                            artist: Some(s.artist.clone()),
-                            track_number: None,
-                            source: TrackSourceInfo::Local {
-                                track_id: s.local_track_id.unwrap_or(s.id),
-                                file_path,
-                                album_id: None,
-                            },
-                        })
-                    })
+                    .map(lyria_core::playback::canonical_song_to_queue_track)
                     .collect();
 
-                if !queue_tracks.is_empty() {
-                    if let Ok(mut q) = state.queue.lock() {
-                        let _ = q.set_queue(queue_tracks.clone(), 0);
-                    }
-                    if let Some(first) = queue_tracks.first() {
-                        lyria_core::playback::play_queue_track(state, first);
-                    }
-                }
+                set_queue_and_play(state, queue_tracks, 0);
             }
             ActiveCollection::Downloaded => {
                 let queue_tracks: Vec<QueueTrack> = self
                     .downloaded_tracks
                     .iter()
-                    .map(|t| QueueTrack {
-                        instance_id: uuid::Uuid::new_v4().to_string(),
-                        title: t.title.clone(),
-                        artist: t.artist.clone(),
-                        track_number: t.track_number,
-                        source: TrackSourceInfo::Local {
-                            track_id: t.id,
-                            file_path: t.file_path.clone(),
-                            album_id: t.album_id,
-                        },
-                    })
+                    .map(local_track_to_queue_track)
                     .collect();
 
-                if !queue_tracks.is_empty() {
-                    if let Ok(mut q) = state.queue.lock() {
-                        let _ = q.set_queue(queue_tracks.clone(), 0);
-                    }
-                    if let Some(first) = queue_tracks.first() {
-                        lyria_core::playback::play_queue_track(state, first);
-                    }
-                }
+                set_queue_and_play(state, queue_tracks, 0);
             }
             ActiveCollection::SavedAlbum { .. } | ActiveCollection::SavedPlaylist { .. } => {
                 self.show_toast("Remote collections cannot be played offline", false);
@@ -1704,6 +1666,21 @@ impl LibraryViewState {
             return;
         }
 
+        if matches!(self.active_collection, Some(ActiveCollection::Favorites)) {
+            if let Some(track) = self.collection_tracks.get(start_idx) {
+                if let TrackSourceInfo::Local { file_path, .. } = &track.source {
+                    if file_path.is_empty() {
+                        if let Some(song) = self.liked_songs.get(start_idx) {
+                            let federated =
+                                lyria_core::playback::canonical_song_to_federated_track(song, None);
+                            lyria_core::playback::play_federated_track(state, &federated);
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+
         let queue_tracks: Vec<QueueTrack> = self
             .collection_tracks
             .iter()
@@ -1712,20 +1689,76 @@ impl LibraryViewState {
                 title: t.title.clone(),
                 artist: t.artist.clone(),
                 track_number: t.track_number,
-                source: TrackSourceInfo::Local {
-                    track_id: t.id,
-                    file_path: t.file_path.clone(),
-                    album_id: t.album_id,
-                },
+                source: t.source.clone(),
             })
             .collect();
 
-        if let Ok(mut q) = state.queue.lock() {
-            let _ = q.set_queue(queue_tracks.clone(), start_idx);
-        }
-        if let Some(track) = queue_tracks.get(start_idx) {
-            lyria_core::playback::play_queue_track(state, track);
-        }
+        set_queue_and_play(state, queue_tracks, start_idx);
+    }
+}
+
+fn local_track_to_queue_track(track: &LocalTrack) -> QueueTrack {
+    QueueTrack {
+        instance_id: uuid::Uuid::new_v4().to_string(),
+        title: track.title.clone(),
+        artist: track.artist.clone(),
+        track_number: track.track_number,
+        source: TrackSourceInfo::Local {
+            track_id: track.id,
+            file_path: track.file_path.clone(),
+            album_id: track.album_id,
+        },
+    }
+}
+
+fn set_queue_and_play(state: &AppState, queue_tracks: Vec<QueueTrack>, start_idx: usize) {
+    if queue_tracks.is_empty() || start_idx >= queue_tracks.len() {
+        return;
+    }
+    if let Ok(mut q) = state.queue.lock() {
+        let _ = q.set_queue(queue_tracks.clone(), start_idx);
+    }
+    if let Some(track) = queue_tracks.get(start_idx) {
+        lyria_core::playback::play_queue_track(state, track);
+    }
+}
+
+fn is_same_track_source(a: &TrackSourceInfo, b: &TrackSourceInfo) -> bool {
+    match (a, b) {
+        (
+            TrackSourceInfo::Local { file_path: p1, .. },
+            TrackSourceInfo::Local { file_path: p2, .. },
+        ) => !p1.is_empty() && p1 == p2,
+        (
+            TrackSourceInfo::Remote {
+                provider_id: p1,
+                remote_track_id: s1,
+                ..
+            },
+            TrackSourceInfo::Remote {
+                provider_id: p2,
+                remote_track_id: s2,
+                ..
+            },
+        ) => p1 == p2 && s1 == s2,
+        _ => false,
+    }
+}
+
+fn track_source_duration_secs(source: &TrackSourceInfo) -> Option<i64> {
+    match source {
+        TrackSourceInfo::Remote {
+            duration_ms: Some(ms),
+            ..
+        } if *ms > 0 => i64::try_from(ms / 1000).ok(),
+        _ => None,
+    }
+}
+
+fn format_track_duration(source: &TrackSourceInfo) -> String {
+    match track_source_duration_secs(source) {
+        Some(secs) => format!("{}:{:02}", secs / 60, secs % 60),
+        None => "—".to_string(),
     }
 }
 
@@ -2155,5 +2188,85 @@ mod tests {
         // ScrollArea clip rect min.y must be strictly >= header_rect.bottom()
         let scroll_clip_min_y = header_rect.bottom();
         assert!(scroll_clip_min_y >= line_y);
+    }
+
+    #[test]
+    fn test_favorites_collection_includes_local_and_remote_liked_songs() {
+        let local_liked = CanonicalSong {
+            id: 1,
+            canonical_key: "local::one".to_string(),
+            title: "Local Track".to_string(),
+            artist: "Local Artist".to_string(),
+            album: Some("Local Album".to_string()),
+            cover_art_url: None,
+            play_count: 2,
+            last_played_at: None,
+            liked: true,
+            local_track_id: Some(10),
+            local_file_path: Some("/music/local.flac".to_string()),
+            last_provider_id: "local".to_string(),
+            last_source_id: "10".to_string(),
+            duration_ms: Some(185_000),
+        };
+        let remote_liked = CanonicalSong {
+            id: 2,
+            canonical_key: "remote::two".to_string(),
+            title: "Remote Track".to_string(),
+            artist: "Remote Artist".to_string(),
+            album: None,
+            cover_art_url: Some("https://img.example/2.jpg".to_string()),
+            play_count: 1,
+            last_played_at: None,
+            liked: true,
+            local_track_id: None,
+            local_file_path: None,
+            last_provider_id: "youtube".to_string(),
+            last_source_id: "yt_vid_2".to_string(),
+            duration_ms: Some(215_000),
+        };
+        let orphaned_local = CanonicalSong {
+            id: 3,
+            canonical_key: "orphaned::three".to_string(),
+            title: "Deleted Local".to_string(),
+            artist: "Gone Artist".to_string(),
+            album: None,
+            cover_art_url: None,
+            play_count: 1,
+            last_played_at: None,
+            liked: true,
+            local_track_id: None,
+            local_file_path: None,
+            last_provider_id: "local".to_string(),
+            last_source_id: "30".to_string(),
+            duration_ms: None,
+        };
+
+        let tracks: Vec<QueueTrack> = [local_liked, remote_liked, orphaned_local]
+            .iter()
+            .map(lyria_core::playback::canonical_song_to_queue_track)
+            .collect();
+
+        assert_eq!(tracks.len(), 3);
+        assert!(matches!(
+            &tracks[0].source,
+            TrackSourceInfo::Local { file_path, .. } if file_path == "/music/local.flac"
+        ));
+        assert!(matches!(
+            &tracks[1].source,
+            TrackSourceInfo::Remote {
+                provider_id,
+                remote_track_id,
+                duration_ms: Some(215_000),
+                ..
+            } if provider_id == "youtube" && remote_track_id == "yt_vid_2"
+        ));
+        assert!(matches!(
+            &tracks[2].source,
+            TrackSourceInfo::Local { file_path, .. } if file_path.is_empty()
+        ));
+        assert_eq!(format_track_duration(&tracks[1].source), "3:35");
+        assert_eq!(format_track_duration(&tracks[2].source), "—");
+        assert!(is_same_track_source(&tracks[1].source, &tracks[1].source));
+        assert!(!is_same_track_source(&tracks[2].source, &tracks[2].source));
     }
 }
