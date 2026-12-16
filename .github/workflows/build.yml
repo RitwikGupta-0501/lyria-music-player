@@ -1,0 +1,366 @@
+name: Manual Developer Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Branch, tag, or commit SHA to build (leave blank to build the workflow ref)"
+        required: false
+        default: ""
+        type: string
+      build_linux:
+        description: "Build for Linux (x86_64)"
+        required: false
+        default: false
+        type: boolean
+      build_windows:
+        description: "Build for Windows (x86_64)"
+        required: false
+        default: false
+        type: boolean
+      build_macos:
+        description: "Build for macOS (Apple Silicon / aarch64)"
+        required: false
+        default: false
+        type: boolean
+      run_tests:
+        description: "Run test suite before building release artifacts"
+        required: false
+        default: false
+        type: boolean
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+  APPIMAGE_EXTRACT_AND_RUN: 1
+  CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+
+jobs:
+  authorize:
+    name: Approval & Validation
+    runs-on: ubuntu-latest
+    # Configure "manual-builds" in Settings -> Environments with Required Reviewers
+    # to restrict who can approve and execute manual developer builds.
+    environment: manual-builds
+    steps:
+      - name: Validate platform selection
+        shell: bash
+        run: |
+          if [[ "${{ inputs.build_linux }}" != "true" && "${{ inputs.build_windows }}" != "true" && "${{ inputs.build_macos }}" != "true" ]]; then
+            echo "::error::Select at least one target OS (build_linux, build_windows, or build_macos)."
+            exit 1
+          fi
+          echo "Approved run triggered by: ${{ github.actor }}"
+          echo "Target ref: ${{ inputs.branch || github.ref }}"
+
+  build-linux:
+    name: Build (Linux x86_64)
+    needs: authorize
+    if: ${{ inputs.build_linux == true }}
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch || github.ref }}
+
+      - name: Detect workspace stack
+        id: detect
+        shell: bash
+        run: |
+          if [ -f Cargo.toml ] && grep -q 'lyria-sandbox-helper' Cargo.toml; then
+            echo "mode=egui" >> "$GITHUB_OUTPUT"
+          elif [ -d src-tauri ] && [ -f package.json ]; then
+            echo "mode=tauri" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Unsupported branch layout (expected pure-Rust Cargo.toml or src-tauri/package.json)."
+            exit 1
+          fi
+
+      - name: Setup Bun (Tauri)
+        if: ${{ steps.detect.outputs.mode == 'tauri' }}
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ steps.detect.outputs.mode == 'egui' && '.' || 'src-tauri' }}
+          cache-all-crates: true
+
+      - name: Install Linux dependencies (egui)
+        if: ${{ steps.detect.outputs.mode == 'egui' }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            mold \
+            libwebkit2gtk-4.1-dev \
+            libdbus-1-dev \
+            libasound2-dev \
+            libwayland-dev \
+            libxkbcommon-dev \
+            xvfb
+
+      - name: Install Linux dependencies (Tauri)
+        if: ${{ steps.detect.outputs.mode == 'tauri' }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            mold \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libasound2-dev \
+            rpm
+
+      - name: Install frontend dependencies (Tauri)
+        if: ${{ steps.detect.outputs.mode == 'tauri' }}
+        run: bun install --frozen-lockfile
+
+      - name: Run tests (egui)
+        if: ${{ inputs.run_tests == true && steps.detect.outputs.mode == 'egui' }}
+        env:
+          RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo build --bin lyria-sandbox-helper
+          xvfb-run -a cargo test
+
+      - name: Run tests (Tauri)
+        if: ${{ inputs.run_tests == true && steps.detect.outputs.mode == 'tauri' }}
+        run: |
+          bun test
+          bun run check
+          cd src-tauri
+          cargo test
+
+      - name: Build release binaries (egui)
+        if: ${{ steps.detect.outputs.mode == 'egui' }}
+        env:
+          RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+        run: cargo build --release --bin lyria --bin lyria-sandbox-helper
+
+      - name: Package egui Linux archive
+        if: ${{ steps.detect.outputs.mode == 'egui' }}
+        shell: bash
+        run: |
+          mkdir -p dist
+          tar -czf dist/lyria-linux-x86_64.tar.gz -C target/release lyria lyria-sandbox-helper
+
+      - name: Upload egui Linux artifact
+        if: ${{ steps.detect.outputs.mode == 'egui' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lyria-egui-linux-x86_64
+          path: dist/lyria-linux-x86_64.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Build release bundle (Tauri)
+        if: ${{ steps.detect.outputs.mode == 'tauri' }}
+        env:
+          RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+        run: bun run tauri build -- --bundles deb,rpm,appimage
+
+      - name: Upload Tauri Linux artifact
+        if: ${{ steps.detect.outputs.mode == 'tauri' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lyria-tauri-linux-x86_64
+          path: src-tauri/target/release/bundle
+          if-no-files-found: error
+          retention-days: 14
+
+  build-windows:
+    name: Build (Windows x86_64)
+    needs: authorize
+    if: ${{ inputs.build_windows == true }}
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch || github.ref }}
+
+      - name: Detect workspace stack
+        id: detect
+        shell: bash
+        run: |
+          if [ -f Cargo.toml ] && grep -q 'lyria-sandbox-helper' Cargo.toml; then
+            echo "mode=egui" >> "$GITHUB_OUTPUT"
+          elif [ -d src-tauri ] && [ -f package.json ]; then
+            echo "mode=tauri" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Unsupported branch layout (expected pure-Rust Cargo.toml or src-tauri/package.json)."
+            exit 1
+          fi
+
+      - name: Setup Bun (Tauri)
+        if: ${{ steps.detect.outputs.mode == 'tauri' }}
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: x86_64-pc-windows-msvc
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ steps.detect.outputs.mode == 'egui' && '.' || 'src-tauri' }}
+          cache-all-crates: true
+
+      - name: Install frontend dependencies (Tauri)
+        if: ${{ steps.detect.outputs.mode == 'tauri' }}
+        run: bun install --frozen-lockfile
+
+      - name: Run tests (egui)
+        if: ${{ inputs.run_tests == true && steps.detect.outputs.mode == 'egui' }}
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo build --bin lyria-sandbox-helper
+          cargo test
+
+      - name: Run tests (Tauri)
+        if: ${{ inputs.run_tests == true && steps.detect.outputs.mode == 'tauri' }}
+        shell: bash
+        run: |
+          bun test
+          bun run check
+          cd src-tauri
+          cargo test
+
+      - name: Build release binaries (egui)
+        if: ${{ steps.detect.outputs.mode == 'egui' }}
+        run: cargo build --release --bin lyria --bin lyria-sandbox-helper
+
+      - name: Upload egui Windows artifact
+        if: ${{ steps.detect.outputs.mode == 'egui' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lyria-egui-windows-x86_64
+          path: |
+            target/release/lyria.exe
+            target/release/lyria-sandbox-helper.exe
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Build release bundle (Tauri)
+        if: ${{ steps.detect.outputs.mode == 'tauri' }}
+        env:
+          RUSTFLAGS: "-C link-arg=-fuse-ld=lld"
+        run: bun run tauri build -- --bundles nsis,msi
+
+      - name: Upload Tauri Windows artifact
+        if: ${{ steps.detect.outputs.mode == 'tauri' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lyria-tauri-windows-x86_64
+          path: src-tauri/target/release/bundle
+          if-no-files-found: error
+          retention-days: 14
+
+  build-macos:
+    name: Build (macOS aarch64)
+    needs: authorize
+    if: ${{ inputs.build_macos == true }}
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch || github.ref }}
+
+      - name: Detect workspace stack
+        id: detect
+        shell: bash
+        run: |
+          if [ -f Cargo.toml ] && grep -q 'lyria-sandbox-helper' Cargo.toml; then
+            echo "mode=egui" >> "$GITHUB_OUTPUT"
+          elif [ -d src-tauri ] && [ -f package.json ]; then
+            echo "mode=tauri" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Unsupported branch layout (expected pure-Rust Cargo.toml or src-tauri/package.json)."
+            exit 1
+          fi
+
+      - name: Setup Bun (Tauri)
+        if: ${{ steps.detect.outputs.mode == 'tauri' }}
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: aarch64-apple-darwin
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ steps.detect.outputs.mode == 'egui' && '.' || 'src-tauri' }}
+          cache-all-crates: true
+
+      - name: Install frontend dependencies (Tauri)
+        if: ${{ steps.detect.outputs.mode == 'tauri' }}
+        run: bun install --frozen-lockfile
+
+      - name: Run tests (egui)
+        if: ${{ inputs.run_tests == true && steps.detect.outputs.mode == 'egui' }}
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo build --bin lyria-sandbox-helper
+          cargo test
+
+      - name: Run tests (Tauri)
+        if: ${{ inputs.run_tests == true && steps.detect.outputs.mode == 'tauri' }}
+        run: |
+          bun test
+          bun run check
+          cd src-tauri
+          cargo test
+
+      - name: Build release binaries (egui)
+        if: ${{ steps.detect.outputs.mode == 'egui' }}
+        run: cargo build --release --bin lyria --bin lyria-sandbox-helper
+
+      - name: Package egui macOS archive
+        if: ${{ steps.detect.outputs.mode == 'egui' }}
+        shell: bash
+        run: |
+          mkdir -p dist
+          tar -czf dist/lyria-macos-aarch64.tar.gz -C target/release lyria lyria-sandbox-helper
+
+      - name: Upload egui macOS artifact
+        if: ${{ steps.detect.outputs.mode == 'egui' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lyria-egui-macos-aarch64
+          path: dist/lyria-macos-aarch64.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Build release bundle (Tauri)
+        if: ${{ steps.detect.outputs.mode == 'tauri' }}
+        run: bun run tauri build -- --bundles dmg,app
+
+      - name: Upload Tauri macOS artifact
+        if: ${{ steps.detect.outputs.mode == 'tauri' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lyria-tauri-macos-aarch64
+          path: src-tauri/target/release/bundle
+          if-no-files-found: error
+          retention-days: 14
