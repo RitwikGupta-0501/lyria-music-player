@@ -1,4 +1,4 @@
-name: Continuous Integration & Cache Warmup
+name: Continuous Integration
 
 on:
   push:
@@ -8,7 +8,6 @@ on:
   schedule:
     # Keep GitHub Actions cache warm every Sunday at 00:00 UTC (prevents 7-day eviction)
     - cron: "0 0 * * 0"
-  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -21,7 +20,7 @@ env:
 
 jobs:
   check-linux:
-    name: Check & Cache (Linux)
+    name: Check & Test (Linux)
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout repository
@@ -65,19 +64,14 @@ jobs:
         run: bun run check
 
       - name: Run backend tests
-        run: |
-          cd src-tauri
-          cargo test
-
-      - name: Compile backend release dependencies
         env:
           RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
         run: |
           cd src-tauri
-          cargo build --release
+          cargo test
 
   check-windows:
-    name: Check & Cache (Windows)
+    name: Check & Test (Windows)
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -102,16 +96,22 @@ jobs:
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
 
-      - name: Compile backend release dependencies
+      - name: Frontend unit tests
+        run: bun test
+
+      - name: Frontend type & integrity check
+        run: bun run check
+
+      - name: Run backend tests
         env:
           RUSTFLAGS: "-C link-arg=-fuse-ld=lld"
         run: |
           cd src-tauri
-          cargo build --release
+          cargo test
 
   check-macos:
-    name: Check & Cache (macOS)
-    runs-on: macos-14
+    name: Check & Test (macOS)
+    runs-on: macos-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -135,7 +135,13 @@ jobs:
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
 
-      - name: Compile backend release dependencies
+      - name: Frontend unit tests
+        run: bun test
+
+      - name: Frontend type & integrity check
+        run: bun run check
+
+      - name: Run backend tests
         run: |
           cd src-tauri
-          cargo build --release
+          cargo test

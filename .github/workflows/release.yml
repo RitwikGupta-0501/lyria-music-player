@@ -4,7 +4,6 @@ on:
   push:
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+*"
-  workflow_dispatch:
 
 permissions:
   contents: write
@@ -16,7 +15,25 @@ env:
   CMAKE_POLICY_VERSION_MINIMUM: "3.5"
 
 jobs:
+  verify-main-tag:
+    name: Verify Tag Is On main
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify tagged commit is an ancestor of origin/main
+        run: |
+          git fetch origin main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Tag $GITHUB_REF_NAME ($GITHUB_SHA) is not an ancestor of origin/main. Releases must be tagged on main."
+            exit 1
+          fi
+
   build-release:
+    needs: verify-main-tag
     name: Build (${{ matrix.platform.name }})
     runs-on: ${{ matrix.platform.os }}
     strategy:
