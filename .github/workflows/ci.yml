@@ -1,14 +1,12 @@
-name: Continuous Integration & Cache Warmup
+name: Continuous Integration
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "feat/egui-migration-foundation" ]
   pull_request:
-    branches: [ "main" ]
   schedule:
     # Keep GitHub Actions cache warm every Sunday at 00:00 UTC (prevents 7-day eviction)
     - cron: "0 0 * * 0"
-  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -21,7 +19,7 @@ env:
 
 jobs:
   check-linux:
-    name: Check & Cache (Linux)
+    name: Check & Test (Linux)
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout repository
@@ -51,21 +49,22 @@ jobs:
             xvfb
 
       - name: Run clippy
+        env:
+          RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
         run: cargo clippy --all-targets -- -D warnings
 
       - name: Build sandbox helper binary
+        env:
+          RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
         run: cargo build --bin lyria-sandbox-helper
 
       - name: Run unit tests
-        run: xvfb-run -a cargo test
-
-      - name: Build release binaries
         env:
           RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
-        run: cargo build --release --bin lyria --bin lyria-sandbox-helper
+        run: xvfb-run -a cargo test
 
   check-windows:
-    name: Check & Build (Windows)
+    name: Check & Test (Windows)
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -91,21 +90,8 @@ jobs:
       - name: Run unit tests
         run: cargo test
 
-      - name: Build release binaries
-        run: cargo build --release --bin lyria --bin lyria-sandbox-helper
-
-      - name: Upload Windows release binaries artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: lyria-windows-x86_64
-          path: |
-            target/release/lyria.exe
-            target/release/lyria-sandbox-helper.exe
-          if-no-files-found: error
-          retention-days: 14
-
   check-macos:
-    name: Check & Cache (macOS)
+    name: Check & Test (macOS)
     runs-on: macos-latest
     steps:
       - name: Checkout repository
@@ -125,5 +111,8 @@ jobs:
       - name: Run clippy
         run: cargo clippy --all-targets -- -D warnings
 
-      - name: Build release binaries
-        run: cargo build --release --bin lyria --bin lyria-sandbox-helper
+      - name: Build sandbox helper binary
+        run: cargo build --bin lyria-sandbox-helper
+
+      - name: Run unit tests
+        run: cargo test
