@@ -863,6 +863,83 @@ pub fn stop_playback(state: &AppState) -> bool {
     sent
 }
 
+/// Maps a [`CanonicalSong`] into a playable [`TrackSourceInfo`] when a valid
+/// local file path or non-local remote provider + source ID is available.
+pub fn canonical_song_to_source(
+    song: &crate::db::queries::CanonicalSong,
+    cover_override: Option<String>,
+) -> Option<TrackSourceInfo> {
+    if let Some(ref fp) = song.local_file_path {
+        if !fp.trim().is_empty() {
+            return Some(TrackSourceInfo::Local {
+                track_id: song.local_track_id.unwrap_or(song.id),
+                file_path: fp.clone(),
+                album_id: None,
+            });
+        }
+    }
+
+    let provider = song.last_provider_id.trim();
+    let source_id = song.last_source_id.trim();
+    if !provider.is_empty()
+        && provider != "local"
+        && !source_id.is_empty()
+        && !source_id.contains("::")
+    {
+        return Some(TrackSourceInfo::Remote {
+            provider_id: provider.to_string(),
+            remote_track_id: source_id.to_string(),
+            stream_url: None,
+            quality_hint: None,
+            cover_art_url: cover_override.or_else(|| song.cover_art_url.clone()),
+            duration_ms: song.duration_ms,
+        });
+    }
+
+    None
+}
+
+/// Converts a [`CanonicalSong`] into a [`QueueTrack`] ready for `play_queue_track`.
+/// Orphaned `"local"` entries with no file path receive an empty local path so
+/// queue playback surfaces an error instead of passing a local ID to a remote provider.
+pub fn canonical_song_to_queue_track(song: &crate::db::queries::CanonicalSong) -> QueueTrack {
+    let source = canonical_song_to_source(song, None).unwrap_or_else(|| TrackSourceInfo::Local {
+        track_id: song.local_track_id.unwrap_or(song.id),
+        file_path: String::new(),
+        album_id: None,
+    });
+    QueueTrack {
+        instance_id: uuid::Uuid::new_v4().to_string(),
+        title: song.title.clone(),
+        artist: Some(song.artist.clone()),
+        track_number: None,
+        source,
+    }
+}
+
+/// Converts a [`CanonicalSong`] into a [`FederatedTrack`], preserving an optional
+/// resolved cover art override (e.g., extracted local artwork cache).
+pub fn canonical_song_to_federated_track(
+    song: &crate::db::queries::CanonicalSong,
+    cover_override: Option<String>,
+) -> FederatedTrack {
+    let cover = cover_override.or_else(|| song.cover_art_url.clone());
+    let source = canonical_song_to_source(song, cover.clone());
+    FederatedTrack {
+        canonical_key: song.canonical_key.clone(),
+        title: song.title.clone(),
+        artist: song.artist.clone(),
+        album: song.album.clone(),
+        isrc: None,
+        cover_art_url: cover,
+        duration_ms: song.duration_ms,
+        play_count: song.play_count as u64,
+        seed_provenance: None,
+        sources: source.into_iter().collect(),
+        liked: song.liked,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2154,5 +2231,81 @@ mod tests {
 
         // At start with RepeatMode::Off, skip_prev returns false
         assert!(!skip_prev_in_queue(&env.state));
+    }
+
+    #[test]
+    fn test_canonical_song_to_source_and_queue_track() {
+        use crate::db::queries::CanonicalSong;
+
+        let local_song = CanonicalSong {
+            id: 1,
+            canonical_key: "artist::local".to_string(),
+            title: "Local Track".to_string(),
+            artist: "Artist".to_string(),
+            album: Some("Album".to_string()),
+            cover_art_url: None,
+            play_count: 3,
+            last_played_at: None,
+            liked: true,
+            local_track_id: Some(42),
+            local_file_path: Some("/music/track.flac".to_string()),
+            last_provider_id: "local".to_string(),
+            last_source_id: "42".to_string(),
+            duration_ms: Some(180_000),
+        };
+        let local_qt = canonical_song_to_queue_track(&local_song);
+        assert!(matches!(
+            local_qt.source,
+            TrackSourceInfo::Local { track_id: 42, ref file_path, .. } if file_path == "/music/track.flac"
+        ));
+
+        let remote_song = CanonicalSong {
+            id: 2,
+            canonical_key: "artist::remote".to_string(),
+            title: "Remote Track".to_string(),
+            artist: "Artist".to_string(),
+            album: None,
+            cover_art_url: Some("https://img.example/a.jpg".to_string()),
+            play_count: 1,
+            last_played_at: None,
+            liked: true,
+            local_track_id: None,
+            local_file_path: None,
+            last_provider_id: "youtube-wasm".to_string(),
+            last_source_id: "vid-99".to_string(),
+            duration_ms: Some(210_000),
+        };
+        let remote_qt = canonical_song_to_queue_track(&remote_song);
+        assert!(matches!(
+            remote_qt.source,
+            TrackSourceInfo::Remote {
+                ref provider_id,
+                ref remote_track_id,
+                stream_url: None,
+                duration_ms: Some(210_000),
+                ..
+            } if provider_id == "youtube-wasm" && remote_track_id == "vid-99"
+        ));
+
+        // Orphaned local track (no file_path, provider == "local") must NOT emit a Remote source with numeric ID
+        let orphaned_local = CanonicalSong {
+            local_file_path: None,
+            ..local_song
+        };
+        assert!(canonical_song_to_source(&orphaned_local, None).is_none());
+        let orphaned_qt = canonical_song_to_queue_track(&orphaned_local);
+        assert!(matches!(
+            orphaned_qt.source,
+            TrackSourceInfo::Local { ref file_path, .. } if file_path.is_empty()
+        ));
+        let orphaned_fed = canonical_song_to_federated_track(&orphaned_local, None);
+        assert!(orphaned_fed.sources.is_empty());
+
+        // Invalid canonical-key-like remote source ID is rejected
+        let bad_remote = CanonicalSong {
+            last_source_id: "artist::title".to_string(),
+            ..remote_song
+        };
+        assert!(canonical_song_to_source(&bad_remote, None).is_none());
     }
 }

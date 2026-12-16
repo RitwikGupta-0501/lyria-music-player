@@ -1089,105 +1089,24 @@ impl RecommendationCompiler {
 
     fn canonical_songs_to_federated(&self, songs: Vec<CanonicalSong>) -> Vec<FederatedTrack> {
         let artwork_dir = self.db_path.parent().and_then(|p| p.parent()).map(|p| p.join("artwork"));
-        let default_provider = self.open_read_conn().ok()
-            .and_then(|conn| queries::get_setting(&conn, "default_remote_provider").ok().flatten())
-            .filter(|p| p != "local" && !p.trim().is_empty())
-            .unwrap_or_else(|| "youtube-wasm".to_string());
 
-        songs.into_iter().map(|s| {
-            let mut resolved_cover = s.cover_art_url.clone();
-            if resolved_cover.is_none() {
-                if let Some(local_id) = s.local_track_id {
-                    if let Some(ref art_dir) = artwork_dir {
-                        let candidate_path = art_dir.join(format!("{}.jpg", local_id));
-                        if candidate_path.exists() {
-                            resolved_cover = Some(candidate_path.to_string_lossy().to_string());
+        songs
+            .into_iter()
+            .map(|s| {
+                let mut resolved_cover = s.cover_art_url.clone();
+                if resolved_cover.is_none() {
+                    if let Some(local_id) = s.local_track_id {
+                        if let Some(ref art_dir) = artwork_dir {
+                            let candidate_path = art_dir.join(format!("{}.jpg", local_id));
+                            if candidate_path.exists() {
+                                resolved_cover = Some(candidate_path.to_string_lossy().to_string());
+                            }
                         }
                     }
                 }
-            }
-
-            let source = if let Some(local_id) = s.local_track_id {
-                if let Some(ref fp) = s.local_file_path {
-                    if !fp.is_empty() {
-                        TrackSourceInfo::Local {
-                            track_id: local_id,
-                            file_path: fp.clone(),
-                            album_id: None,
-                        }
-                    } else {
-                        TrackSourceInfo::Remote {
-                            provider_id: if s.last_provider_id == "local" || s.last_provider_id.is_empty() { default_provider.clone() } else { s.last_provider_id },
-                            remote_track_id: s.last_source_id,
-                            stream_url: None,
-                            quality_hint: None,
-                            cover_art_url: resolved_cover.clone(),
-                            duration_ms: s.duration_ms,
-                        }
-                    }
-                } else {
-                    TrackSourceInfo::Remote {
-                        provider_id: if s.last_provider_id == "local" || s.last_provider_id.is_empty() { default_provider.clone() } else { s.last_provider_id },
-                        remote_track_id: s.last_source_id,
-                        stream_url: None,
-                        quality_hint: None,
-                        cover_art_url: resolved_cover.clone(),
-                        duration_ms: s.duration_ms,
-                    }
-                }
-            } else if s.last_provider_id == "local" || s.last_provider_id.is_empty() {
-                if let Some(ref fp) = s.local_file_path {
-                    if !fp.is_empty() {
-                        TrackSourceInfo::Local {
-                            track_id: 0,
-                            file_path: fp.clone(),
-                            album_id: None,
-                        }
-                    } else {
-                        TrackSourceInfo::Remote {
-                            provider_id: default_provider.clone(),
-                            remote_track_id: s.last_source_id,
-                            stream_url: None,
-                            quality_hint: None,
-                            cover_art_url: resolved_cover.clone(),
-                            duration_ms: s.duration_ms,
-                        }
-                    }
-                } else {
-                    TrackSourceInfo::Remote {
-                        provider_id: default_provider.clone(),
-                        remote_track_id: s.last_source_id,
-                        stream_url: None,
-                        quality_hint: None,
-                        cover_art_url: resolved_cover.clone(),
-                        duration_ms: s.duration_ms,
-                    }
-                }
-            } else {
-                TrackSourceInfo::Remote {
-                    provider_id: s.last_provider_id,
-                    remote_track_id: s.last_source_id,
-                    stream_url: None,
-                    quality_hint: None,
-                    cover_art_url: resolved_cover.clone(),
-                    duration_ms: s.duration_ms,
-                }
-            };
-
-            FederatedTrack {
-                canonical_key: s.canonical_key,
-                title: s.title,
-                artist: s.artist,
-                album: s.album,
-                isrc: None,
-                cover_art_url: resolved_cover,
-                duration_ms: s.duration_ms,
-                play_count: s.play_count as u64,
-                seed_provenance: None,
-                sources: vec![source],
-                liked: s.liked,
-            }
-        }).collect()
+                crate::queue::playback::canonical_song_to_federated_track(&s, resolved_cover)
+            })
+            .collect()
     }
 }
 
