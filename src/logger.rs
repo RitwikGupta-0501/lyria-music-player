@@ -7,8 +7,25 @@ use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::EnvFilter;
 
 static LOG_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
+static LOG_REVISION: AtomicU64 = AtomicU64::new(0);
 static LOG_COLLECTION_ENABLED: AtomicBool = AtomicBool::new(true);
 const MAX_LOG_ENTRIES: usize = 500;
+
+/// Monotonic revision bumped whenever entries are pushed to or cleared from `LOG_BUFFER`.
+pub fn log_revision() -> u64 {
+    LOG_REVISION.load(Ordering::Relaxed)
+}
+
+/// Formats a Unix timestamp in milliseconds as `HH:MM:SS.mmm` (UTC).
+pub fn format_timestamp_ms(timestamp_ms: i64) -> String {
+    let total_ms = timestamp_ms.max(0) as u64;
+    let ms = total_ms % 1000;
+    let total_secs = total_ms / 1000;
+    let secs = total_secs % 60;
+    let mins = (total_secs / 60) % 60;
+    let hours = (total_secs / 3600) % 24;
+    format!("{hours:02}:{mins:02}:{secs:02}.{ms:03}")
+}
 
 pub fn is_log_collection_enabled() -> bool {
     LOG_COLLECTION_ENABLED.load(Ordering::Relaxed)
@@ -39,7 +56,7 @@ pub fn push_log(category: &str, level: &str, message: &str) {
     let id = LOG_ID_COUNTER.fetch_add(1, Ordering::Relaxed);
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
+        .map(|d| d.as_millis() as i64)
         .unwrap_or(0);
 
     let entry = LogEntry {
@@ -55,6 +72,7 @@ pub fn push_log(category: &str, level: &str, message: &str) {
             buffer.pop_front();
         }
         buffer.push_back(entry);
+        LOG_REVISION.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -159,6 +177,7 @@ pub fn get_debug_logs() -> Vec<LogEntry> {
 pub fn clear_debug_logs() {
     if let Ok(mut buffer) = LOG_BUFFER.lock() {
         buffer.clear();
+        LOG_REVISION.fetch_add(1, Ordering::Relaxed);
     }
     push_log("System", "INFO", "Debug log buffer cleared");
 }
@@ -167,7 +186,15 @@ pub fn copy_debug_log_to_clipboard() -> String {
     if let Ok(buffer) = LOG_BUFFER.lock() {
         buffer
             .iter()
-            .map(|e| format!("[{}] [{}] [{}] {}", e.timestamp, e.level, e.category, e.message))
+            .map(|e| {
+                format!(
+                    "[{}] [{}] [{}] {}",
+                    format_timestamp_ms(e.timestamp),
+                    e.level,
+                    e.category,
+                    e.message
+                )
+            })
             .collect::<Vec<_>>()
             .join("\n")
     } else {
@@ -196,4 +223,18 @@ pub fn set_log_collection_enabled(enabled: bool) {
 
 pub fn get_log_collection_enabled() -> bool {
     is_log_collection_enabled()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_format_timestamp_ms() {
+        assert_eq!(format_timestamp_ms(0), "00:00:00.000");
+        // 01:02:03.456 UTC
+        let ms = (3600 + 2 * 60 + 3) * 1000 + 456;
+        assert_eq!(format_timestamp_ms(ms), "01:02:03.456");
+        assert_eq!(format_timestamp_ms(-500), "00:00:00.000");
+    }
 }

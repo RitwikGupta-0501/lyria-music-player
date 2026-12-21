@@ -1,120 +1,299 @@
+use std::time::{Duration, Instant};
+
 use egui::{vec2, Align, Align2, Color32, Layout, RichText, ScrollArea, TextEdit, Ui};
-use lyria_core::logger::{LogEntry, LOG_BUFFER};
+use lyria_core::logger::{
+    clear_debug_logs, copy_debug_log_to_clipboard, format_timestamp_ms, log_revision, LogEntry,
+    LOG_BUFFER,
+};
+
+use super::sidebar::ActiveTab;
 use super::theme::{
-    ACCENT_AMBER, BORDER_SUBTLE, PLAYING_CORAL, SURFACE_ACTIVE, SURFACE_ELEVATED,
-    TEXT_MUTED, TEXT_PRIMARY,
+    ACCENT_AMBER, BORDER_SUBTLE, PLAYING_CORAL, SURFACE_ACTIVE, SURFACE_ELEVATED, TEXT_MUTED,
+    TEXT_PRIMARY,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum LevelFilter {
+pub enum CategoryFilter {
     #[default]
     All,
-    Error,
-    Warn,
-    Info,
+    System,
+    Backend,
+    Frontend,
+    Wasm,
+    Sandbox,
+    Audio,
+    Database,
+    Network,
 }
 
-#[derive(Default)]
+impl CategoryFilter {
+    const ALL: &'static [Self] = &[
+        Self::All,
+        Self::System,
+        Self::Backend,
+        Self::Frontend,
+        Self::Wasm,
+        Self::Sandbox,
+        Self::Audio,
+        Self::Database,
+        Self::Network,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::System => "System",
+            Self::Backend => "Backend",
+            Self::Frontend => "Frontend",
+            Self::Wasm => "WASM",
+            Self::Sandbox => "Sandbox",
+            Self::Audio => "Audio",
+            Self::Database => "Database",
+            Self::Network => "Network",
+        }
+    }
+
+    pub fn classify(category: &str) -> Self {
+        let lower = category.to_lowercase();
+        if lower.contains("frontend") {
+            Self::Frontend
+        } else if lower.contains("wasm") || lower.contains("plugin") {
+            Self::Wasm
+        } else if lower.contains("sandbox") || lower.contains("js") {
+            Self::Sandbox
+        } else if lower.contains("audio") {
+            Self::Audio
+        } else if lower.contains("database") || lower.contains("db") {
+            Self::Database
+        } else if lower.contains("network") || lower.contains("http") {
+            Self::Network
+        } else if lower.contains("system") {
+            Self::System
+        } else {
+            Self::Backend
+        }
+    }
+}
+
 pub struct DiagnosticsView {
     pub search_query: String,
-    pub level_filter: LevelFilter,
+    pub category_filter: CategoryFilter,
+    pub show_error: bool,
+    pub show_warn: bool,
+    pub show_info: bool,
+    pub show_debug: bool,
+    pub paused: bool,
+    pub auto_scroll: bool,
+    snapshot: Vec<LogEntry>,
+    last_seen_revision: u64,
+    copied_at: Option<Instant>,
+}
+
+impl Default for DiagnosticsView {
+    fn default() -> Self {
+        Self {
+            search_query: String::new(),
+            category_filter: CategoryFilter::All,
+            show_error: true,
+            show_warn: true,
+            show_info: true,
+            show_debug: true,
+            paused: false,
+            auto_scroll: true,
+            snapshot: Vec::new(),
+            last_seen_revision: 0,
+            copied_at: None,
+        }
+    }
 }
 
 impl DiagnosticsView {
-    pub fn render(&mut self, ui: &mut Ui) {
-        let logs: Vec<LogEntry> = {
-            if let Ok(buf) = LOG_BUFFER.lock() {
-                buf.iter().cloned().collect()
-            } else {
-                Vec::new()
+    fn refresh_snapshot_if_needed(&mut self, ctx: &egui::Context) {
+        let rev = log_revision();
+        if !self.paused {
+            if rev != self.last_seen_revision || self.snapshot.is_empty() {
+                if let Ok(buf) = LOG_BUFFER.lock() {
+                    self.snapshot = buf.iter().cloned().collect();
+                    self.last_seen_revision = rev;
+                }
             }
+            ctx.request_repaint_after(Duration::from_millis(500));
+        }
+    }
+
+    pub fn entry_matches(&self, entry: &LogEntry, query_lower: &str) -> bool {
+        let level_lower = entry.level.to_lowercase();
+        let level_match = match level_lower.as_str() {
+            "error" => self.show_error,
+            "warn" | "warning" => self.show_warn,
+            "info" => self.show_info,
+            "debug" | "trace" => self.show_debug,
+            _ => true,
         };
+        if !level_match {
+            return false;
+        }
+
+        if self.category_filter != CategoryFilter::All
+            && CategoryFilter::classify(&entry.category) != self.category_filter
+        {
+            return false;
+        }
+
+        if query_lower.is_empty() {
+            true
+        } else {
+            entry.message.to_lowercase().contains(query_lower)
+                || entry.category.to_lowercase().contains(query_lower)
+                || level_lower.contains(query_lower)
+        }
+    }
+
+    pub fn render(&mut self, ui: &mut Ui, active_tab: &mut ActiveTab) {
+        self.refresh_snapshot_if_needed(ui.ctx());
+
+        let copied_recently = self
+            .copied_at
+            .map(|t| t.elapsed() < Duration::from_millis(1500))
+            .unwrap_or(false);
+        if copied_recently {
+            ui.ctx().request_repaint_after(Duration::from_millis(250));
+        }
 
         ui.vertical(|ui| {
-            // Diagnostics Header Bar
+            // Top Bar: Back, Title, Action Buttons
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
+                if ui
+                    .button(RichText::new("← Back").size(11.5).color(TEXT_PRIMARY))
+                    .clicked()
+                {
+                    *active_tab = ActiveTab::Settings;
+                }
+                ui.add_space(8.0);
                 ui.label(
-                    RichText::new(format!("Diagnostics & Logs ({} events)", logs.len()))
+                    RichText::new(format!("Diagnostics & Logs ({} events)", self.snapshot.len()))
                         .size(14.0)
                         .strong()
                         .color(TEXT_PRIMARY),
                 );
+                if self.paused {
+                    ui.label(RichText::new("PAUSED").size(10.5).strong().color(ACCENT_AMBER));
+                }
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.add_space(8.0);
+                    ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
 
-                    // Clear Logs Button
-                    if ui.button(RichText::new("Clear Logs").size(11.0).color(TEXT_MUTED)).clicked() {
-                        if let Ok(mut buf) = LOG_BUFFER.lock() {
-                            buf.clear();
+                    if ui
+                        .button(RichText::new("Clear Logs").size(11.0).color(TEXT_MUTED))
+                        .clicked()
+                    {
+                        clear_debug_logs();
+                        self.last_seen_revision = 0;
+                        if self.paused {
+                            self.snapshot.clear();
                         }
                     }
 
-                    // Level Filter Chips
-                    ui.add_space(8.0);
-                    filter_chip(ui, &mut self.level_filter, LevelFilter::All, "All");
-                    filter_chip(ui, &mut self.level_filter, LevelFilter::Info, "Info");
-                    filter_chip(ui, &mut self.level_filter, LevelFilter::Warn, "Warn");
-                    filter_chip(ui, &mut self.level_filter, LevelFilter::Error, "Error");
+                    if ui
+                        .button(RichText::new("Open Folder").size(11.0).color(TEXT_PRIMARY))
+                        .clicked()
+                    {
+                        open_log_directory();
+                    }
 
-                    // Search Input
-                    ui.add_space(8.0);
-                    ui.add(
-                        TextEdit::singleline(&mut self.search_query)
-                            .hint_text("Filter logs...")
-                            .desired_width(180.0),
+                    let copy_label = if copied_recently { "✓ Copied" } else { "Copy Logs" };
+                    if ui
+                        .button(RichText::new(copy_label).size(11.0).color(TEXT_PRIMARY))
+                        .clicked()
+                    {
+                        ui.ctx().copy_text(copy_debug_log_to_clipboard());
+                        self.copied_at = Some(Instant::now());
+                    }
+
+                    let pause_label = if self.paused { "Resume" } else { "Pause" };
+                    if toggle_chip(ui, &mut self.paused, pause_label, ACCENT_AMBER) && !self.paused {
+                        self.last_seen_revision = 0;
+                    }
+
+                    ui.checkbox(
+                        &mut self.auto_scroll,
+                        RichText::new("Auto-Scroll").size(11.0).color(TEXT_MUTED),
                     );
                 });
+            });
+
+            ui.add_space(6.0);
+
+            // Filter Bar: Severity toggles + Search
+            ui.horizontal_wrapped(|ui| {
+                ui.add_space(8.0);
+                ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+
+                ui.add(
+                    TextEdit::singleline(&mut self.search_query)
+                        .hint_text("Filter logs...")
+                        .desired_width(200.0),
+                );
+
+                ui.add_space(6.0);
+                toggle_chip(ui, &mut self.show_error, "Error", PLAYING_CORAL);
+                toggle_chip(ui, &mut self.show_warn, "Warn", ACCENT_AMBER);
+                toggle_chip(ui, &mut self.show_info, "Info", Color32::from_rgb(136, 192, 208));
+                toggle_chip(ui, &mut self.show_debug, "Debug", TEXT_MUTED);
+            });
+
+            ui.add_space(4.0);
+
+            // Category Filter Pills
+            ui.horizontal_wrapped(|ui| {
+                ui.add_space(8.0);
+                ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+                for &cat in CategoryFilter::ALL {
+                    category_chip(ui, &mut self.category_filter, cat);
+                }
             });
 
             ui.add_space(6.0);
             ui.separator();
 
             let q = self.search_query.trim().to_lowercase();
-            let filtered_logs: Vec<&LogEntry> = logs
+            let filtered_logs: Vec<&LogEntry> = self
+                .snapshot
                 .iter()
-                .filter(|entry| {
-                    // Level filter match
-                    let level_match = match self.level_filter {
-                        LevelFilter::All => true,
-                        LevelFilter::Error => entry.level.eq_ignore_ascii_case("error"),
-                        LevelFilter::Warn => entry.level.eq_ignore_ascii_case("warn") || entry.level.eq_ignore_ascii_case("warning"),
-                        LevelFilter::Info => entry.level.eq_ignore_ascii_case("info"),
-                    };
-
-                    if !level_match {
-                        return false;
-                    }
-
-                    // Query match
-                    if q.is_empty() {
-                        true
-                    } else {
-                        entry.message.to_lowercase().contains(&q)
-                            || entry.category.to_lowercase().contains(&q)
-                    }
-                })
+                .filter(|entry| self.entry_matches(entry, &q))
                 .collect();
 
             if filtered_logs.is_empty() {
                 ui.add_space(30.0);
                 ui.vertical_centered(|ui| {
-                    ui.label(RichText::new("No matching log events.").size(13.0).color(TEXT_MUTED));
+                    ui.label(
+                        RichText::new("No matching log events.")
+                            .size(13.0)
+                            .color(TEXT_MUTED),
+                    );
                 });
                 return;
             }
 
             ScrollArea::vertical()
                 .auto_shrink([false, false])
-                .stick_to_bottom(true)
+                .stick_to_bottom(self.auto_scroll)
                 .show_rows(ui, 24.0, filtered_logs.len(), |ui, row_range| {
                     for row_idx in row_range {
                         let entry = filtered_logs[row_idx];
-                        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), egui::Sense::hover());
+                        let (rect, _) = ui.allocate_exact_size(
+                            vec2(ui.available_width(), 24.0),
+                            egui::Sense::hover(),
+                        );
 
                         if ui.is_rect_visible(rect) {
-                            let bg_color = if row_idx % 2 == 1 { SURFACE_ELEVATED } else { Color32::TRANSPARENT };
+                            let bg_color = if row_idx % 2 == 1 {
+                                SURFACE_ELEVATED
+                            } else {
+                                Color32::TRANSPARENT
+                            };
                             ui.painter().rect_filled(rect, 2.0, bg_color);
 
                             let level_color = match entry.level.to_lowercase().as_str() {
@@ -127,25 +306,30 @@ impl DiagnosticsView {
                             let mut x = rect.left() + 8.0;
                             let y = rect.center().y;
 
-                            // Timestamp
+                            // Timestamp (HH:MM:SS.mmm UTC)
                             ui.painter().text(
                                 egui::pos2(x, y),
                                 Align2::LEFT_CENTER,
-                                format!("#{}", entry.id),
+                                format_timestamp_ms(entry.timestamp),
                                 egui::FontId::monospace(10.0),
                                 TEXT_MUTED,
                             );
-                            x += 45.0;
+                            x += 92.0;
 
-                            // Category Badge
-                            ui.painter().text(
+                            // Category Badge (scoped clip)
+                            let cat_clip = egui::Rect::from_min_size(
+                                egui::pos2(x, rect.top()),
+                                vec2(96.0, 24.0),
+                            )
+                            .intersect(ui.clip_rect());
+                            ui.painter().with_clip_rect(cat_clip).text(
                                 egui::pos2(x, y),
                                 Align2::LEFT_CENTER,
                                 format!("[{}]", entry.category),
                                 egui::FontId::monospace(10.0),
                                 ACCENT_AMBER,
                             );
-                            x += 90.0;
+                            x += 102.0;
 
                             // Level Badge
                             ui.painter().text(
@@ -155,13 +339,16 @@ impl DiagnosticsView {
                                 egui::FontId::monospace(10.0),
                                 level_color,
                             );
-                            x += 55.0;
+                            x += 52.0;
 
-                            // Message
+                            // Message (scoped painter so rows 1..N are never clipped out)
                             let msg_w = (rect.right() - x - 8.0).max(10.0);
-                            let msg_clip = egui::Rect::from_min_size(egui::pos2(x, rect.top()), vec2(msg_w, 24.0));
-                            ui.set_clip_rect(msg_clip);
-                            ui.painter().text(
+                            let msg_clip = egui::Rect::from_min_size(
+                                egui::pos2(x, rect.top()),
+                                vec2(msg_w, 24.0),
+                            )
+                            .intersect(ui.clip_rect());
+                            ui.painter().with_clip_rect(msg_clip).text(
                                 egui::pos2(x, y),
                                 Align2::LEFT_CENTER,
                                 &entry.message,
@@ -175,17 +362,104 @@ impl DiagnosticsView {
     }
 }
 
-fn filter_chip(ui: &mut Ui, current: &mut LevelFilter, target: LevelFilter, label: &str) {
-    let is_active = *current == target;
-    let bg = if is_active { SURFACE_ACTIVE } else { SURFACE_ELEVATED };
-    let fg = if is_active { ACCENT_AMBER } else { TEXT_MUTED };
-
+fn toggle_chip(ui: &mut Ui, value: &mut bool, label: &str, accent: Color32) -> bool {
+    let is_active = *value;
+    let bg = if is_active {
+        SURFACE_ACTIVE
+    } else {
+        SURFACE_ELEVATED
+    };
+    let fg = if is_active { accent } else { TEXT_MUTED };
     let btn = egui::Button::new(RichText::new(label).size(11.0).color(fg))
         .fill(bg)
-        .stroke(egui::Stroke::new(1.0_f32, if is_active { ACCENT_AMBER } else { BORDER_SUBTLE }))
+        .stroke(egui::Stroke::new(
+            1.0_f32,
+            if is_active { accent } else { BORDER_SUBTLE },
+        ))
+        .corner_radius(egui::CornerRadius::same(3));
+
+    if ui.add(btn).clicked() {
+        *value = !*value;
+        true
+    } else {
+        false
+    }
+}
+
+fn category_chip(ui: &mut Ui, current: &mut CategoryFilter, target: CategoryFilter) {
+    let is_active = *current == target;
+    let bg = if is_active {
+        SURFACE_ACTIVE
+    } else {
+        SURFACE_ELEVATED
+    };
+    let fg = if is_active { ACCENT_AMBER } else { TEXT_MUTED };
+    let btn = egui::Button::new(RichText::new(target.label()).size(10.5).color(fg))
+        .fill(bg)
+        .stroke(egui::Stroke::new(
+            1.0_f32,
+            if is_active {
+                ACCENT_AMBER
+            } else {
+                BORDER_SUBTLE
+            },
+        ))
         .corner_radius(egui::CornerRadius::same(3));
 
     if ui.add(btn).clicked() {
         *current = target;
+    }
+}
+
+fn open_log_directory() {
+    if let Ok(app_dir) = lyria_core::get_lyria_data_dir() {
+        let log_dir = app_dir.join("logs");
+        let _ = std::fs::create_dir_all(&log_dir);
+        let path_str = log_dir.to_string_lossy().to_string();
+        #[cfg(target_os = "linux")]
+        let _ = std::process::Command::new("xdg-open").arg(&path_str).spawn();
+        #[cfg(target_os = "windows")]
+        let _ = std::process::Command::new("explorer").arg(&path_str).spawn();
+        #[cfg(target_os = "macos")]
+        let _ = std::process::Command::new("open").arg(&path_str).spawn();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_entry(category: &str, level: &str, message: &str) -> LogEntry {
+        LogEntry {
+            id: 1,
+            timestamp: 1_700_000_000_123,
+            category: category.to_string(),
+            level: level.to_string(),
+            message: message.to_string(),
+        }
+    }
+
+    #[test]
+    fn test_category_classification_and_filters() {
+        assert_eq!(CategoryFilter::classify("Frontend"), CategoryFilter::Frontend);
+        assert_eq!(CategoryFilter::classify("wasm_plugin"), CategoryFilter::Wasm);
+        assert_eq!(CategoryFilter::classify("JS Sandbox"), CategoryFilter::Sandbox);
+        assert_eq!(CategoryFilter::classify("audio::engine"), CategoryFilter::Audio);
+        assert_eq!(CategoryFilter::classify("db::queries"), CategoryFilter::Database);
+        assert_eq!(CategoryFilter::classify("http_client"), CategoryFilter::Network);
+        assert_eq!(CategoryFilter::classify("System"), CategoryFilter::System);
+        assert_eq!(CategoryFilter::classify("lyria_core::queue"), CategoryFilter::Backend);
+
+        let mut view = DiagnosticsView::default();
+        let debug_entry = make_entry("audio::sink", "DEBUG", "Buffer underrun check");
+        assert!(view.entry_matches(&debug_entry, ""));
+        view.show_debug = false;
+        assert!(!view.entry_matches(&debug_entry, ""));
+        view.show_debug = true;
+        view.category_filter = CategoryFilter::Network;
+        assert!(!view.entry_matches(&debug_entry, ""));
+        view.category_filter = CategoryFilter::Audio;
+        assert!(view.entry_matches(&debug_entry, "underrun"));
+        assert!(!view.entry_matches(&debug_entry, "timeout"));
     }
 }
