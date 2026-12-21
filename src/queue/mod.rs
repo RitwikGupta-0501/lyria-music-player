@@ -161,6 +161,27 @@ impl QueueState {
         Ok(())
     }
 
+    /// Insert a single track immediately after the current track (or at 0 if empty),
+    /// returning the inserted index in `self.tracks`.
+    pub fn insert_next(&mut self, track: QueueTrack) -> Result<usize, String> {
+        if self.tracks.is_empty() {
+            self.tracks.push(track);
+            self.current_position = 0;
+            return Ok(0);
+        }
+
+        let insert_idx = (self.current_position + 1).min(self.tracks.len());
+        let instance_id = track.instance_id.clone();
+        self.tracks.insert(insert_idx, track);
+
+        if let Some(shuffle) = &mut self.shuffle_state {
+            let shuffle_insert = (shuffle.cursor + 1).min(shuffle.order.len());
+            shuffle.order.insert(shuffle_insert, instance_id);
+        }
+
+        Ok(insert_idx)
+    }
+
     /// Clear all tracks from queue
     pub fn clear(&mut self) -> Result<(), String> {
         self.tracks.clear();
@@ -1386,5 +1407,42 @@ mod tests {
                 bad_url
             );
         }
+    }
+
+    fn make_local_queue_track(id: &str, title: &str) -> QueueTrack {
+        QueueTrack {
+            instance_id: id.to_string(),
+            title: title.to_string(),
+            artist: Some("Artist".to_string()),
+            track_number: None,
+            source: TrackSourceInfo::Local {
+                track_id: 0,
+                file_path: format!("/music/{id}.flac"),
+                album_id: None,
+            },
+        }
+    }
+
+    #[test]
+    fn test_insert_next_empty_normal_and_shuffle() {
+        let mut q = QueueState::new();
+        let idx0 = q.insert_next(make_local_queue_track("t0", "Zero")).unwrap();
+        assert_eq!(idx0, 0);
+        assert_eq!(q.current_track().unwrap().instance_id, "t0");
+
+        let _ = q.add_track(make_local_queue_track("t1", "One"));
+        let _ = q.add_track(make_local_queue_track("t2", "Two"));
+        let idx_mid = q.insert_next(make_local_queue_track("t-next", "Next")).unwrap();
+        assert_eq!(idx_mid, 1);
+        assert_eq!(
+            q.tracks.iter().map(|t| t.instance_id.as_str()).collect::<Vec<_>>(),
+            vec!["t0", "t-next", "t1", "t2"]
+        );
+
+        q.set_shuffle(true).unwrap();
+        let cur_cursor = q.shuffle_state.as_ref().unwrap().cursor;
+        q.insert_next(make_local_queue_track("t-shuf", "ShuffleNext")).unwrap();
+        let order = &q.shuffle_state.as_ref().unwrap().order;
+        assert_eq!(order[cur_cursor + 1], "t-shuf");
     }
 }

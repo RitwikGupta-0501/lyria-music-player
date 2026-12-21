@@ -1,7 +1,7 @@
 use std::sync::atomic::Ordering;
 
 use egui::{
-    pos2, vec2, Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense,
+    pos2, vec2, Align, Align2, Color32, CornerRadius, FontId, Layout, Rect, RichText, Sense,
     Stroke, Ui,
 };
 use lyria_core::audio::AudioCommand;
@@ -21,6 +21,7 @@ pub fn render_completed_section(
     state: &AppState,
     view_state: &mut DownloadsViewState,
     icons: &DownloadsIcons,
+    track_click_behavior: &str,
 ) {
     let completed_items: Vec<DownloadItemRecord> = view_state
         .completed_items()
@@ -80,11 +81,7 @@ pub fn render_completed_section(
                     for (idx, item) in completed_items.iter().enumerate() {
                         let is_last = idx + 1 == total_len;
 
-                        let is_active = current_track.as_ref().map(|t| {
-                            t.title == item.track_title
-                                && t.artist.as_deref().unwrap_or("").trim().to_lowercase()
-                                    == item.artist.trim().to_lowercase()
-                        }).unwrap_or(false);
+                        let is_active = is_completed_item_active(current_track.as_ref(), item);
 
                         let is_this_playing = is_active && is_playing;
 
@@ -133,10 +130,11 @@ pub fn render_completed_section(
                     },
                 };
 
-                if let Ok(mut q) = state.queue.lock() {
-                    let _ = q.set_queue(vec![queue_track.clone()], 0);
-                }
-                lyria_core::playback::play_queue_track(state, &queue_track);
+                lyria_core::playback::play_single_track_with_behavior(
+                    state,
+                    queue_track,
+                    track_click_behavior,
+                );
             }
         }
     });
@@ -147,6 +145,29 @@ struct RowResponse {
     play_btn_clicked: bool,
 }
 
+fn is_completed_item_active(
+    current_track: Option<&QueueTrack>,
+    item: &DownloadItemRecord,
+) -> bool {
+    let Some(track) = current_track else {
+        return false;
+    };
+
+    if let (
+        TrackSourceInfo::Local { file_path, .. },
+        Some(dest_path),
+    ) = (&track.source, item.dest_file_path.as_deref())
+    {
+        if !file_path.is_empty() && !dest_path.is_empty() {
+            return file_path == dest_path;
+        }
+    }
+
+    track.title == item.track_title
+        && track.artist.as_deref().unwrap_or("").trim().to_lowercase()
+            == item.artist.trim().to_lowercase()
+}
+
 fn render_completed_row(
     ui: &mut Ui,
     item: &DownloadItemRecord,
@@ -155,188 +176,208 @@ fn render_completed_row(
     is_last: bool,
     icons: &DownloadsIcons,
 ) -> RowResponse {
-    let avail_w = ui.available_width();
-    let row_h = 52.0;
-
-    let (rect, resp) = ui.allocate_exact_size(vec2(avail_w, row_h), Sense::click());
     let mut play_btn_clicked = false;
+    let mut row_clicked = false;
 
-    if ui.is_rect_visible(rect) {
-        let is_hover = resp.hovered();
+    let bg = if is_active {
+        Color32::from_rgba_unmultiplied(226, 169, 115, 20)
+    } else {
+        Color32::TRANSPARENT
+    };
 
-        // Row background
-        let bg = if is_active {
-            Color32::from_rgba_unmultiplied(226, 169, 115, 20) // rgba(226, 169, 115, 0.08)
-        } else if is_hover {
-            Color32::from_rgba_unmultiplied(226, 169, 115, 10) // rgba(226, 169, 115, 0.04)
-        } else {
-            Color32::TRANSPARENT
-        };
+    let mut frame = egui::Frame::NONE
+        .fill(bg)
+        .inner_margin(egui::Margin::symmetric(16, 9))
+        .begin(ui);
+    {
+        let ui = &mut frame.content_ui;
+        ui.set_width(ui.available_width());
 
-        if bg != Color32::TRANSPARENT {
-            ui.painter().rect_filled(rect, CornerRadius::ZERO, bg);
-        }
+        let row_rect_start = ui.next_widget_position();
+        let mut play_btn_right = row_rect_start.x;
 
-        // Bottom border (except on last row)
-        if !is_last {
-            ui.painter().line_segment(
-                [
-                    pos2(rect.min.x, rect.max.y),
-                    pos2(rect.max.x, rect.max.y),
-                ],
-                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 9)),
-            );
-        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            // Right-aligned status icon, size, and format badge
+            let status_sz = 17.0;
+            let (status_rect, _) = ui.allocate_exact_size(vec2(status_sz, status_sz), Sense::hover());
+            if ui.is_rect_visible(status_rect) {
+                ui.painter().text(
+                    status_rect.center(),
+                    Align2::CENTER_CENTER,
+                    icons.check_circle_fill,
+                    FontId::proportional(status_sz),
+                    ECHO_PRIMARY,
+                );
+            }
 
-        let inner = rect.shrink2(vec2(16.0, 0.0));
-
-        // 1. Column 1: Circular Play Button (30x30)
-        let play_btn_sz = 28.0;
-        let play_btn_rect = Rect::from_min_size(
-            pos2(inner.min.x, inner.center().y - play_btn_sz * 0.5),
-            vec2(play_btn_sz, play_btn_sz),
-        );
-
-        let (p_alloc, p_resp) = ui.allocate_exact_size(play_btn_rect.size(), Sense::click());
-        if ui.is_rect_visible(p_alloc) {
-            let p_hover = p_resp.hovered();
-            let (p_bg, p_stroke, p_scale) = if is_playing || p_hover {
-                (ECHO_PRIMARY, Stroke::new(1.0_f32, ECHO_PRIMARY), 1.08_f32)
-            } else {
-                (
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 20),
-                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 30)),
-                    1.0_f32,
-                )
-            };
-
-            let scaled_rect = Rect::from_center_size(play_btn_rect.center(), play_btn_rect.size() * p_scale);
-            ui.painter().rect(
-                scaled_rect,
-                CornerRadius::same(((scaled_rect.width() * 0.5).round().clamp(0.0, 255.0)) as u8),
-                p_bg,
-                p_stroke,
-                egui::StrokeKind::Inside,
+            ui.add_space(14.0);
+            ui.label(
+                RichText::new(format_bytes(item.total_bytes))
+                    .size(11.5)
+                    .color(ECHO_TEXT_3),
             );
 
-            let icon_sz = 12.0;
-            let icon_tint = if is_playing || p_hover { ECHO_VOID } else { ECHO_TEXT_1 };
-            let (icon, x_off) = if is_playing {
-                (icons.pause_fill, 0.0)
-            } else {
-                (icons.play_fill, 1.0) // 1px optical center offset for triangle play icon
-            };
+            ui.add_space(10.0);
+            let format_str = get_audio_format(item.dest_file_path.as_deref());
+            egui::Frame::NONE
+                .fill(Color32::from_rgba_unmultiplied(226, 169, 115, 30))
+                .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(226, 169, 115, 60)))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(egui::Margin::symmetric(4, 2))
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new(format_str)
+                            .monospace()
+                            .size(10.5)
+                            .color(ECHO_PRIMARY),
+                    );
+                });
 
-            let icon_center = pos2(scaled_rect.center().x + x_off, scaled_rect.center().y);
-            ui.painter().text(
-                icon_center,
-                Align2::CENTER_CENTER,
-                icon,
-                FontId::proportional(icon_sz),
-                icon_tint,
+            ui.add_space(14.0);
+
+            // Left side consumes the remaining width
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing = vec2(12.0, 0.0);
+
+                // 1. Circular Play/Pause Button (28x28)
+                let (play_btn_rect, p_resp) =
+                    ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
+                play_btn_right = play_btn_rect.max.x;
+                if ui.is_rect_visible(play_btn_rect) {
+                    let p_hover = p_resp.hovered();
+                    let (p_bg, p_stroke, p_scale) = if is_playing || p_hover {
+                        (ECHO_PRIMARY, Stroke::new(1.0_f32, ECHO_PRIMARY), 1.08_f32)
+                    } else {
+                        (
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 20),
+                            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 30)),
+                            1.0_f32,
+                        )
+                    };
+
+                    let scaled_rect = Rect::from_center_size(
+                        play_btn_rect.center(),
+                        play_btn_rect.size() * p_scale,
+                    );
+                    ui.painter().rect(
+                        scaled_rect,
+                        CornerRadius::same(
+                            ((scaled_rect.width() * 0.5).round().clamp(0.0, 255.0)) as u8,
+                        ),
+                        p_bg,
+                        p_stroke,
+                        egui::StrokeKind::Inside,
+                    );
+
+                    let icon_tint = if is_playing || p_hover {
+                        ECHO_VOID
+                    } else {
+                        ECHO_TEXT_1
+                    };
+                    let (icon, x_off) = if is_playing {
+                        (icons.pause_fill, 0.0)
+                    } else {
+                        (icons.play_fill, 1.0)
+                    };
+
+                    ui.painter().text(
+                        pos2(scaled_rect.center().x + x_off, scaled_rect.center().y),
+                        Align2::CENTER_CENTER,
+                        icon,
+                        FontId::proportional(12.0),
+                        icon_tint,
+                    );
+                }
+                if p_resp.clicked() {
+                    play_btn_clicked = true;
+                }
+
+                // 2. Artwork Thumbnail (34x34)
+                let (thumb_rect, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
+                if ui.is_rect_visible(thumb_rect) {
+                    ui.painter().rect(
+                        thumb_rect,
+                        CornerRadius::same(6),
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 10),
+                        Stroke::new(1.0_f32, ECHO_BORDER),
+                        egui::StrokeKind::Inside,
+                    );
+                    ui.painter().text(
+                        thumb_rect.center(),
+                        Align2::CENTER_CENTER,
+                        icons.music_notes,
+                        FontId::proportional(16.0),
+                        ECHO_PRIMARY,
+                    );
+                }
+
+                // 3. Track Title & Artist (truncated to remaining width)
+                ui.vertical(|ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
+
+                    let title_color = if is_active { ECHO_PRIMARY } else { ECHO_TEXT_1 };
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&item.track_title)
+                                .size(14.0)
+                                .color(title_color),
+                        )
+                        .truncate(),
+                    );
+
+                    let artist_text = if let Some(alb) = &item.album {
+                        format!("{} • {}", item.artist, alb)
+                    } else {
+                        item.artist.clone()
+                    };
+                    ui.add(
+                        egui::Label::new(RichText::new(artist_text).size(12.0).color(ECHO_TEXT_2))
+                            .truncate(),
+                    );
+                });
+            });
+        });
+
+        let content_rect = ui.min_rect();
+        let row_body_rect = Rect::from_min_max(
+            pos2(play_btn_right + 4.0, content_rect.top()),
+            pos2(content_rect.right(), content_rect.bottom()),
+        );
+        if row_body_rect.width() > 0.0 && row_body_rect.height() > 0.0 {
+            let row_resp = ui.interact(
+                row_body_rect,
+                ui.scope_id().with(("dl_completed_row", &item.id)),
+                Sense::click(),
             );
+            if row_resp.clicked() {
+                row_clicked = true;
+            }
         }
-        if p_resp.clicked() {
-            play_btn_clicked = true;
-        }
+    }
 
-        // 2. Column 2: Artwork Thumbnail (36x36)
-        let thumb_sz = 34.0;
-        let thumb_rect = Rect::from_min_size(
-            pos2(play_btn_rect.max.x + 12.0, inner.center().y - thumb_sz * 0.5),
-            vec2(thumb_sz, thumb_sz),
+    let frame_resp = frame.end(ui);
+    if !is_active && frame_resp.hovered() {
+        ui.painter().rect_filled(
+            frame_resp.rect,
+            CornerRadius::ZERO,
+            Color32::from_rgba_unmultiplied(226, 169, 115, 10),
         );
-        ui.painter().rect(
-            thumb_rect,
-            CornerRadius::same(6),
-            Color32::from_rgba_unmultiplied(255, 255, 255, 10),
-            Stroke::new(1.0_f32, ECHO_BORDER),
-            egui::StrokeKind::Inside,
+    }
+
+    if !is_last {
+        ui.painter().line_segment(
+            [
+                pos2(frame_resp.rect.min.x, frame_resp.rect.max.y),
+                pos2(frame_resp.rect.max.x, frame_resp.rect.max.y),
+            ],
+            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 9)),
         );
-        let note_sz = 16.0;
-        ui.painter().text(
-            thumb_rect.center(),
-            Align2::CENTER_CENTER,
-            icons.music_notes,
-            FontId::proportional(note_sz),
-            ECHO_PRIMARY,
-        );
-
-        // 3. Right Status & Badges
-        let status_sz = 17.0;
-        let status_rect = Rect::from_min_size(
-            pos2(inner.max.x - status_sz, inner.center().y - status_sz * 0.5),
-            vec2(status_sz, status_sz),
-        );
-        ui.painter().text(
-            status_rect.center(),
-            Align2::CENTER_CENTER,
-            icons.check_circle_fill,
-            FontId::proportional(status_sz),
-            ECHO_PRIMARY,
-        );
-
-        // Format and Size Pills
-        let format_str = get_audio_format(item.dest_file_path.as_deref());
-        let fmt_font = FontId::monospace(10.5);
-        let fmt_galley = ui.painter().layout_no_wrap(format_str, fmt_font, ECHO_PRIMARY);
-        let fmt_badge_w = fmt_galley.size().x + 8.0;
-        let fmt_badge_h = fmt_galley.size().y + 3.0;
-
-        let size_str = format_bytes(item.total_bytes);
-        let size_font = FontId::proportional(11.5);
-        let size_galley = ui.painter().layout_no_wrap(size_str, size_font, ECHO_TEXT_3);
-
-        let size_rect = Rect::from_min_size(
-            pos2(status_rect.min.x - 14.0 - size_galley.size().x, inner.center().y - size_galley.size().y * 0.5),
-            size_galley.size(),
-        );
-        ui.painter().galley(size_rect.min, size_galley, ECHO_TEXT_3);
-
-        let fmt_rect = Rect::from_min_size(
-            pos2(size_rect.min.x - 10.0 - fmt_badge_w, inner.center().y - fmt_badge_h * 0.5),
-            vec2(fmt_badge_w, fmt_badge_h),
-        );
-        ui.painter().rect(
-            fmt_rect,
-            CornerRadius::same(4),
-            Color32::from_rgba_unmultiplied(226, 169, 115, 30),
-            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(226, 169, 115, 60)),
-            egui::StrokeKind::Inside,
-        );
-        ui.painter().galley(
-            pos2(fmt_rect.center().x - fmt_galley.size().x * 0.5, fmt_rect.center().y - fmt_galley.size().y * 0.5),
-            fmt_galley,
-            ECHO_PRIMARY,
-        );
-
-        // 4. Middle Track Title and Artist (Clipped)
-        let info_x = thumb_rect.max.x + 14.0;
-        let info_max_w = fmt_rect.min.x - info_x - 14.0;
-
-        let title_color = if is_active { ECHO_PRIMARY } else { ECHO_TEXT_1 };
-        let title_galley = ui.painter().layout_no_wrap(item.track_title.clone(), FontId::proportional(14.0), title_color);
-
-        let artist_text = if let Some(alb) = &item.album {
-            format!("{} • {}", item.artist, alb)
-        } else {
-            item.artist.clone()
-        };
-        let artist_galley = ui.painter().layout_no_wrap(artist_text, FontId::proportional(12.0), ECHO_TEXT_2);
-
-        let title_rect = Rect::from_min_size(pos2(info_x, inner.center().y - 17.0), vec2(info_max_w, 18.0));
-        let title_clip = title_rect.intersect(ui.clip_rect());
-        let title_painter = ui.painter().with_clip_rect(title_clip);
-        title_painter.galley(title_rect.min, title_galley, title_color);
-
-        let artist_rect = Rect::from_min_size(pos2(info_x, inner.center().y + 1.0), vec2(info_max_w, 16.0));
-        let artist_clip = artist_rect.intersect(ui.clip_rect());
-        let artist_painter = ui.painter().with_clip_rect(artist_clip);
-        artist_painter.galley(artist_rect.min, artist_galley, ECHO_TEXT_2);
     }
 
     RowResponse {
-        row_clicked: resp.clicked(),
+        row_clicked,
         play_btn_clicked,
     }
 }
@@ -346,4 +387,56 @@ fn get_audio_format(file_path: Option<&str>) -> String {
         .and_then(|p| p.split('.').next_back())
         .map(|ext| ext.to_uppercase())
         .unwrap_or_else(|| "AUDIO".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_item(title: &str, artist: &str, path: Option<&str>) -> DownloadItemRecord {
+        DownloadItemRecord {
+            id: "item-1".to_string(),
+            download_id: "dl-1".to_string(),
+            track_title: title.to_string(),
+            artist: artist.to_string(),
+            album: None,
+            track_number: Some(1),
+            provider_id: Some("local".to_string()),
+            download_url: None,
+            dest_file_path: path.map(|p| p.to_string()),
+            temp_file_path: None,
+            total_bytes: 1024,
+            downloaded_bytes: 1024,
+            status: "completed".to_string(),
+            error_message: None,
+            retry_count: 0,
+            created_at: None,
+            updated_at: None,
+            native_id: None,
+        }
+    }
+
+    #[test]
+    fn test_is_completed_item_active_prefers_file_path() {
+        let track = QueueTrack {
+            instance_id: "q-1".to_string(),
+            title: "Same Title".to_string(),
+            artist: Some("Same Artist".to_string()),
+            track_number: None,
+            source: TrackSourceInfo::Local {
+                track_id: 1,
+                file_path: "/music/a.flac".to_string(),
+                album_id: None,
+            },
+        };
+
+        let matching = make_item("Different Title", "Other", Some("/music/a.flac"));
+        let different_file = make_item("Same Title", "Same Artist", Some("/music/b.flac"));
+        let missing_path = make_item("Same Title", " same artist ", None);
+
+        assert!(is_completed_item_active(Some(&track), &matching));
+        assert!(!is_completed_item_active(Some(&track), &different_file));
+        assert!(is_completed_item_active(Some(&track), &missing_path));
+        assert!(!is_completed_item_active(None, &matching));
+    }
 }

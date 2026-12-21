@@ -1,5 +1,5 @@
 use egui::{
-    pos2, vec2, Align2, Color32, CornerRadius, FontId, Rect, Response, RichText, Sense,
+    vec2, Align, Align2, Color32, CornerRadius, FontId, Layout, Rect, Response, RichText, Sense,
     Stroke, Ui,
 };
 use lyria_core::db::queries::DownloadItemRecord;
@@ -122,186 +122,162 @@ fn render_active_card(
     icons: &DownloadsIcons,
 ) -> Option<CardAction> {
     let is_paused = item.status == "paused";
-    let card_height = 118.0;
-
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, card_height), Sense::hover());
     let mut chosen_action = None;
 
-    if ui.is_rect_visible(rect) {
-        let is_hover = resp.hovered();
+    let bg_color = if is_paused {
+        Color32::from_rgba_unmultiplied(16, 16, 20, 160)
+    } else {
+        Color32::from_rgba_unmultiplied(20, 20, 26, 220)
+    };
 
-        // Background & Specular Border
-        let bg_color = if is_paused {
-            Color32::from_rgba_unmultiplied(16, 16, 20, 160)
-        } else {
-            Color32::from_rgba_unmultiplied(20, 20, 26, 220)
-        };
+    let pad = 16.0_f32;
+    let inner_w = (width - pad * 2.0).max(120.0);
 
-        let stroke_color = if is_hover {
-            ECHO_BORDER_MEDIUM
-        } else {
-            ECHO_BORDER
-        };
+    let frame = egui::Frame::NONE
+        .fill(bg_color)
+        .stroke(Stroke::new(1.0_f32, ECHO_BORDER))
+        .corner_radius(CornerRadius::same(12))
+        .inner_margin(egui::Margin::same(pad as i8));
 
-        ui.painter().rect(rect, CornerRadius::same(12), bg_color, Stroke::new(1.0_f32, stroke_color), egui::StrokeKind::Inside);
+    let mut prepared = frame.begin(ui);
+    {
+        let ui = &mut prepared.content_ui;
+        ui.set_width(inner_w);
+        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
 
-        let inner_rect = rect.shrink(16.0);
+        // 1. Top row: Right-aligned controls first, left metadata fills remaining width
+        ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
 
-        // 1. Top row: Track Title & Artist on left, Control buttons on right
-        let title_font = FontId::proportional(14.5);
-        let artist_font = FontId::proportional(12.5);
-
-        let artist_text = if let Some(alb) = &item.album {
-            format!("{} • {}", item.artist, alb)
-        } else {
-            item.artist.clone()
-        };
-
-        let title_color = if is_paused { ECHO_TEXT_2 } else { ECHO_TEXT_1 };
-        let title_galley = ui.painter().layout_no_wrap(item.track_title.clone(), title_font, title_color);
-        let artist_galley = ui.painter().layout_no_wrap(artist_text, artist_font, ECHO_TEXT_2);
-
-        // Controls: 30x30 square buttons
-        let btn_size = 28.0;
-        let btn_gap = 6.0;
-        let controls_w = btn_size * 2.0 + btn_gap;
-
-        let max_meta_w = inner_rect.width() - controls_w - 12.0;
-
-        // Clip and paint title
-        let title_rect = Rect::from_min_size(inner_rect.min, vec2(max_meta_w, title_galley.size().y));
-        let title_clip_rect = title_rect.intersect(ui.clip_rect());
-        let title_painter = ui.painter().with_clip_rect(title_clip_rect);
-        title_painter.galley(title_rect.min, title_galley, title_color);
-
-        // Subtitle (Artist • Album)
-        let artist_rect = Rect::from_min_size(
-            pos2(inner_rect.min.x, inner_rect.min.y + 20.0),
-            vec2(max_meta_w, artist_galley.size().y),
-        );
-        let artist_clip_rect = artist_rect.intersect(ui.clip_rect());
-        let artist_painter = ui.painter().with_clip_rect(artist_clip_rect);
-        artist_painter.galley(artist_rect.min, artist_galley, ECHO_TEXT_2);
-
-        // Buttons rects
-        let cancel_rect = Rect::from_min_size(
-            pos2(inner_rect.max.x - btn_size, inner_rect.min.y),
-            vec2(btn_size, btn_size),
-        );
-        let pause_rect = Rect::from_min_size(
-            pos2(cancel_rect.min.x - btn_gap - btn_size, inner_rect.min.y),
-            vec2(btn_size, btn_size),
-        );
-
-        // Render Play/Pause toggle
-        let (pause_icon, is_resume) = if is_paused {
-            (icons.play_fill, true)
-        } else {
-            (icons.pause_fill, false)
-        };
-
-        if render_micro_btn(ui, pause_rect, pause_icon, is_resume).clicked() {
-            if is_resume {
-                chosen_action = Some(CardAction::Resume(job_id.to_string()));
-            } else {
-                chosen_action = Some(CardAction::Pause(job_id.to_string()));
+            if render_cancel_btn(ui, icons.x_bold).clicked() {
+                chosen_action = Some(CardAction::Cancel(job_id.to_string()));
             }
-        }
 
-        // Render Cancel button
-        if render_cancel_btn(ui, cancel_rect, icons.x_bold).clicked() {
-            chosen_action = Some(CardAction::Cancel(job_id.to_string()));
-        }
+            let (pause_icon, is_resume) = if is_paused {
+                (icons.play_fill, true)
+            } else {
+                (icons.pause_fill, false)
+            };
+            if render_micro_btn(ui, pause_icon).clicked() {
+                chosen_action = Some(if is_resume {
+                    CardAction::Resume(job_id.to_string())
+                } else {
+                    CardAction::Pause(job_id.to_string())
+                });
+            }
+
+            ui.add_space(6.0);
+
+            ui.with_layout(Layout::top_down(Align::LEFT), |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
+
+                let title_color = if is_paused { ECHO_TEXT_2 } else { ECHO_TEXT_1 };
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(&item.track_title)
+                            .size(14.5)
+                            .color(title_color),
+                    )
+                    .truncate(),
+                );
+
+                let artist_text = if let Some(alb) = &item.album {
+                    format!("{} • {}", item.artist, alb)
+                } else {
+                    item.artist.clone()
+                };
+                ui.add(
+                    egui::Label::new(RichText::new(artist_text).size(12.5).color(ECHO_TEXT_2))
+                        .truncate(),
+                );
+            });
+        });
+
+        ui.add_space(16.0);
 
         // 2. Middle: Progress Bar (5px height, rounded pill)
-        let bar_y = inner_rect.min.y + 54.0;
         let bar_h = 5.0;
-        let track_rect = Rect::from_min_size(pos2(inner_rect.min.x, bar_y), vec2(inner_rect.width(), bar_h));
-
-        // Track fill
-        ui.painter().rect_filled(
-            track_rect,
-            CornerRadius::same(255),
-            Color32::from_rgba_unmultiplied(255, 255, 255, 15),
-        );
-
-        // Animated progress fill with metallic amber
-        let fill_w = (track_rect.width() * (animated_pct / 100.0)).clamp(0.0, track_rect.width());
-        if fill_w > 0.0 {
-            let fill_rect = Rect::from_min_size(track_rect.min, vec2(fill_w, bar_h));
-            let fill_color = if is_paused {
-                Color32::from_rgb(160, 120, 80)
-            } else {
-                ECHO_PRIMARY
-            };
-            ui.painter().rect_filled(fill_rect, CornerRadius::same(255), fill_color);
-        }
-
-        // 3. Telemetry Footer
-        let footer_y = bar_y + 14.0;
-
-        // Left Telemetry: Percent + Bytes
-        let pct_str = format!("{}%", animated_pct.round() as u32);
-        let pct_galley = ui.painter().layout_no_wrap(pct_str, FontId::proportional(12.5), ECHO_PRIMARY);
-
-        let dl_bytes = live.map(|p| p.downloaded_bytes).unwrap_or(item.downloaded_bytes);
-        let tot_bytes = live.map(|p| p.total_bytes).unwrap_or(item.total_bytes);
-
-        let bytes_str = if tot_bytes > 0 {
-            format!("{} / {}", format_bytes(dl_bytes), format_bytes(tot_bytes))
-        } else {
-            String::new()
-        };
-
-        let bytes_galley = ui.painter().layout_no_wrap(bytes_str, FontId::proportional(11.5), ECHO_TEXT_3);
-
-        ui.painter().galley(pos2(inner_rect.min.x, footer_y), pct_galley, ECHO_PRIMARY);
-        ui.painter().galley(pos2(inner_rect.min.x + 36.0, footer_y + 1.0), bytes_galley, ECHO_TEXT_3);
-
-        // Right Telemetry: Status tag or Speed
-        if is_paused {
-            let paused_text = "PAUSED";
-            let p_font = FontId::proportional(10.0);
-            let p_galley = ui.painter().layout_no_wrap(paused_text.to_string(), p_font, ECHO_PRIMARY);
-            let badge_w = p_galley.size().x + 8.0;
-            let badge_h = p_galley.size().y + 4.0;
-            let badge_rect = Rect::from_min_size(
-                pos2(inner_rect.max.x - badge_w, footer_y - 1.0),
-                vec2(badge_w, badge_h),
-            );
+        let (track_rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), bar_h), Sense::hover());
+        if ui.is_rect_visible(track_rect) {
             ui.painter().rect_filled(
-                badge_rect,
-                CornerRadius::same(4),
-                Color32::from_rgba_unmultiplied(226, 169, 115, 35),
+                track_rect,
+                CornerRadius::same(255),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 15),
             );
-            ui.painter().galley(
-                pos2(badge_rect.center().x - p_galley.size().x * 0.5, badge_rect.center().y - p_galley.size().y * 0.5),
-                p_galley,
-                ECHO_PRIMARY,
-            );
-        } else if let Some(live_prog) = live {
-            if live_prog.speed_bytes_per_sec > 0 {
-                let speed_str = format_speed(live_prog.speed_bytes_per_sec);
-                let s_galley = ui.painter().layout_no_wrap(speed_str, FontId::proportional(11.5), ECHO_TEXT_2);
-                ui.painter().galley(pos2(inner_rect.max.x - s_galley.size().x, footer_y), s_galley, ECHO_TEXT_2);
-            } else {
-                let conn_str = "Connecting...";
-                let c_galley = ui.painter().layout_no_wrap(conn_str.to_string(), FontId::proportional(11.0), ECHO_TEXT_3);
-                ui.painter().galley(pos2(inner_rect.max.x - c_galley.size().x, footer_y), c_galley, ECHO_TEXT_3);
+
+            let fill_w = (track_rect.width() * (animated_pct / 100.0)).clamp(0.0, track_rect.width());
+            if fill_w > 0.0 {
+                let fill_rect = Rect::from_min_size(track_rect.min, vec2(fill_w, bar_h));
+                let fill_color = if is_paused {
+                    Color32::from_rgb(160, 120, 80)
+                } else {
+                    ECHO_PRIMARY
+                };
+                ui.painter().rect_filled(fill_rect, CornerRadius::same(255), fill_color);
             }
-        } else {
-            let conn_str = "Connecting...";
-            let c_galley = ui.painter().layout_no_wrap(conn_str.to_string(), FontId::proportional(11.0), ECHO_TEXT_3);
-            ui.painter().galley(pos2(inner_rect.max.x - c_galley.size().x, footer_y), c_galley, ECHO_TEXT_3);
         }
+
+        ui.add_space(12.0);
+
+        // 3. Telemetry Footer: right status/speed, left percent + bytes
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if is_paused {
+                egui::Frame::NONE
+                    .fill(Color32::from_rgba_unmultiplied(226, 169, 115, 35))
+                    .corner_radius(CornerRadius::same(4))
+                    .inner_margin(egui::Margin::symmetric(4, 2))
+                    .show(ui, |ui| {
+                        ui.label(RichText::new("PAUSED").size(10.0).color(ECHO_PRIMARY));
+                    });
+            } else if let Some(live_prog) = live.filter(|p| p.speed_bytes_per_sec > 0) {
+                ui.label(
+                    RichText::new(format_speed(live_prog.speed_bytes_per_sec))
+                        .size(11.5)
+                        .color(ECHO_TEXT_2),
+                );
+            } else {
+                ui.label(RichText::new("Connecting...").size(11.0).color(ECHO_TEXT_3));
+            }
+
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
+
+                ui.label(
+                    RichText::new(format!("{}%", animated_pct.round() as u32))
+                        .size(12.5)
+                        .color(ECHO_PRIMARY),
+                );
+
+                let dl_bytes = live.map(|p| p.downloaded_bytes).unwrap_or(item.downloaded_bytes);
+                let tot_bytes = live.map(|p| p.total_bytes).unwrap_or(item.total_bytes);
+                if tot_bytes > 0 {
+                    ui.label(
+                        RichText::new(format!("{} / {}", format_bytes(dl_bytes), format_bytes(tot_bytes)))
+                            .size(11.5)
+                            .color(ECHO_TEXT_3),
+                    );
+                }
+            });
+        });
+    }
+
+    let frame_resp = prepared.end(ui);
+    if frame_resp.hovered() {
+        ui.painter().rect_stroke(
+            frame_resp.rect,
+            CornerRadius::same(12),
+            Stroke::new(1.0_f32, ECHO_BORDER_MEDIUM),
+            egui::StrokeKind::Inside,
+        );
     }
 
     chosen_action
 }
 
-fn render_micro_btn(ui: &mut Ui, rect: Rect, icon: &str, _is_resume: bool) -> Response {
-    let (allocated_rect, resp) = ui.allocate_exact_size(rect.size(), Sense::click());
-    if ui.is_rect_visible(allocated_rect) {
+fn render_micro_btn(ui: &mut Ui, icon: &str) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
+    if ui.is_rect_visible(rect) {
         let is_hover = resp.hovered();
         let bg = if is_hover {
             Color32::from_rgba_unmultiplied(255, 255, 255, 26)
@@ -314,24 +290,23 @@ fn render_micro_btn(ui: &mut Ui, rect: Rect, icon: &str, _is_resume: bool) -> Re
             Stroke::new(1.0_f32, ECHO_BORDER)
         };
 
-        ui.painter().rect(allocated_rect, CornerRadius::same(6), bg, stroke, egui::StrokeKind::Inside);
+        ui.painter().rect(rect, CornerRadius::same(6), bg, stroke, egui::StrokeKind::Inside);
 
-        let icon_sz = 13.0;
         let tint = if is_hover { ECHO_PRIMARY } else { ECHO_TEXT_2 };
         ui.painter().text(
-            allocated_rect.center(),
+            rect.center(),
             Align2::CENTER_CENTER,
             icon,
-            FontId::proportional(icon_sz),
+            FontId::proportional(13.0),
             tint,
         );
     }
     resp
 }
 
-fn render_cancel_btn(ui: &mut Ui, rect: Rect, icon: &str) -> Response {
-    let (allocated_rect, resp) = ui.allocate_exact_size(rect.size(), Sense::click());
-    if ui.is_rect_visible(allocated_rect) {
+fn render_cancel_btn(ui: &mut Ui, icon: &str) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
+    if ui.is_rect_visible(rect) {
         let is_hover = resp.hovered();
         let bg = if is_hover {
             Color32::from_rgba_unmultiplied(248, 113, 113, 30)
@@ -344,15 +319,18 @@ fn render_cancel_btn(ui: &mut Ui, rect: Rect, icon: &str) -> Response {
             Stroke::new(1.0_f32, ECHO_BORDER)
         };
 
-        ui.painter().rect(allocated_rect, CornerRadius::same(6), bg, stroke, egui::StrokeKind::Inside);
+        ui.painter().rect(rect, CornerRadius::same(6), bg, stroke, egui::StrokeKind::Inside);
 
-        let icon_sz = 13.0;
-        let tint = if is_hover { Color32::from_rgb(248, 113, 113) } else { ECHO_TEXT_2 };
+        let tint = if is_hover {
+            Color32::from_rgb(248, 113, 113)
+        } else {
+            ECHO_TEXT_2
+        };
         ui.painter().text(
-            allocated_rect.center(),
+            rect.center(),
             Align2::CENTER_CENTER,
             icon,
-            FontId::proportional(icon_sz),
+            FontId::proportional(13.0),
             tint,
         );
     }

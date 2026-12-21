@@ -141,128 +141,148 @@ fn render_failed_row(
     item: &DownloadItemRecord,
     icons: &DownloadsIcons,
 ) -> (bool, bool) {
-    let avail_w = ui.available_width();
-    let row_h = 62.0;
-
-    let (rect, _resp) = ui.allocate_exact_size(vec2(avail_w, row_h), Sense::hover());
     let mut retry_clicked = false;
     let mut dismiss_clicked = false;
 
+    egui::Frame::NONE
+        .fill(Color32::from_rgba_unmultiplied(248, 113, 113, 10))
+        .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(248, 113, 113, 38)))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(egui::Margin::same(12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
+
+                // Right-aligned Dismiss button
+                if render_dismiss_btn(ui, icons.x_bold).clicked() {
+                    dismiss_clicked = true;
+                }
+
+                // Right-aligned Retry button
+                if render_retry_btn(ui, icons.arrows_clockwise).clicked() {
+                    retry_clicked = true;
+                }
+
+                ui.add_space(4.0);
+
+                // Left metadata column consumes the exact remaining width
+                ui.with_layout(Layout::top_down(Align::LEFT), |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
+
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&item.track_title)
+                                .size(14.0)
+                                .color(ECHO_TEXT_1),
+                        )
+                        .truncate(),
+                    );
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!("•  {}", item.artist))
+                                .size(12.0)
+                                .color(ECHO_TEXT_2),
+                        )
+                        .truncate(),
+                    );
+                    if let Some(err) = &item.error_message {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(err)
+                                    .size(11.5)
+                                    .color(Color32::from_rgb(248, 113, 113)),
+                            )
+                            .truncate(),
+                        );
+                    }
+                });
+            });
+        });
+
+    (retry_clicked, dismiss_clicked)
+}
+
+fn render_retry_btn(ui: &mut Ui, icon: &str) -> Response {
+    let font_id = FontId::proportional(12.0);
+    let galley = ui.painter().layout_no_wrap(
+        "Retry".to_string(),
+        font_id,
+        Color32::from_rgb(248, 113, 113),
+    );
+    let icon_sz = 12.0;
+    let width = (galley.size().x + 28.0).max(60.0);
+    let height = 28.0;
+
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     if ui.is_rect_visible(rect) {
-        // Red-tinted container background
+        let is_h = resp.hovered();
+        let r_bg = if is_h {
+            Color32::from_rgba_unmultiplied(248, 113, 113, 50)
+        } else {
+            Color32::from_rgba_unmultiplied(248, 113, 113, 30)
+        };
         ui.painter().rect(
             rect,
-            CornerRadius::same(8),
-            Color32::from_rgba_unmultiplied(248, 113, 113, 10),
-            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(248, 113, 113, 38)),
+            CornerRadius::same(6),
+            r_bg,
+            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(248, 113, 113, 65)),
             egui::StrokeKind::Inside,
         );
 
-        let inner = rect.shrink(12.0);
-
-        // Actions on right (Retry button + Cancel button)
-        let btn_h = 28.0;
-        let cancel_size = 28.0;
-        let retry_font = FontId::proportional(12.0);
-        let retry_galley = ui.painter().layout_no_wrap("Retry".to_string(), retry_font, Color32::from_rgb(248, 113, 113));
-        let retry_w = retry_galley.size().x + 28.0;
-
-        let cancel_rect = Rect::from_min_size(
-            pos2(inner.max.x - cancel_size, inner.center().y - cancel_size * 0.5),
-            vec2(cancel_size, cancel_size),
+        let icon_r = Rect::from_min_size(
+            pos2(rect.min.x + 8.0, rect.center().y - icon_sz * 0.5),
+            vec2(icon_sz, icon_sz),
         );
-        let retry_rect = Rect::from_min_size(
-            pos2(cancel_rect.min.x - 8.0 - retry_w, inner.center().y - btn_h * 0.5),
-            vec2(retry_w, btn_h),
+        ui.painter().text(
+            icon_r.center(),
+            Align2::CENTER_CENTER,
+            icon,
+            FontId::proportional(icon_sz),
+            Color32::from_rgb(248, 113, 113),
         );
 
-        // Left Meta (Title, Artist, Error message)
-        let max_meta_w = retry_rect.min.x - inner.min.x - 12.0;
-
-        let meta_rect = Rect::from_min_size(inner.min, vec2(max_meta_w, inner.height()));
-        let meta_clip_rect = meta_rect.intersect(ui.clip_rect());
-        let meta_painter = ui.painter().with_clip_rect(meta_clip_rect);
-
-        let title_g = meta_painter.layout_no_wrap(item.track_title.clone(), FontId::proportional(14.0), ECHO_TEXT_1);
-        meta_painter.galley(inner.min, title_g, ECHO_TEXT_1);
-
-        let artist_g = meta_painter.layout_no_wrap(format!("•  {}", item.artist), FontId::proportional(12.0), ECHO_TEXT_2);
-        meta_painter.galley(pos2(inner.min.x + 4.0, inner.min.y + 19.0), artist_g, ECHO_TEXT_2);
-
-        if let Some(err) = &item.error_message {
-            let err_g = meta_painter.layout_no_wrap(err.clone(), FontId::proportional(11.5), Color32::from_rgb(248, 113, 113));
-            meta_painter.galley(pos2(inner.min.x, inner.min.y + 36.0), err_g, Color32::from_rgb(248, 113, 113));
-        }
-
-        // Render Retry button
-        let (r_alloc, r_resp) = ui.allocate_exact_size(retry_rect.size(), Sense::click());
-        if ui.is_rect_visible(r_alloc) {
-            let is_h = r_resp.hovered();
-            let r_bg = if is_h {
-                Color32::from_rgba_unmultiplied(248, 113, 113, 50)
-            } else {
-                Color32::from_rgba_unmultiplied(248, 113, 113, 30)
-            };
-            ui.painter().rect(
-                retry_rect,
-                CornerRadius::same(6),
-                r_bg,
-                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(248, 113, 113, 65)),
-                egui::StrokeKind::Inside,
-            );
-
-            let icon_sz = 12.0;
-            let icon_r = Rect::from_min_size(
-                pos2(retry_rect.min.x + 8.0, retry_rect.center().y - icon_sz * 0.5),
-                vec2(icon_sz, icon_sz),
-            );
-            ui.painter().text(
-                icon_r.center(),
-                Align2::CENTER_CENTER,
-                icons.arrows_clockwise,
-                FontId::proportional(icon_sz),
-                Color32::from_rgb(248, 113, 113),
-            );
-
-            let text_pos = pos2(icon_r.max.x + 4.0, retry_rect.center().y - retry_galley.size().y * 0.5);
-            ui.painter().galley(text_pos, retry_galley, Color32::from_rgb(248, 113, 113));
-        }
-        if r_resp.clicked() {
-            retry_clicked = true;
-        }
-
-        // Render Dismiss button
-        let (c_alloc, c_resp) = ui.allocate_exact_size(cancel_rect.size(), Sense::click());
-        if ui.is_rect_visible(c_alloc) {
-            let is_h = c_resp.hovered();
-            let c_bg = if is_h {
-                Color32::from_rgba_unmultiplied(248, 113, 113, 40)
-            } else {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 12)
-            };
-            ui.painter().rect(
-                cancel_rect,
-                CornerRadius::same(6),
-                c_bg,
-                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(248, 113, 113, 50)),
-                egui::StrokeKind::Inside,
-            );
-
-            let icon_sz = 12.0;
-            let icon_r = Rect::from_center_size(cancel_rect.center(), vec2(icon_sz, icon_sz));
-            let tint = if is_h { Color32::from_rgb(248, 113, 113) } else { ECHO_TEXT_2 };
-            ui.painter().text(
-                icon_r.center(),
-                Align2::CENTER_CENTER,
-                icons.x_bold,
-                FontId::proportional(icon_sz),
-                tint,
-            );
-        }
-        if c_resp.clicked() {
-            dismiss_clicked = true;
-        }
+        let text_pos = pos2(icon_r.max.x + 4.0, rect.center().y - galley.size().y * 0.5);
+        ui.painter().galley(text_pos, galley, Color32::from_rgb(248, 113, 113));
     }
 
-    (retry_clicked, dismiss_clicked)
+    resp
+}
+
+fn render_dismiss_btn(ui: &mut Ui, icon: &str) -> Response {
+    let size = 28.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let is_h = resp.hovered();
+        let c_bg = if is_h {
+            Color32::from_rgba_unmultiplied(248, 113, 113, 40)
+        } else {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 12)
+        };
+        ui.painter().rect(
+            rect,
+            CornerRadius::same(6),
+            c_bg,
+            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(248, 113, 113, 50)),
+            egui::StrokeKind::Inside,
+        );
+
+        let icon_sz = 12.0;
+        let tint = if is_h {
+            Color32::from_rgb(248, 113, 113)
+        } else {
+            ECHO_TEXT_2
+        };
+        ui.painter().text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            icon,
+            FontId::proportional(icon_sz),
+            tint,
+        );
+    }
+
+    resp
 }

@@ -322,11 +322,15 @@ impl eframe::App for LyriaApp {
                     render_queue_view(ui, &self.state);
                 }
                 ActiveTab::Downloads => {
+                    let track_click_behavior = self
+                        .settings_state
+                        .get_setting("track_click_behavior", "interrupt");
                     render_downloads_view(
                         ui,
                         &self.state,
                         &mut self.downloads_state,
                         &self.downloads_icons,
+                        &track_click_behavior,
                     );
                 }
                 ActiveTab::Extensions => {
