@@ -495,14 +495,21 @@ impl RecommendationCompiler {
     }
 
     pub fn compute_adjacent_horizons(&self) -> Result<Vec<AdjacentHorizonPayload>, String> {
+        self.ensure_providers_synced();
         let conn = self.open_read_conn()?;
         let default_provider = queries::get_setting(&conn, "default_remote_provider").ok().flatten()
             .filter(|p| p != "local" && !p.trim().is_empty())
             .unwrap_or_else(|| "youtube-wasm".to_string());
             
         // First check cache to avoid remote calls
-        if let Ok(mut stmt) = conn.prepare("SELECT payload FROM recommendation_cache WHERE key = 'adjacent_horizons' AND updated_at >= datetime('now', '-24 hours')") {
-            if let Ok(cached_json) = stmt.query_row([], |row| row.get::<_, String>(0)) {
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT payload_json FROM recommendation_cache
+             WHERE seed_canonical_key = 'global'
+               AND provider_id = ?1
+               AND shelf_type = 'adjacent_horizons'
+               AND fetched_at >= datetime('now', '-' || ttl_seconds || ' seconds')"
+        ) {
+            if let Ok(cached_json) = stmt.query_row(rusqlite::params![&default_provider], |row| row.get::<_, String>(0)) {
                 if let Ok(horizons) = serde_json::from_str::<Vec<AdjacentHorizonPayload>>(&cached_json) {
                     return Ok(horizons);
                 }
@@ -622,9 +629,10 @@ impl RecommendationCompiler {
         if !horizons.is_empty() {
             if let Ok(json) = serde_json::to_string(&horizons) {
                 let _ = conn.execute(
-                    "INSERT INTO recommendation_cache (key, payload, updated_at) VALUES ('adjacent_horizons', ?1, CURRENT_TIMESTAMP)
-                     ON CONFLICT(key) DO UPDATE SET payload = ?1, updated_at = CURRENT_TIMESTAMP",
-                    rusqlite::params![json]
+                    "INSERT INTO recommendation_cache (seed_canonical_key, provider_id, shelf_type, payload_json, fetched_at, ttl_seconds)
+                     VALUES ('global', ?1, 'adjacent_horizons', ?2, CURRENT_TIMESTAMP, 86400)
+                     ON CONFLICT(seed_canonical_key, provider_id, shelf_type) DO UPDATE SET payload_json = ?2, fetched_at = CURRENT_TIMESTAMP, ttl_seconds = 86400",
+                    rusqlite::params![default_provider, json]
                 );
             }
         }
