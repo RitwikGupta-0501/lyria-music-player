@@ -319,10 +319,16 @@ impl SandboxClient {
         }
 
         let helper_exe = resolve_helper_executable();
-        let mut child = Command::new(&helper_exe)
-            .stdin(std::process::Stdio::piped())
+        let mut cmd = Command::new(&helper_exe);
+        cmd.stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::inherit())
+            .stderr(std::process::Stdio::inherit());
+        #[cfg(target_os = "windows")]
+        {
+            // CREATE_NO_WINDOW prevents Windows from allocating a console window for the helper.
+            cmd.creation_flags(0x0800_0000);
+        }
+        let mut child = cmd
             .spawn()
             .map_err(|e| format!("Failed to spawn sandbox helper {:?}: {}", helper_exe, e))?;
 

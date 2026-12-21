@@ -510,7 +510,7 @@ pub fn search_library(conn: &Connection, query: &str, limit: u32) -> Result<Vec<
     let like_query = format!("%{}%", query);
     
     let mut stmt = conn.prepare(
-        "SELECT t.id, t.title, t.artist, t.album_id, t.track_number, t.file_path 
+        "SELECT t.id, t.title, t.artist, t.album_id, t.genre, t.track_number, t.file_path 
          FROM tracks t 
          LEFT JOIN albums a ON t.album_id = a.id
          WHERE t.title LIKE ?1 OR t.artist LIKE ?1 OR a.title LIKE ?1
@@ -892,9 +892,10 @@ pub fn get_canonical_quick_picks(conn: &Connection, mood: Option<&str>, limit: u
     if results.len() < limit {
         let needed = limit - results.len();
         if let Ok(mut lib_stmt) = conn.prepare(
-            "SELECT t.id, t.title, t.artist, a.title as album_title, a.cover_art_path, t.file_path, t.duration_ms
+            "SELECT t.id, t.title, t.artist, a.title as album_title, a.cover_art_path, t.file_path, st.duration_ms
              FROM tracks t
              LEFT JOIN albums a ON t.album_id = a.id
+             LEFT JOIN song_telemetry st ON st.local_track_id = t.id
              WHERE t.title IS NOT NULL AND t.title != ''
              ORDER BY RANDOM()
              LIMIT ?1"
@@ -2351,6 +2352,7 @@ pub fn get_markov_autoplay_candidate(
             t.title, 
             t.artist, 
             t.album_id, 
+            t.genre,
             t.track_number, 
             t.file_path,
             a.title as album_title,
@@ -2389,16 +2391,16 @@ pub fn get_markov_autoplay_candidate(
                 title: row.get(1)?,
                 artist: row.get(2)?,
                 album_id: row.get(3)?,
-            genre: row.get(4)?,
-            track_number: row.get(5)?,
+                genre: row.get(4)?,
+                track_number: row.get(5)?,
                 file_path: row.get(6)?,
             },
-            album_title: row.get(6)?,
-            play_count: row.get(7)?,
-            liked: row.get::<_, i64>(9)? == 1,
-            duration_ms: row.get::<_, i64>(10)? as u64,
-            recently_played_120m: row.get::<_, i64>(11)? == 1,
-            hours_since_played: row.get::<_, f64>(12)?,
+            album_title: row.get(7)?,
+            play_count: row.get(8)?,
+            liked: row.get::<_, i64>(10)? == 1,
+            duration_ms: row.get::<_, i64>(11)? as u64,
+            recently_played_120m: row.get::<_, i64>(12)? == 1,
+            hours_since_played: row.get::<_, f64>(13)?,
         })
     })?;
 

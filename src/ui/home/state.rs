@@ -76,6 +76,13 @@ impl HomeViewState {
         view
     }
 
+    pub fn has_in_flight(&self) -> bool {
+        self.pending_local_rx.is_some()
+            || self.pending_radios_rx.is_some()
+            || self.pending_horizons_rx.is_some()
+            || self.pending_discover_rx.is_some()
+    }
+
     pub fn poll(&mut self, ctx: &egui::Context) {
         if let Some(mut rx) = self.pending_local_rx.take() {
             match rx.try_recv() {

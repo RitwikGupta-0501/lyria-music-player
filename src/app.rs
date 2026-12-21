@@ -417,6 +417,7 @@ impl eframe::App for LyriaApp {
             || self.settings_state.has_in_flight()
             || self.library_state.has_in_flight()
             || self.explore_state.has_in_flight()
+            || self.home_state.has_in_flight()
             || self.resolving_track_id.is_some()
         {
             ctx.request_repaint_after(Duration::from_millis(50)); // Repaint when async DB or stream resolution is in flight

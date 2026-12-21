@@ -233,15 +233,11 @@ impl LibraryViewState {
             self.pending_liked_rx = Some(rx);
         }
 
-        // 6. Fetch Local Tracks for Downloaded count
+        // 6. Fetch Downloaded Tracks for Downloaded count
         let (tx, rx) = oneshot::channel();
         if state
             .db_tx
-            .send(DbRequest::GetLocalTracks {
-                limit: 100_000,
-                offset: 0,
-                resp: tx,
-            })
+            .send(DbRequest::GetDownloadedTracks { resp: tx })
             .is_ok()
         {
             self.pending_downloaded_rx = Some(rx);

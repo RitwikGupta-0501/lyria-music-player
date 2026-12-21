@@ -1,3 +1,5 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 use std::io::{self, BufRead, Write};
 use serde::{Deserialize, Serialize};
 use wry::WebViewBuilder;
