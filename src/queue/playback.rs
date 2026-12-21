@@ -940,6 +940,54 @@ pub fn canonical_song_to_federated_track(
     }
 }
 
+/// Applies the user's `track_click_behavior` setting when playing a single track
+/// from a list view:
+/// - `"clear"`: replace the queue with `track` and start playing immediately.
+/// - `"append"`: append `track` to the end of the queue; start playing only if empty.
+/// - `"interrupt"` (default): insert `track` immediately after the current track and play it.
+pub fn play_single_track_with_behavior(
+    state: &AppState,
+    track: QueueTrack,
+    behavior: &str,
+) -> bool {
+    let should_play = match behavior.trim() {
+        "clear" => {
+            if let Ok(mut q) = state.queue.lock() {
+                let _ = q.set_queue(vec![track.clone()], 0);
+            }
+            true
+        }
+        "append" => {
+            if let Ok(mut q) = state.queue.lock() {
+                let was_empty = q.current_track().is_none();
+                let _ = q.add_track(track.clone());
+                was_empty
+            } else {
+                false
+            }
+        }
+        _ => {
+            if let Ok(mut q) = state.queue.lock() {
+                if q.current_track().is_none() {
+                    let _ = q.set_queue(vec![track.clone()], 0);
+                } else if let Ok(idx) = q.insert_next(track.clone()) {
+                    let _ = q.jump_to_position(idx);
+                }
+                true
+            } else {
+                false
+            }
+        }
+    };
+
+    if should_play {
+        play_queue_track(state, &track)
+    } else {
+        state.wake_ui();
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

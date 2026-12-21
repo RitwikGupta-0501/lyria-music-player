@@ -24,6 +24,7 @@ pub fn render_downloads_view(
     state: &AppState,
     view_state: &mut DownloadsViewState,
     icons: &DownloadsIcons,
+    track_click_behavior: &str,
 ) {
     ui.vertical(|ui| {
         // 1. Sticky Frosted Header
@@ -90,7 +91,13 @@ pub fn render_downloads_view(
                                 || view_state.active_tab == DownloadsTab::Completed
                             {
                                 if has_completed {
-                                    render_completed_section(ui, state, view_state, icons);
+                                    render_completed_section(
+                                        ui,
+                                        state,
+                                        view_state,
+                                        icons,
+                                        track_click_behavior,
+                                    );
                                 } else if view_state.active_tab == DownloadsTab::Completed {
                                     render_sub_empty(
                                         ui,
