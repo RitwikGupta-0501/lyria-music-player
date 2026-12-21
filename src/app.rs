@@ -338,7 +338,7 @@ impl eframe::App for LyriaApp {
                     );
                 }
                 ActiveTab::Diagnostics => {
-                    self.diagnostics.render(ui);
+                    self.diagnostics.render(ui, &mut self.active_tab);
                 }
                 ActiveTab::Settings => {
                     self.settings_state.render(ui, &self.state, &mut self.active_tab);
