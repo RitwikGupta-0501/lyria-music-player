@@ -38,20 +38,13 @@ pub fn render_search_results_feed(
         crate::ui::theme::palette().text_1,
     );
 
-    if !explore_state.is_searching {
+    if !explore_state.is_searching && explore_state.loading_search_category.is_some() {
         let p = crate::ui::theme::palette();
-        let count = explore_state.search_results.as_ref().map(|r| r.total_count()).unwrap_or(0);
-        let badge_text = if count == 1 {
-            "1 item found".to_string()
-        } else {
-            format!("{count} items found")
-        };
-        let badge_font = FontId::proportional(12.0);
         ui.painter().text(
             pos2(header_rect.right(), header_rect.center().y),
             Align2::RIGHT_CENTER,
-            badge_text,
-            badge_font,
+            "Loading more...",
+            FontId::proportional(12.0),
             p.text_2,
         );
     }

@@ -84,7 +84,7 @@ impl ChartTab {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum SearchFilter {
     #[default]
     All,
@@ -95,6 +95,16 @@ pub enum SearchFilter {
 }
 
 impl SearchFilter {
+    pub fn provider_filter_key(self) -> Option<&'static str> {
+        match self {
+            Self::All => None,
+            Self::Songs => Some("songs"),
+            Self::Albums => Some("albums"),
+            Self::Artists => Some("artists"),
+            Self::Playlists => Some("playlists"),
+        }
+    }
+
     #[allow(dead_code)]
     pub fn label(&self) -> &'static str {
         match self {
@@ -129,6 +139,7 @@ impl SearchResultsFeedData {
             && self.local_tracks.is_empty()
     }
 
+    #[cfg(test)]
     pub fn total_count(&self) -> usize {
         (if self.top_result.is_some() { 1 } else { 0 })
             + self.songs.len()
@@ -169,6 +180,8 @@ pub struct CategoryHubPayload {
 }
 
 type SearchFetchReceiver = oneshot::Receiver<(u64, Result<SearchResultsFeedData, String>)>;
+type SearchCategoryFetchReceiver =
+    oneshot::Receiver<(u64, SearchFilter, Result<SearchResultsFeedData, String>)>;
 type ChartFetchReceiver = oneshot::Receiver<(ChartTab, u64, Result<Vec<TrackResult>, String>)>;
 type CategoryFetchReceiver = oneshot::Receiver<(u64, Result<CategoryHubPayload, String>)>;
 type FeedFetchReceiver = oneshot::Receiver<(u64, Result<ExploreFeedPayload, String>)>;
@@ -259,6 +272,9 @@ pub struct ExploreState {
     pub search_results: Option<SearchResultsFeedData>,
     pub search_error: Option<String>,
     pub pending_search_rx: Option<SearchFetchReceiver>,
+    pub pending_search_category_rx: Option<SearchCategoryFetchReceiver>,
+    pub loaded_search_categories: HashSet<SearchFilter>,
+    pub loading_search_category: Option<SearchFilter>,
     pub search_generation: u64,
 
     // Spotlight Carousel
@@ -325,6 +341,9 @@ impl Default for ExploreState {
             search_results: None,
             search_error: None,
             pending_search_rx: None,
+            pending_search_category_rx: None,
+            loaded_search_categories: HashSet::new(),
+            loading_search_category: None,
             search_generation: 0,
 
             spotlights: Vec::new(),
@@ -668,6 +687,9 @@ impl ExploreState {
                 Ok((gen, result)) => {
                     if gen == self.search_generation {
                         self.is_searching = false;
+                        self.loaded_search_categories.clear();
+                        self.loading_search_category = None;
+                        self.pending_search_category_rx = None;
                         match result {
                             Ok(data) => {
                                 self.search_error = None;
@@ -691,6 +713,74 @@ impl ExploreState {
                 }
             }
         }
+
+        if let Some(mut rx) = self.pending_search_category_rx.take() {
+            match rx.try_recv() {
+                Ok((gen, filter, result)) => {
+                    if gen == self.search_generation {
+                        self.loading_search_category = None;
+                        self.loaded_search_categories.insert(filter);
+                        if let (Ok(incoming), Some(existing)) =
+                            (result, self.search_results.as_mut())
+                        {
+                            merge_search_category_results(existing, filter, incoming);
+                        }
+                        ctx.request_repaint();
+                    }
+                }
+                Err(oneshot::error::TryRecvError::Empty) => {
+                    self.pending_search_category_rx = Some(rx);
+                }
+                Err(oneshot::error::TryRecvError::Closed) => {
+                    self.loading_search_category = None;
+                    ctx.request_repaint();
+                }
+            }
+        }
+    }
+}
+
+pub fn merge_search_category_results(
+    existing: &mut SearchResultsFeedData,
+    filter: SearchFilter,
+    incoming: SearchResultsFeedData,
+) {
+    match filter {
+        SearchFilter::Songs => {
+            let mut seen: HashSet<String> = existing.songs.iter().map(|t| t.id.clone()).collect();
+            for track in incoming.songs {
+                if seen.insert(track.id.clone()) {
+                    existing.songs.push(track);
+                }
+            }
+        }
+        SearchFilter::Albums => {
+            let mut seen: HashSet<String> = existing.albums.iter().map(|a| a.id.clone()).collect();
+            for album in incoming.albums {
+                if seen.insert(album.id.clone()) {
+                    existing.albums.push(album);
+                }
+            }
+        }
+        SearchFilter::Artists => {
+            let mut seen: HashSet<String> =
+                existing.artists.iter().map(|a| a.id.clone()).collect();
+            for artist in incoming.artists {
+                if seen.insert(artist.id.clone()) {
+                    existing.artists.push(artist);
+                }
+            }
+        }
+        SearchFilter::Playlists => {
+            let mut seen: HashSet<String> =
+                existing.playlists.iter().map(|p| p.id.clone()).collect();
+            for pl in incoming.playlists {
+                if seen.insert(pl.id.clone()) {
+                    existing.playlists.push(pl);
+                }
+            }
+        }
+        SearchFilter::All => {}
     }
 }
 
@@ -1192,5 +1282,53 @@ mod tests {
         // Fallback for invalid hex
         let fallback = parse_hex_color("invalid");
         assert_eq!(fallback, crate::ui::theme::palette().primary_dark);
+    }
+
+    #[test]
+    fn test_search_filter_provider_keys() {
+        assert_eq!(SearchFilter::All.provider_filter_key(), None);
+        assert_eq!(SearchFilter::Songs.provider_filter_key(), Some("songs"));
+        assert_eq!(SearchFilter::Albums.provider_filter_key(), Some("albums"));
+        assert_eq!(SearchFilter::Artists.provider_filter_key(), Some("artists"));
+        assert_eq!(SearchFilter::Playlists.provider_filter_key(), Some("playlists"));
+    }
+
+    #[test]
+    fn test_merge_search_category_results_dedups() {
+        let mut existing = SearchResultsFeedData::default();
+        existing.songs.push(TrackResult {
+            id: "s1".to_string(),
+            title: "Song 1".to_string(),
+            artist: "Artist".to_string(),
+            album: None,
+            cover_art_url: None,
+            stream_url: None,
+            quality_hint: None,
+            duration_ms: None,
+            isrc: None,
+            plays: None,
+            provider_id: None,
+        });
+
+        let mut incoming = SearchResultsFeedData::default();
+        incoming.songs.push(existing.songs[0].clone());
+        incoming.songs.push(TrackResult {
+            id: "s2".to_string(),
+            title: "Song 2".to_string(),
+            artist: "Artist".to_string(),
+            album: None,
+            cover_art_url: None,
+            stream_url: None,
+            quality_hint: None,
+            duration_ms: None,
+            isrc: None,
+            plays: None,
+            provider_id: None,
+        });
+
+        merge_search_category_results(&mut existing, SearchFilter::Songs, incoming);
+        assert_eq!(existing.songs.len(), 2);
+        assert_eq!(existing.songs[0].id, "s1");
+        assert_eq!(existing.songs[1].id, "s2");
     }
 }
