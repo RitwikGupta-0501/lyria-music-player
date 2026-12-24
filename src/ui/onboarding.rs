@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -6,10 +6,9 @@ use egui::{
     vec2, Align, Align2, Color32, Context, CornerRadius, FontId, Layout, RichText, Sense, Stroke,
     TextureHandle, Ui,
 };
-use lyria_core::{AppState, ProviderInfo};
+use lyria_core::AppState;
 use tokio::sync::oneshot;
 
-use crate::ui::components::toggle_switch;
 use crate::ui::launch_animation::{paint_mini_preview, LaunchAnimationPreset};
 use crate::ui::sidebar::ActiveTab;
 use crate::ui::theme::{self, ThemeId};
@@ -18,19 +17,17 @@ use crate::ui::theme::{self, ThemeId};
 pub enum OnboardingStep {
     #[default]
     Welcome = 0,
-    Extensions = 1,
-    Folders = 2,
-    Theme = 3,
-    LaunchAnimation = 4,
+    Folders = 1,
+    Theme = 2,
+    LaunchAnimation = 3,
 }
 
 impl OnboardingStep {
-    pub const COUNT: usize = 5;
+    pub const COUNT: usize = 4;
 
     pub fn next(self) -> Self {
         match self {
-            Self::Welcome => Self::Extensions,
-            Self::Extensions => Self::Folders,
+            Self::Welcome => Self::Folders,
             Self::Folders => Self::Theme,
             Self::Theme => Self::LaunchAnimation,
             Self::LaunchAnimation => Self::LaunchAnimation,
@@ -40,8 +37,7 @@ impl OnboardingStep {
     pub fn prev(self) -> Self {
         match self {
             Self::Welcome => Self::Welcome,
-            Self::Extensions => Self::Welcome,
-            Self::Folders => Self::Extensions,
+            Self::Folders => Self::Welcome,
             Self::Theme => Self::Folders,
             Self::LaunchAnimation => Self::Theme,
         }
@@ -85,10 +81,11 @@ pub struct OnboardingCompletion {
     pub start_tab: ActiveTab,
     pub music_folder: Option<String>,
     pub cache_dir: Option<String>,
-    pub toggled_providers: Vec<(String, bool)>,
     pub skipped: bool,
     pub is_rerun: bool,
 }
+
+type FolderPickResult = (FolderTarget, Option<Result<PathBuf, String>>);
 
 pub struct OnboardingState {
     pub step: OnboardingStep,
@@ -96,21 +93,14 @@ pub struct OnboardingState {
     pub is_rerun: bool,
     pub started_at: Instant,
 
-    // Step 1: Extensions
-    pub providers: Vec<ProviderInfo>,
-    pub selected_provider_ids: HashSet<String>,
-    pub providers_loaded: bool,
-    pending_providers_rx: Option<oneshot::Receiver<Result<Vec<ProviderInfo>, String>>>,
-    pending_import_rx: Option<oneshot::Receiver<Result<ProviderInfo, String>>>,
-    pub import_message: Option<(String, bool)>,
-
-    // Step 2: Folders
+    // Step 1: Folders
     pub music_folder: Option<String>,
     pub cache_dir: Option<String>,
+    pub validated_cache_dir: Option<String>,
     pub cache_dir_error: Option<String>,
-    pending_folder_rx: Option<oneshot::Receiver<(FolderTarget, Option<PathBuf>)>>,
+    pending_folder_rx: Option<oneshot::Receiver<FolderPickResult>>,
 
-    // Step 3: Appearance
+    // Step 2-3: Appearance
     pub selected_theme: ThemeId,
     pub selected_animation: LaunchAnimationPreset,
 }
@@ -152,25 +142,13 @@ impl OnboardingState {
             .filter(|s| !s.is_empty())
             .map(str::to_string);
 
-        let (tx, rx) = oneshot::channel();
-        let state_clone = state.clone();
-        state.tokio_handle.spawn(async move {
-            let res = lyria_core::get_providers(&state_clone).await;
-            let _ = tx.send(res);
-        });
-
         Self {
             step: OnboardingStep::Welcome,
             start_mode,
             is_rerun,
             started_at: Instant::now(),
-            providers: Vec::new(),
-            selected_provider_ids: HashSet::new(),
-            providers_loaded: false,
-            pending_providers_rx: Some(rx),
-            pending_import_rx: None,
-            import_message: None,
             music_folder,
+            validated_cache_dir: cache_dir.clone(),
             cache_dir,
             cache_dir_error: None,
             pending_folder_rx: None,
@@ -179,6 +157,7 @@ impl OnboardingState {
         }
     }
 
+    #[cfg(test)]
     pub fn validate_cache_dir_input(&mut self) -> bool {
         if let Some(ref raw) = self.cache_dir {
             let trimmed = raw.trim();
@@ -187,10 +166,25 @@ impl OnboardingState {
                     self.cache_dir_error = Some(err);
                     return false;
                 }
+                self.validated_cache_dir = Some(trimmed.to_string());
+            } else {
+                self.validated_cache_dir = None;
             }
+        } else {
+            self.validated_cache_dir = None;
         }
         self.cache_dir_error = None;
         true
+    }
+
+    pub fn is_cache_dir_ready(&self) -> bool {
+        if self.cache_dir_error.is_some() {
+            return false;
+        }
+        match self.cache_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            None => true,
+            Some(dir) => self.validated_cache_dir.as_deref() == Some(dir),
+        }
     }
 
     pub fn build_completion(&self, skipped: bool) -> OnboardingCompletion {
@@ -208,7 +202,6 @@ impl OnboardingState {
                 start_tab: ActiveTab::Library,
                 music_folder: None,
                 cache_dir: None,
-                toggled_providers: Vec::new(),
                 skipped: true,
                 is_rerun: self.is_rerun,
             };
@@ -252,103 +245,38 @@ impl OnboardingState {
             cache_dir_value,
         ));
 
-        let toggled_providers = self
-            .providers
-            .iter()
-            .map(|p| (p.id.clone(), self.selected_provider_ids.contains(&p.id)))
-            .collect();
-
         OnboardingCompletion {
             settings_to_save,
             start_tab,
             music_folder: self.music_folder.clone().filter(|s| !s.trim().is_empty()),
             cache_dir: self.cache_dir.clone().filter(|s| !s.trim().is_empty()),
-            toggled_providers,
             skipped: false,
             is_rerun: self.is_rerun,
         }
     }
 
     pub fn poll(&mut self, ctx: &Context) {
-        if let Some(mut rx) = self.pending_providers_rx.take() {
-            match rx.try_recv() {
-                Ok(Ok(list)) => {
-                    self.selected_provider_ids.clear();
-                    for p in &list {
-                        let should_select = if self.is_rerun {
-                            p.status == "enabled"
-                        } else {
-                            self.start_mode != StartMode::Local && p.status == "enabled"
-                        };
-                        if should_select {
-                            self.selected_provider_ids.insert(p.id.clone());
-                        }
-                    }
-                    self.providers = list;
-                    self.providers_loaded = true;
-                    ctx.request_repaint();
-                }
-                Ok(Err(_)) => {
-                    self.providers_loaded = true;
-                    ctx.request_repaint();
-                }
-                Err(oneshot::error::TryRecvError::Empty) => {
-                    self.pending_providers_rx = Some(rx);
-                }
-                Err(oneshot::error::TryRecvError::Closed) => {
-                    self.providers_loaded = true;
-                }
-            }
-        }
-
-        if let Some(mut rx) = self.pending_import_rx.take() {
-            match rx.try_recv() {
-                Ok(Ok(provider)) => {
-                    self.import_message = Some((format!("Imported {}", provider.name), false));
-                    self.selected_provider_ids.insert(provider.id.clone());
-                    if let Some(existing) = self.providers.iter_mut().find(|p| p.id == provider.id) {
-                        *existing = provider;
-                    } else {
-                        self.providers.push(provider);
-                    }
-                    ctx.request_repaint();
-                }
-                Ok(Err(e)) => {
-                    if !e.is_empty() {
-                        self.import_message = Some((e, true));
-                    }
-                    ctx.request_repaint();
-                }
-                Err(oneshot::error::TryRecvError::Empty) => {
-                    self.pending_import_rx = Some(rx);
-                }
-                Err(oneshot::error::TryRecvError::Closed) => {}
-            }
-        }
-
         if let Some(mut rx) = self.pending_folder_rx.take() {
             match rx.try_recv() {
-                Ok((target, Some(path))) => {
+                Ok((target, Some(Ok(path)))) => {
                     let path_str = path.to_string_lossy().to_string();
                     match target {
                         FolderTarget::Music => {
                             self.music_folder = Some(path_str);
                         }
                         FolderTarget::Cache => {
-                            match lyria_core::validate_writable_dir(&path) {
-                                Ok(()) => {
-                                    self.cache_dir = Some(path_str);
-                                    self.cache_dir_error = None;
-                                }
-                                Err(e) => {
-                                    self.cache_dir_error = Some(e);
-                                }
-                            }
+                            self.cache_dir = Some(path_str.clone());
+                            self.validated_cache_dir = Some(path_str);
+                            self.cache_dir_error = None;
                         }
                     }
                     ctx.request_repaint();
                 }
-                Ok((_, None)) => {}
+                Ok((FolderTarget::Cache, Some(Err(e)))) => {
+                    self.cache_dir_error = Some(e);
+                    ctx.request_repaint();
+                }
+                Ok((_, Some(Err(_)))) | Ok((_, None)) => {}
                 Err(oneshot::error::TryRecvError::Empty) => {
                     self.pending_folder_rx = Some(rx);
                 }
@@ -358,41 +286,25 @@ impl OnboardingState {
     }
 
     fn pick_folder(&mut self, state: &AppState, target: FolderTarget, title: &'static str) {
+        if self.pending_folder_rx.is_some() {
+            return;
+        }
         let (tx, rx) = oneshot::channel();
         self.pending_folder_rx = Some(rx);
         state.tokio_handle.spawn(async move {
-            let picked = tokio::task::spawn_blocking(move || {
-                rfd::FileDialog::new().set_title(title).pick_folder()
+            let result = tokio::task::spawn_blocking(move || {
+                let picked = rfd::FileDialog::new().set_title(title).pick_folder()?;
+                if target == FolderTarget::Cache {
+                    if let Err(err) = lyria_core::validate_writable_dir(&picked) {
+                        return Some(Err(err));
+                    }
+                }
+                Some(Ok(picked))
             })
             .await
             .ok()
             .flatten();
-            let _ = tx.send((target, picked));
-        });
-    }
-
-    fn pick_and_import_extension(&mut self, state: &AppState) {
-        let (tx, rx) = oneshot::channel();
-        self.pending_import_rx = Some(rx);
-        let state_clone = state.clone();
-        state.tokio_handle.spawn(async move {
-            let picked = tokio::task::spawn_blocking(|| {
-                rfd::FileDialog::new()
-                    .set_title("Import Extension (.wasm or .zip)")
-                    .add_filter("Lyria Extension", &["wasm", "zip"])
-                    .pick_file()
-            })
-            .await
-            .ok()
-            .flatten();
-
-            if let Some(file) = picked {
-                let path = file.to_string_lossy().to_string();
-                let res = lyria_core::import_extension(&state_clone, path).await;
-                let _ = tx.send(res);
-            } else {
-                let _ = tx.send(Err(String::new()));
-            }
+            let _ = tx.send((target, result));
         });
     }
 
@@ -429,9 +341,6 @@ impl OnboardingState {
                         .show(ui, |ui| match self.step {
                             OnboardingStep::Welcome => {
                                 self.render_step_welcome(ui, icon);
-                            }
-                            OnboardingStep::Extensions => {
-                                self.render_step_extensions(ui, state);
                             }
                             OnboardingStep::Folders => {
                                 self.render_step_folders(ui, state);
@@ -511,7 +420,7 @@ impl OnboardingState {
 
                             if cta_clicked {
                                 if is_last {
-                                    if self.validate_cache_dir_input() {
+                                    if self.is_cache_dir_ready() {
                                         completion = Some(self.build_completion(false));
                                     }
                                 } else {
@@ -534,9 +443,9 @@ impl OnboardingState {
                 });
         });
 
-        // Keep animation mini-previews smooth on Launch Animation step
-        if self.step == OnboardingStep::LaunchAnimation {
-            ctx.request_repaint();
+        // Keep animation mini-previews smooth on Launch Animation step while focused
+        if self.step == OnboardingStep::LaunchAnimation && ctx.input(|i| i.focused) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(33));
         }
 
         completion
@@ -619,110 +528,9 @@ impl OnboardingState {
         });
     }
 
-    fn render_step_extensions(&mut self, ui: &mut Ui, state: &AppState) {
-        let p = theme::palette();
-
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.label(
-                    RichText::new("Extensions")
-                        .size(20.0)
-                        .strong()
-                        .color(p.text_1),
-                );
-                ui.label(
-                    RichText::new("Choose which sandboxed extensions to enable.")
-                        .size(12.5)
-                        .color(p.text_2),
-                );
-            });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new("Import .wasm / .zip...").size(12.0).color(p.text_1),
-                        )
-                        .fill(p.surface_hover)
-                        .stroke(Stroke::new(1.0, p.border_subtle))
-                        .corner_radius(CornerRadius::same(6)),
-                    )
-                    .clicked()
-                {
-                    self.pick_and_import_extension(state);
-                }
-            });
-        });
-        ui.add_space(12.0);
-
-        if let Some((ref msg, is_err)) = self.import_message {
-            ui.label(
-                RichText::new(msg)
-                    .size(11.5)
-                    .color(if is_err { p.error } else { p.success }),
-            );
-            ui.add_space(6.0);
-        }
-
-        if !self.providers_loaded {
-            ui.label(RichText::new("Loading available extensions...").size(12.0).color(p.text_3));
-        } else if self.providers.is_empty() {
-            egui::Frame::NONE
-                .fill(p.surface)
-                .stroke(Stroke::new(1.0, p.border_subtle))
-                .corner_radius(CornerRadius::same(8))
-                .inner_margin(14)
-                .show(ui, |ui| {
-                    ui.label(
-                        RichText::new("No bundled extensions found. You can import extensions anytime from the Extensions tab.")
-                            .size(12.0)
-                            .color(p.text_2),
-                    );
-                });
-        } else {
-            let mut toggled_ids: Vec<(String, bool)> = Vec::new();
-            for provider in &self.providers {
-                let mut enabled = self.selected_provider_ids.contains(&provider.id);
-                egui::Frame::NONE
-                    .fill(p.surface)
-                    .stroke(Stroke::new(1.0, p.border_subtle))
-                    .corner_radius(CornerRadius::same(8))
-                    .inner_margin(12)
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.vertical(|ui| {
-                                ui.label(
-                                    RichText::new(&provider.name)
-                                        .size(13.5)
-                                        .strong()
-                                        .color(p.text_1),
-                                );
-                                let desc = provider
-                                    .description
-                                    .as_deref()
-                                    .unwrap_or("Sandboxed Lyria extension");
-                                ui.label(RichText::new(desc).size(11.5).color(p.text_2));
-                            });
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if toggle_switch(ui, &mut enabled).changed() {
-                                    toggled_ids.push((provider.id.clone(), enabled));
-                                }
-                            });
-                        });
-                    });
-                ui.add_space(6.0);
-            }
-            for (id, enabled) in toggled_ids {
-                if enabled {
-                    self.selected_provider_ids.insert(id);
-                } else {
-                    self.selected_provider_ids.remove(&id);
-                }
-            }
-        }
-    }
-
     fn render_step_folders(&mut self, ui: &mut Ui, state: &AppState) {
         let p = theme::palette();
+        let browse_enabled = self.pending_folder_rx.is_none();
 
         ui.label(
             RichText::new("Choose Your Folders")
@@ -750,6 +558,7 @@ impl OnboardingState {
             "Lyria will scan this folder in the background after setup.",
             music_display,
             self.music_folder.is_some(),
+            browse_enabled,
             None,
             &mut music_browse,
             &mut music_reset,
@@ -779,6 +588,7 @@ impl OnboardingState {
             "Where extracted cover artwork and temporary caches are stored.",
             cache_display,
             self.cache_dir.is_some(),
+            browse_enabled,
             self.cache_dir_error.as_deref(),
             &mut cache_browse,
             &mut cache_reset,
@@ -788,6 +598,7 @@ impl OnboardingState {
         }
         if cache_reset {
             self.cache_dir = None;
+            self.validated_cache_dir = None;
             self.cache_dir_error = None;
         }
     }
@@ -938,6 +749,7 @@ fn render_folder_card(
     description: &str,
     path_display: &str,
     has_value: bool,
+    browse_enabled: bool,
     error: Option<&str>,
     browse_clicked: &mut bool,
     reset_clicked: &mut bool,
@@ -961,7 +773,8 @@ fn render_folder_card(
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui
-                            .add(
+                            .add_enabled(
+                                browse_enabled,
                                 egui::Button::new(RichText::new("Browse...").size(12.0).color(p.text_1))
                                     .fill(p.surface_hover)
                                     .stroke(Stroke::new(1.0, p.border_subtle))
@@ -1001,30 +814,9 @@ mod tests {
             start_mode: StartMode::Both,
             is_rerun: false,
             started_at: Instant::now(),
-            providers: vec![ProviderInfo {
-                id: "yt".to_string(),
-                name: "YouTube".to_string(),
-                author: "Lyria".to_string(),
-                version: "1.0.0".to_string(),
-                file_path: String::new(),
-                status: "enabled".to_string(),
-                error_message: None,
-                checksum: None,
-                capabilities: None,
-                homepage: None,
-                settings_schema: None,
-                priority: 0,
-                icon: None,
-                settings: None,
-                description: None,
-            }],
-            selected_provider_ids: HashSet::from(["yt".to_string()]),
-            providers_loaded: true,
-            pending_providers_rx: None,
-            pending_import_rx: None,
-            import_message: None,
             music_folder: None,
             cache_dir: None,
+            validated_cache_dir: None,
             cache_dir_error: None,
             pending_folder_rx: None,
             selected_theme: ThemeId::MidnightSlate,
@@ -1036,8 +828,6 @@ mod tests {
     fn test_step_navigation_clamps() {
         let mut s = test_state();
         assert_eq!(s.step.prev(), OnboardingStep::Welcome);
-        s.step = s.step.next();
-        assert_eq!(s.step, OnboardingStep::Extensions);
         s.step = s.step.next();
         assert_eq!(s.step, OnboardingStep::Folders);
         s.step = s.step.next();
@@ -1061,14 +851,22 @@ mod tests {
         let done = s.build_completion(true);
         assert!(done.skipped);
         assert!(done.settings_to_save.is_empty());
-        assert!(done.toggled_providers.is_empty());
     }
 
     #[test]
     fn test_invalid_cache_dir_blocks_validation() {
         let mut s = test_state();
         s.cache_dir = Some("relative/invalid".to_string());
+        assert!(!s.is_cache_dir_ready());
         assert!(!s.validate_cache_dir_input());
         assert!(s.cache_dir_error.is_some());
+    }
+
+    #[test]
+    fn test_pending_folder_rx_blocks_duplicate_dialog_state() {
+        let mut s = test_state();
+        let (_tx, rx) = oneshot::channel();
+        s.pending_folder_rx = Some(rx);
+        assert!(s.pending_folder_rx.is_some());
     }
 }

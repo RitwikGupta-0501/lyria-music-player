@@ -76,43 +76,27 @@ pub struct AdjacentHorizonPayload {
 pub struct RecommendationCompiler {
     provider_manager: Option<Arc<ProviderManager>>,
     db_path: PathBuf,
-    artwork_dir: Option<PathBuf>,
+    artwork_dir_override: Option<PathBuf>,
 }
 
 impl RecommendationCompiler {
     pub fn new(provider_manager: Arc<ProviderManager>, db_path: PathBuf) -> Self {
-        let artwork_dir = db_path
-            .parent()
-            .and_then(|p| p.parent())
-            .map(|p| p.join("artwork"));
         Self {
             provider_manager: Some(provider_manager),
             db_path,
-            artwork_dir,
-        }
-    }
-
-    pub fn with_artwork_dir(
-        provider_manager: Arc<ProviderManager>,
-        db_path: PathBuf,
-        artwork_dir: PathBuf,
-    ) -> Self {
-        Self {
-            provider_manager: Some(provider_manager),
-            db_path,
-            artwork_dir: Some(artwork_dir),
+            artwork_dir_override: None,
         }
     }
 
     pub fn new_for_testing(db_path: PathBuf) -> Self {
-        let artwork_dir = db_path
+        let artwork_dir_override = db_path
             .parent()
             .and_then(|p| p.parent())
             .map(|p| p.join("artwork"));
         Self {
             provider_manager: None,
             db_path,
-            artwork_dir,
+            artwork_dir_override,
         }
     }
 
@@ -1111,13 +1095,15 @@ impl RecommendationCompiler {
     }
 
     fn canonical_songs_to_federated(&self, songs: Vec<CanonicalSong>) -> Vec<FederatedTrack> {
-        let dynamic_artwork_dir = if self.provider_manager.is_some() {
-            crate::get_active_cache_dir()
-                .ok()
-                .map(|dir| crate::get_artwork_cache_dir(&dir))
-        } else {
-            self.artwork_dir.clone()
-        };
+        let dynamic_artwork_dir = self.artwork_dir_override.clone().or_else(|| {
+            if self.provider_manager.is_some() {
+                crate::get_active_cache_dir()
+                    .ok()
+                    .map(|dir| crate::get_artwork_cache_dir(&dir))
+            } else {
+                None
+            }
+        });
 
         songs
             .into_iter()

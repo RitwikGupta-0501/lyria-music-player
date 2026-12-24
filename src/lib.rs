@@ -211,6 +211,9 @@ pub fn default_cache_dir() -> Result<std::path::PathBuf, String> {
     get_lyria_data_dir()
 }
 
+/// Validates that `path` is an absolute writable directory.
+/// Performs blocking filesystem I/O (including creating missing parent directories
+/// and writing a temporary probe file), so call it off the UI thread.
 pub fn validate_writable_dir(path: &std::path::Path) -> Result<(), String> {
     if !path.is_absolute() {
         return Err("Cache directory path must be absolute".to_string());
@@ -1932,10 +1935,9 @@ pub fn init_app_state(tokio_handle: tokio::runtime::Handle) -> Result<AppState, 
     let sandbox_client = Arc::new(sandbox::SandboxClient::with_idle_timeout(sandbox_idle_timeout));
     let provider_manager = Arc::new(ProviderManager::new((*sandbox_client).clone(), reqwest_client.clone(), db_tx.clone()));
     let lyrics_manager = Arc::new(lyrics::LyricsManager::new(provider_manager.clone(), db_tx.clone()));
-    let recommendation_compiler = Arc::new(providers::recommendations::RecommendationCompiler::with_artwork_dir(
+    let recommendation_compiler = Arc::new(providers::recommendations::RecommendationCompiler::new(
         provider_manager.clone(),
         db_path.clone(),
-        artwork_dir,
     ));
     let in_flight_recommendation_cancel = Arc::new(std::sync::Mutex::new(None));
     let audio_thread_handle = audio::start_audio_thread(
@@ -2172,6 +2174,18 @@ mod tests {
         .unwrap();
 
         assert!(has_existing_user_data(&conn));
+    }
+
+    #[test]
+    fn test_active_cache_dir_set_and_reset_to_default() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let custom = temp_dir.path().join("custom_cache");
+        set_active_cache_dir(custom.clone());
+        assert_eq!(get_active_cache_dir().unwrap(), custom);
+
+        let default = default_cache_dir().unwrap();
+        set_active_cache_dir(default.clone());
+        assert_eq!(get_active_cache_dir().unwrap(), default);
     }
 
     #[test]

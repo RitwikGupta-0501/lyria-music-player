@@ -525,7 +525,7 @@ impl eframe::App for LyriaApp {
                         CentralPanel::default()
                             .frame(
                                 egui::Frame::NONE
-                                    .fill(theme::BG_APP)
+                                    .fill(theme::palette().bg_app)
                                     .inner_margin(egui::Margin::same(8)),
                             )
                             .show(ui, render_body);
@@ -560,9 +560,9 @@ impl eframe::App for LyriaApp {
                 .pivot(egui::Align2::CENTER_BOTTOM)
                 .show(&ctx, |ui| {
                     egui::Frame::NONE
-                        .fill(theme::ECHO_OVERLAY)
+                        .fill(palette.overlay)
                         .corner_radius(egui::CornerRadius::same(12))
-                        .stroke(egui::Stroke::new(1.0_f32, theme::ACCENT_AMBER))
+                        .stroke(egui::Stroke::new(1.0_f32, palette.primary))
                         .inner_margin(egui::Margin::symmetric(12, 6))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
@@ -575,13 +575,13 @@ impl eframe::App for LyriaApp {
                                     ui.painter(),
                                     spinner_rect.center(),
                                     14.0,
-                                    theme::ACCENT_AMBER,
+                                    palette.primary,
                                     ui.input(|i| i.time),
                                 );
                                 ui.label(
                                     egui::RichText::new("Resolving stream...")
                                         .size(12.0)
-                                        .color(theme::TEXT_PRIMARY),
+                                        .color(palette.text_1),
                                 );
                             });
                         });
@@ -647,8 +647,13 @@ impl LyriaApp {
             return;
         }
 
-        if let Some(ref custom_cache) = completion.cache_dir {
-            lyria_core::set_active_cache_dir(std::path::PathBuf::from(custom_cache));
+        let target_cache_dir = completion
+            .cache_dir
+            .as_deref()
+            .map(std::path::PathBuf::from)
+            .or_else(|| lyria_core::default_cache_dir().ok());
+        if let Some(dir) = target_cache_dir {
+            lyria_core::set_active_cache_dir(dir);
         }
 
         self.active_tab = completion.start_tab;
@@ -657,7 +662,6 @@ impl LyriaApp {
         }
 
         let state_clone = self.state.clone();
-        let toggles = completion.toggled_providers;
         let music_folder = completion.music_folder;
         let scan_tx = if music_folder.is_some() {
             let (tx, rx) = tokio::sync::oneshot::channel();
@@ -668,9 +672,6 @@ impl LyriaApp {
         };
 
         self.state.tokio_handle.spawn(async move {
-            for (provider_id, enabled) in toggles {
-                let _ = lyria_core::toggle_provider(provider_id, enabled, &state_clone).await;
-            }
             lyria_core::warmup_all_eligible_providers(&state_clone).await;
 
             if let (Some(folder), Some(tx)) = (music_folder, scan_tx) {
