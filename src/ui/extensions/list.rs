@@ -3,10 +3,7 @@ use egui::{
 };
 
 use lyria_core::AppState;
-use crate::ui::theme::{
-    ACCENT_AMBER, ACCENT_AMBER_TINT_05, ACCENT_AMBER_TINT_08, BORDER_SUBTLE, ECHO_BORDER_MEDIUM,
-    ECHO_OVERLAY, ECHO_TEXT_3, STATUS_ERROR, TEXT_MUTED, TEXT_PRIMARY,
-};
+
 use crate::ui::components::{ghost_button_with_trailing, EmptyState};
 use super::icons::ExtensionsIcons;
 use super::state::ExtensionsViewState;
@@ -35,7 +32,7 @@ pub fn render_installed_list(
         .fill(Color32::TRANSPARENT)
         .stroke(Stroke::new(
             if is_hovering_files { 2.0_f32 } else { 1.0_f32 },
-            if is_hovering_files { ACCENT_AMBER } else { BORDER_SUBTLE },
+            if is_hovering_files { crate::ui::theme::palette().primary } else { crate::ui::theme::palette().border_subtle },
         ))
         .corner_radius(CornerRadius::same(12))
         .inner_margin(24);
@@ -60,7 +57,7 @@ pub fn render_installed_list(
                         Align2::CENTER_CENTER,
                         icons.upload_simple,
                         FontId::proportional(icon_size),
-                        ACCENT_AMBER,
+                        crate::ui::theme::palette().primary,
                     );
                 }
                 ui.add_space(14.0);
@@ -68,13 +65,13 @@ pub fn render_installed_list(
                     egui::RichText::new("Drop to import extension")
                         .size(17.0)
                         .strong()
-                        .color(TEXT_PRIMARY),
+                        .color(crate::ui::theme::palette().text_1),
                 );
                 ui.add_space(4.0);
                 ui.label(
                     egui::RichText::new("Supports .zip archives and extension folders")
                         .size(13.0)
-                        .color(TEXT_MUTED),
+                        .color(crate::ui::theme::palette().text_2),
                 );
             });
             return;
@@ -88,13 +85,13 @@ pub fn render_installed_list(
                         egui::RichText::new("Installed")
                             .size(20.0)
                             .strong()
-                            .color(TEXT_PRIMARY),
+                            .color(crate::ui::theme::palette().text_1),
                     );
                     ui.add_space(2.0);
                     ui.label(
                         egui::RichText::new("Drag and drop or use the import button to add extensions")
                             .size(13.0)
-                            .color(TEXT_MUTED),
+                            .color(crate::ui::theme::palette().text_2),
                     );
                 });
 
@@ -122,8 +119,8 @@ pub fn render_installed_list(
                             .fixed_pos(dropdown_pos)
                             .show(ui.ctx(), |ui| {
                                 let menu_frame = egui::Frame::NONE
-                                    .fill(ECHO_OVERLAY)
-                                    .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+                                    .fill(crate::ui::theme::palette().overlay)
+                                    .stroke(Stroke::new(1.0_f32, crate::ui::theme::palette().border_subtle))
                                     .corner_radius(CornerRadius::same(8))
                                     .inner_margin(6);
 
@@ -189,8 +186,8 @@ pub fn render_installed_list(
             // ── Import Error Banner ──
             if let Some(ref err) = ext_state.import_error {
                 let err_frame = egui::Frame::NONE
-                    .fill(Color32::from_rgba_unmultiplied(STATUS_ERROR.r(), STATUS_ERROR.g(), STATUS_ERROR.b(), 25))
-                    .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(STATUS_ERROR.r(), STATUS_ERROR.g(), STATUS_ERROR.b(), 80)))
+                    .fill(Color32::from_rgba_unmultiplied(crate::ui::theme::palette().error.r(), crate::ui::theme::palette().error.g(), crate::ui::theme::palette().error.b(), 25))
+                    .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(crate::ui::theme::palette().error.r(), crate::ui::theme::palette().error.g(), crate::ui::theme::palette().error.b(), 80)))
                     .corner_radius(CornerRadius::same(6))
                     .inner_margin(egui::Margin::symmetric(12, 8));
 
@@ -200,7 +197,7 @@ pub fn render_installed_list(
                         ui.label(
                             egui::RichText::new(err)
                                 .size(13.0)
-                                .color(STATUS_ERROR),
+                                .color(crate::ui::theme::palette().error),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.small_button(egui_phosphor::regular::X).clicked() {
@@ -253,9 +250,9 @@ pub fn render_installed_list(
                                 let is_hovered = card_resp.hovered();
 
                                 let bg_color = if is_active {
-                                    ACCENT_AMBER_TINT_08
+                                    crate::ui::theme::palette().primary_tint(20)
                                 } else if is_hovered {
-                                    ACCENT_AMBER_TINT_05
+                                    crate::ui::theme::palette().primary_tint(13)
                                 } else {
                                     Color32::TRANSPARENT
                                 };
@@ -280,7 +277,7 @@ pub fn render_installed_list(
                                     painter.rect(
                                         bar_rect,
                                         CornerRadius { nw: 0, sw: 0, ne: 4, se: 4 },
-                                        ACCENT_AMBER,
+                                        crate::ui::theme::palette().primary,
                                         Stroke::NONE,
                                         egui::StrokeKind::Inside,
                                     );
@@ -290,11 +287,11 @@ pub fn render_installed_list(
                                 let icon_size = 24.0;
                                 let icon_glyph = if is_active { icons.puzzle_fill } else { icons.puzzle_regular };
                                 let icon_color = if is_active {
-                                    ACCENT_AMBER
+                                    crate::ui::theme::palette().primary
                                 } else if is_enabled {
-                                    TEXT_MUTED
+                                    crate::ui::theme::palette().text_2
                                 } else {
-                                    ECHO_TEXT_3
+                                    crate::ui::theme::palette().text_3
                                 };
                                 painter.text(
                                     Pos2::new(card_rect.min.x + 16.0 + icon_size / 2.0, card_rect.center().y),
@@ -307,13 +304,13 @@ pub fn render_installed_list(
                                 // Text details (Title + Author/Version)
                                 let text_x = card_rect.min.x + 16.0 + icon_size + 14.0;
                                 let title_font = FontId::proportional(15.0);
-                                let title_color = if is_enabled { TEXT_PRIMARY } else { TEXT_MUTED };
+                                let title_color = if is_enabled { crate::ui::theme::palette().text_1 } else { crate::ui::theme::palette().text_2 };
                                 let title_galley = painter.layout_no_wrap(provider.name.clone(), title_font, title_color);
                                 painter.galley(Pos2::new(text_x, card_rect.center().y - 18.0), title_galley, Color32::TRANSPARENT);
 
                                 let sub_font = FontId::proportional(12.5);
                                 let sub_text = format!("by {} • v{}", provider.author, provider.version);
-                                let sub_galley = painter.layout_no_wrap(sub_text, sub_font, TEXT_MUTED);
+                                let sub_galley = painter.layout_no_wrap(sub_text, sub_font, crate::ui::theme::palette().text_2);
                                 painter.galley(Pos2::new(text_x, card_rect.center().y + 3.0), sub_galley, Color32::TRANSPARENT);
 
                                 // Paint power toggle button
@@ -321,15 +318,15 @@ pub fn render_installed_list(
                                     painter.circle_filled(
                                         toggle_rect.center(),
                                         toggle_size / 2.0,
-                                        ECHO_BORDER_MEDIUM,
+                                        crate::ui::theme::palette().border_medium,
                                     );
                                 }
 
                                 let toggle_icon = if is_enabled { icons.check_circle } else { icons.x_circle };
                                 let toggle_color = if is_enabled {
-                                    ACCENT_AMBER
+                                    crate::ui::theme::palette().primary
                                 } else {
-                                    ECHO_TEXT_3
+                                    crate::ui::theme::palette().text_3
                                 };
 
                                 painter.text(
@@ -362,11 +359,11 @@ fn render_dropdown_item(ui: &mut Ui, icon: &str, label: &str) -> Response {
 
     let is_hovered = resp.hovered();
     let bg_color = if is_hovered {
-        ECHO_BORDER_MEDIUM
+        crate::ui::theme::palette().border_medium
     } else {
         Color32::TRANSPARENT
     };
-    let text_color = if is_hovered { ACCENT_AMBER } else { TEXT_PRIMARY };
+    let text_color = if is_hovered { crate::ui::theme::palette().primary } else { crate::ui::theme::palette().text_1 };
 
     let painter = ui.painter();
     painter.rect(rect, CornerRadius::same(6), bg_color, Stroke::NONE, egui::StrokeKind::Inside);

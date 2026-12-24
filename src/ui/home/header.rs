@@ -1,11 +1,11 @@
 use egui::{
-    pos2, vec2, Align, Align2, Color32, CornerRadius, FontId, Layout, RichText, Sense, Stroke, Ui,
+    pos2, vec2, Align, Align2, CornerRadius, FontId, Layout, RichText, Sense, Stroke, Ui,
 };
 
 use lyria_core::AppState;
 use crate::ui::home::icons::HomeIcons;
 use crate::ui::home::state::HomeViewState;
-use crate::ui::theme::{ECHO_PRIMARY, ECHO_TEXT_1, ECHO_TEXT_2};
+
 
 pub fn render_home_header(
     ui: &mut Ui,
@@ -13,14 +13,12 @@ pub fn render_home_header(
     home_state: &mut HomeViewState,
     icons: &HomeIcons,
 ) {
+    let p = crate::ui::theme::palette();
     let window_bg = ui.visuals().panel_fill;
 
     egui::Frame::NONE
         .fill(window_bg)
-        .stroke(Stroke::new(
-            1.0_f32,
-            Color32::from_rgba_unmultiplied(255, 255, 255, 13),
-        ))
+        .stroke(Stroke::new(1.0_f32, p.border_subtle))
         .inner_margin(egui::Margin {
             left: 36,
             right: 36,
@@ -37,12 +35,12 @@ pub fn render_home_header(
                             RichText::new("Listen Now")
                                 .size(34.0)
                                 .strong()
-                                .color(ECHO_TEXT_1),
+                                .color(crate::ui::theme::palette().text_1),
                         );
                         ui.label(
                             RichText::new("Music and mixes tailored to your listening taste.")
                                 .size(13.5)
-                                .color(ECHO_TEXT_2),
+                                .color(crate::ui::theme::palette().text_2),
                         );
                     });
 
@@ -52,14 +50,14 @@ pub fn render_home_header(
                         let hovered = resp.hovered();
 
                         let bg_color = if hovered {
-                            Color32::from_rgba_unmultiplied(255, 255, 255, 25)
+                            p.surface_active
                         } else {
-                            Color32::from_rgba_unmultiplied(255, 255, 255, 14)
+                            p.surface_elevated
                         };
                         let border_color = if hovered {
-                            Color32::from_rgba_unmultiplied(255, 255, 255, 45)
+                            p.border_strong
                         } else {
-                            Color32::from_rgba_unmultiplied(255, 255, 255, 20)
+                            p.border_subtle
                         };
 
                         ui.painter()
@@ -75,11 +73,11 @@ pub fn render_home_header(
                         let icon_size = 18.0;
 
                         let icon_tint = if home_state.is_loading_remote {
-                            ECHO_PRIMARY
+                            crate::ui::theme::palette().primary
                         } else if hovered {
-                            ECHO_TEXT_1
+                            crate::ui::theme::palette().text_1
                         } else {
-                            ECHO_TEXT_2
+                            crate::ui::theme::palette().text_2
                         };
 
                         ui.painter().text(
@@ -123,10 +121,11 @@ pub fn render_home_header(
 }
 
 fn render_mood_pill(ui: &mut Ui, mood: &str, is_active: bool, mut on_click: impl FnMut()) {
+    let p = crate::ui::theme::palette();
     let text_color = if is_active {
-        Color32::from_rgb(255, 245, 230)
+        p.accent_on_primary
     } else {
-        ECHO_TEXT_2
+        p.text_2
     };
 
     let padding = vec2(16.0, 7.0);
@@ -143,19 +142,19 @@ fn render_mood_pill(ui: &mut Ui, mood: &str, is_active: bool, mut on_click: impl
     let hovered = resp.hovered();
 
     let bg_color = if is_active {
-        Color32::from_rgba_unmultiplied(181, 142, 98, 48)
+        p.primary
     } else if hovered {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 22)
+        p.surface_hover
     } else {
-        Color32::from_rgba_unmultiplied(20, 20, 22, 220)
+        p.surface_elevated
     };
 
     let border_color = if is_active {
-        Color32::from_rgba_unmultiplied(212, 168, 110, 160)
+        p.primary
     } else if hovered {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 45)
+        p.border_strong
     } else {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 18)
+        p.border_subtle
     };
 
     ui.painter().rect_filled(rect, CornerRadius::same(16), bg_color);

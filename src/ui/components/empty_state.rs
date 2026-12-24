@@ -1,5 +1,5 @@
 use egui::{vec2, FontId, Ui};
-use crate::ui::theme::{ECHO_TEXT_3, TEXT_MUTED, TEXT_PRIMARY};
+
 
 pub struct EmptyState;
 
@@ -22,7 +22,7 @@ impl EmptyState {
                         egui::Align2::CENTER_CENTER,
                         glyph,
                         FontId::proportional(icon_size),
-                        ECHO_TEXT_3,
+                        crate::ui::theme::palette().text_3,
                     );
                 }
                 ui.add_space(12.0);
@@ -33,7 +33,7 @@ impl EmptyState {
                     egui::RichText::new(title)
                         .size(15.0)
                         .strong()
-                        .color(TEXT_PRIMARY),
+                        .color(crate::ui::theme::palette().text_1),
                 );
             }
 
@@ -42,7 +42,7 @@ impl EmptyState {
                 ui.label(
                     egui::RichText::new(desc)
                         .size(13.0)
-                        .color(TEXT_MUTED),
+                        .color(crate::ui::theme::palette().text_2),
                 );
             }
 
@@ -68,7 +68,7 @@ impl EmptyState {
                         egui::Align2::CENTER_CENTER,
                         glyph,
                         FontId::proportional(icon_size),
-                        ECHO_TEXT_3,
+                        crate::ui::theme::palette().text_3,
                     );
                 }
                 ui.add_space(16.0);
@@ -78,14 +78,14 @@ impl EmptyState {
                 egui::RichText::new(title)
                     .size(24.0)
                     .strong()
-                    .color(TEXT_PRIMARY),
+                    .color(crate::ui::theme::palette().text_1),
             );
 
             ui.add_space(8.0);
             ui.label(
                 egui::RichText::new(description)
                     .size(14.0)
-                    .color(TEXT_MUTED),
+                    .color(crate::ui::theme::palette().text_2),
             );
 
             ui.add_space(60.0);

@@ -3,9 +3,7 @@ use lyria_core::AppState;
 use lyria_core::LocalTrack;
 use lyria_core::queue::{QueueTrack, TrackSourceInfo};
 use super::player_bar::play_queue_track;
-use super::theme::{
-    ACCENT_AMBER, PLAYING_CORAL, SURFACE_ELEVATED, SURFACE_HOVER, TEXT_MUTED, TEXT_PRIMARY,
-};
+
 
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -146,7 +144,7 @@ impl VirtualizedTrackTable {
                 ui.label(
                     RichText::new(egui_phosphor::regular::MAGNIFYING_GLASS)
                         .size(12.0)
-                        .color(TEXT_MUTED),
+                        .color(crate::ui::theme::palette().text_2),
                 );
                 let mut search_buf = self.search_query.clone();
                 let resp = ui.add(
@@ -164,7 +162,7 @@ impl VirtualizedTrackTable {
                 } else {
                     format!("{total} tracks")
                 };
-                ui.label(RichText::new(count_text).size(11.0).color(TEXT_MUTED));
+                ui.label(RichText::new(count_text).size(11.0).color(crate::ui::theme::palette().text_2));
             });
 
             ui.add_space(4.0);
@@ -182,7 +180,7 @@ impl VirtualizedTrackTable {
                         let col_art_w = (total_w * 0.3).max(100.0);
                         let col_title_w = total_w - col_idx_w - col_dur_w - col_art_w - 30.0;
 
-                        ui.add_sized([col_idx_w, 20.0], egui::Label::new(RichText::new("#").size(11.0).color(TEXT_MUTED)));
+                        ui.add_sized([col_idx_w, 20.0], egui::Label::new(RichText::new("#").size(11.0).color(crate::ui::theme::palette().text_2)));
 
                         if header_col_btn(ui, "Title", self.active_sort == SortColumn::Title, self.sort_descending, col_title_w) {
                             self.toggle_sort(SortColumn::Title);
@@ -211,10 +209,10 @@ impl VirtualizedTrackTable {
                 ui.add_space(30.0);
                 ui.vertical_centered(|ui| {
                     if self.tracks.is_empty() {
-                        ui.label(RichText::new("No tracks in local library.").size(14.0).color(TEXT_MUTED));
-                        ui.label(RichText::new("Scan a music folder to populate tracks.").size(12.0).color(TEXT_MUTED));
+                        ui.label(RichText::new("No tracks in local library.").size(14.0).color(crate::ui::theme::palette().text_2));
+                        ui.label(RichText::new("Scan a music folder to populate tracks.").size(12.0).color(crate::ui::theme::palette().text_2));
                     } else {
-                        ui.label(RichText::new("No tracks matching search query.").size(13.0).color(TEXT_MUTED));
+                        ui.label(RichText::new("No tracks matching search query.").size(13.0).color(crate::ui::theme::palette().text_2));
                     }
                 });
                 return;
@@ -282,9 +280,9 @@ impl VirtualizedTrackTable {
                             let bg_color = if is_active_track {
                                 Color32::from_rgba_premultiplied(226, 169, 115, 25)
                             } else if is_hovered {
-                                SURFACE_HOVER
+                                crate::ui::theme::palette().surface_hover
                             } else if row_idx % 2 == 1 {
-                                SURFACE_ELEVATED
+                                crate::ui::theme::palette().surface_elevated
                             } else {
                                 Color32::TRANSPARENT
                             };
@@ -306,7 +304,7 @@ impl VirtualizedTrackTable {
                             } else {
                                 format!("{}", row_idx + 1)
                             };
-                            let status_color = if is_active_track { PLAYING_CORAL } else { TEXT_MUTED };
+                            let status_color = if is_active_track { crate::ui::theme::palette().playing_coral } else { crate::ui::theme::palette().text_2 };
                             ui.painter().text(
                                 egui::pos2(x + col_idx_w * 0.5, y),
                                 Align2::CENTER_CENTER,
@@ -317,7 +315,7 @@ impl VirtualizedTrackTable {
                             x += col_idx_w;
 
                             // Column 2: Title
-                            let title_color = if is_active_track { ACCENT_AMBER } else { TEXT_PRIMARY };
+                            let title_color = if is_active_track { crate::ui::theme::palette().primary } else { crate::ui::theme::palette().text_1 };
                             let _title_clip = Rect::from_min_size(egui::pos2(x, rect.top()), vec2(col_title_w - 8.0, self.row_height));
                             ui.painter().text(
                                 egui::pos2(x, y),
@@ -335,7 +333,7 @@ impl VirtualizedTrackTable {
                                 Align2::LEFT_CENTER,
                                 truncate_str(artist_str, 28),
                                 egui::FontId::proportional(11.0),
-                                TEXT_MUTED,
+                                crate::ui::theme::palette().text_2,
                             );
                             x += col_art_w;
 
@@ -346,7 +344,7 @@ impl VirtualizedTrackTable {
                                 Align2::CENTER_CENTER,
                                 dur_str,
                                 egui::FontId::proportional(11.0),
-                                TEXT_MUTED,
+                                crate::ui::theme::palette().text_2,
                             );
                         }
                     }
@@ -398,7 +396,7 @@ fn header_col_btn(ui: &mut Ui, label: &str, is_active: bool, is_desc: bool, widt
         String::new()
     };
     let title = format!("{label}{arrow}");
-    let color = if is_active { ACCENT_AMBER } else { TEXT_MUTED };
+    let color = if is_active { crate::ui::theme::palette().primary } else { crate::ui::theme::palette().text_2 };
 
     let btn = egui::Button::new(RichText::new(title).size(11.0).color(color))
         .fill(Color32::TRANSPARENT)

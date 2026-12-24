@@ -17,7 +17,7 @@ use self::empty::{render_global_empty, render_sub_empty};
 use self::failed::render_failed_section;
 use self::header::render_downloads_header;
 use self::ledger::render_completed_section;
-use crate::ui::theme::{ECHO_PRIMARY, ECHO_TEXT_3};
+
 
 pub fn render_downloads_view(
     ui: &mut Ui,
@@ -61,7 +61,7 @@ pub fn render_downloads_view(
                                         ui,
                                         icons.ghost,
                                         56.0,
-                                        ECHO_TEXT_3,
+                                        crate::ui::theme::palette().text_3,
                                         "No active downloads",
                                         "Active transfers and enqueued tracks will appear here.",
                                     );
@@ -79,7 +79,7 @@ pub fn render_downloads_view(
                                         ui,
                                         icons.check_circle_fill,
                                         42.0,
-                                        ECHO_PRIMARY,
+                                        crate::ui::theme::palette().primary,
                                         "No failed downloads",
                                         "All completed tracks have been saved successfully.",
                                     );
@@ -103,7 +103,7 @@ pub fn render_downloads_view(
                                         ui,
                                         icons.music_notes,
                                         42.0,
-                                        ECHO_TEXT_3,
+                                        crate::ui::theme::palette().text_3,
                                         "No completed downloads",
                                         "Tracks that finish downloading will appear here in your offline library.",
                                     );

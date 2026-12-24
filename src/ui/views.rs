@@ -1,8 +1,6 @@
 use egui::{vec2, RichText, Stroke, Ui};
 use lyria_core::AppState;
-use super::theme::{
-    ACCENT_AMBER, BORDER_SUBTLE, SURFACE_ELEVATED, TEXT_MUTED, TEXT_PRIMARY,
-};
+
 
 // Legacy home stub removed in favor of `crate::ui::home::render_home_view`
 // Legacy explore stub removed in favor of `crate::ui::explore::render_explore_view`
@@ -20,12 +18,12 @@ pub fn render_settings_view(ui: &mut Ui, _state: &AppState) {
                     RichText::new("Settings")
                         .size(22.0)
                         .strong()
-                        .color(TEXT_PRIMARY),
+                        .color(crate::ui::theme::palette().text_1),
                 );
                 ui.label(
                     RichText::new("Audio hardware, telemetry, and system configuration")
                         .size(12.0)
-                        .color(TEXT_MUTED),
+                        .color(crate::ui::theme::palette().text_2),
                 );
             });
         });
@@ -66,8 +64,8 @@ fn section_card<R>(ui: &mut Ui, title: &str, add_contents: impl FnOnce(&mut Ui) 
 
     let response = ui.allocate_ui(vec2(card_w, 0.0), |ui| {
         egui::Frame::NONE
-            .fill(SURFACE_ELEVATED)
-            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+            .fill(crate::ui::theme::palette().surface_elevated)
+            .stroke(Stroke::new(1.0_f32, crate::ui::theme::palette().border_subtle))
             .corner_radius(corner_radius)
             .inner_margin(16)
             .show(ui, |ui| {
@@ -76,7 +74,7 @@ fn section_card<R>(ui: &mut Ui, title: &str, add_contents: impl FnOnce(&mut Ui) 
                         RichText::new(title)
                             .size(14.0)
                             .strong()
-                            .color(ACCENT_AMBER),
+                            .color(crate::ui::theme::palette().primary),
                     );
                     ui.add_space(10.0);
                     add_contents(ui)
@@ -91,8 +89,8 @@ fn section_card<R>(ui: &mut Ui, title: &str, add_contents: impl FnOnce(&mut Ui) 
 
 fn info_row(ui: &mut Ui, label: &str, value: &str) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(label).size(12.0).color(TEXT_MUTED));
+        ui.label(RichText::new(label).size(12.0).color(crate::ui::theme::palette().text_2));
         ui.add_space(12.0);
-        ui.label(RichText::new(value).size(12.0).color(TEXT_PRIMARY));
+        ui.label(RichText::new(value).size(12.0).color(crate::ui::theme::palette().text_1));
     });
 }

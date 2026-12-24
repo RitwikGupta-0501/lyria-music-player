@@ -3,10 +3,7 @@ use egui::{
     pos2, vec2, Color32, CornerRadius, Margin, Mesh, Painter, Rect, Stroke, Ui,
 };
 
-use super::theme::{
-    player_amber_rim, player_pill_bg_idle, player_pill_bg_paused, player_pill_bg_playing,
-    SURFACE_ELEVATED,
-};
+use super::theme::{player_amber_rim, player_pill_bg_idle, player_pill_bg_paused, player_pill_bg_playing};
 
 pub const AMBIENT_GLASS_ID: &str = "lyria_ambient_glass_enabled";
 
@@ -79,11 +76,12 @@ impl Default for GlassStyle {
 impl GlassStyle {
     /// Preset for standard solid surface (flat theme appearance).
     pub fn solid(corner_radius: CornerRadius) -> Self {
+        let p = crate::ui::theme::palette();
         Self {
             is_glassy: false,
             rounding: corner_radius,
-            bg_fill: Some(SURFACE_ELEVATED),
-            border_stroke: Some(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 15))),
+            bg_fill: Some(p.surface_elevated),
+            border_stroke: Some(Stroke::new(1.0_f32, p.border_subtle)),
             accent_tint: None,
             show_shadow: true,
             shadow_blur: 1.0_f32,
@@ -96,27 +94,28 @@ impl GlassStyle {
 
     /// Preset matching the PlayerBar floating pill capsule specification.
     pub fn player_pill(is_glassy: bool, has_track: bool, is_playing: bool) -> Self {
+        let p = crate::ui::theme::palette();
         if is_glassy {
             let (bg_fill, border_stroke, accent_tint, specular_alpha) = if !has_track {
                 (
                     player_pill_bg_idle(),
-                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 20)),
+                    Stroke::new(1.0_f32, p.border_medium),
                     None,
-                    80,
+                    if p.is_dark { 80 } else { 40 },
                 )
             } else if is_playing {
                 (
                     player_pill_bg_playing(),
                     Stroke::new(1.0_f32, player_amber_rim()),
-                    Some(Color32::from_rgb(245, 195, 140)),
-                    240,
+                    Some(p.primary_glow),
+                    if p.is_dark { 240 } else { 90 },
                 )
             } else {
                 (
                     player_pill_bg_paused(),
-                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 22)),
+                    Stroke::new(1.0_f32, p.border_medium),
                     None,
-                    80,
+                    if p.is_dark { 80 } else { 40 },
                 )
             };
 
@@ -136,18 +135,18 @@ impl GlassStyle {
         } else {
             let (bg_fill, border_stroke) = if !has_track {
                 (
-                    Color32::from_rgb(16, 16, 20),
-                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 20)),
+                    p.surface,
+                    Stroke::new(1.0_f32, p.border_subtle),
                 )
             } else if is_playing {
                 (
-                    Color32::from_rgb(20, 20, 24),
-                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(226, 169, 115, 60)),
+                    p.surface_elevated,
+                    Stroke::new(1.0_f32, p.primary_tint(90)),
                 )
             } else {
                 (
-                    Color32::from_rgb(20, 20, 24),
-                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 20)),
+                    p.surface_elevated,
+                    Stroke::new(1.0_f32, p.border_subtle),
                 )
             };
 
@@ -169,6 +168,7 @@ impl GlassStyle {
 
     /// Preset for interactive cards (such as AlbumCard, TrackCard, ExploreCard).
     pub fn card(is_glassy: bool, is_hovered: bool) -> Self {
+        let p = crate::ui::theme::palette();
         let mut style = Self {
             is_glassy,
             rounding: CornerRadius::same(12),
@@ -180,25 +180,22 @@ impl GlassStyle {
             style.show_specular_crest = false;
             style.gradient_sheen = false;
             style.bg_fill = Some(if is_hovered {
-                Color32::from_rgb(28, 28, 34)
+                p.surface_hover
             } else {
-                Color32::from_rgb(20, 20, 22)
+                p.surface_elevated
             });
             style.border_stroke = Some(Stroke::new(
                 1.0_f32,
                 if is_hovered {
-                    Color32::from_rgba_unmultiplied(181, 142, 98, 90)
+                    p.primary_tint(110)
                 } else {
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 20)
+                    p.border_subtle
                 },
             ));
         } else if is_hovered {
-            style.specular_alpha = 140;
-            style.border_stroke = Some(Stroke::new(
-                1.0_f32,
-                Color32::from_rgba_unmultiplied(245, 195, 140, 100),
-            ));
-            style.accent_tint = Some(Color32::from_rgb(245, 195, 140));
+            style.specular_alpha = if p.is_dark { 140 } else { 60 };
+            style.border_stroke = Some(Stroke::new(1.0_f32, p.primary_tint(120)));
+            style.accent_tint = Some(p.primary_glow);
         }
 
         style
@@ -297,7 +294,13 @@ pub fn collect_glass_surface_shapes(shapes: &mut Vec<Shape>, rect: Rect, style: 
 
     // 1. Dual-tier Drop Shadows (Deep ambient penumbra + Near contact umbra)
     if style.show_shadow {
+        let p = crate::ui::theme::palette();
         let blur = style.shadow_blur.max(0.1_f32);
+        let (a1, a2, a_flat) = if p.is_dark {
+            (70, 110, 90)
+        } else {
+            (18, 28, 22)
+        };
         if style.is_glassy {
             let shadow_1 = rect
                 .expand2(vec2(8.0_f32 * blur, 10.0_f32 * blur))
@@ -311,7 +314,7 @@ pub fn collect_glass_surface_shapes(shapes: &mut Vec<Shape>, rect: Rect, style: 
             shapes.push(Shape::rect_filled(
                 shadow_1,
                 r1,
-                Color32::from_rgba_unmultiplied(0, 0, 0, 70),
+                Color32::from_rgba_unmultiplied(0, 0, 0, a1),
             ));
 
             let shadow_2 = rect
@@ -320,7 +323,7 @@ pub fn collect_glass_surface_shapes(shapes: &mut Vec<Shape>, rect: Rect, style: 
             shapes.push(Shape::rect_filled(
                 shadow_2,
                 style.rounding,
-                Color32::from_rgba_unmultiplied(0, 0, 0, 110),
+                Color32::from_rgba_unmultiplied(0, 0, 0, a2),
             ));
         } else {
             let shadow = rect
@@ -329,7 +332,7 @@ pub fn collect_glass_surface_shapes(shapes: &mut Vec<Shape>, rect: Rect, style: 
             shapes.push(Shape::rect_filled(
                 shadow,
                 style.rounding,
-                Color32::from_rgba_unmultiplied(0, 0, 0, 90),
+                Color32::from_rgba_unmultiplied(0, 0, 0, a_flat),
             ));
         }
     }
@@ -339,7 +342,7 @@ pub fn collect_glass_surface_shapes(shapes: &mut Vec<Shape>, rect: Rect, style: 
         if style.is_glassy {
             Color32::from_rgba_unmultiplied(18, 17, 21, 240)
         } else {
-            Color32::from_rgb(20, 20, 24)
+            crate::ui::theme::palette().surface_elevated
         }
     });
 

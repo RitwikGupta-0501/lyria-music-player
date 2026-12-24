@@ -930,7 +930,6 @@ fn default_category_color(title: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::Color32;
     use lyria_core::providers::{ModuleLayout, ProviderModule};
     use crate::ui::explore::category_grid::parse_hex_color;
 
@@ -1192,6 +1191,6 @@ mod tests {
 
         // Fallback for invalid hex
         let fallback = parse_hex_color("invalid");
-        assert_eq!(fallback, Color32::from_rgb(181, 142, 98));
+        assert_eq!(fallback, crate::ui::theme::palette().primary_dark);
     }
 }

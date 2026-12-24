@@ -2,10 +2,7 @@ use std::time::Instant;
 use egui::{vec2, Align2, Color32, CornerRadius, FontId, Pos2, ScrollArea, Stroke, Ui};
 
 use lyria_core::{AppState, ProviderInfo};
-use crate::ui::theme::{
-    ACCENT_AMBER, ACCENT_AMBER_TINT_05, ACCENT_AMBER_TINT_15, ECHO_BORDER, ECHO_BORDER_MEDIUM,
-    TEXT_MUTED, TEXT_PRIMARY,
-};
+
 use crate::ui::components::{danger_button, BentoCard, StatusBadge};
 use super::icons::ExtensionsIcons;
 use super::state::{ExtensionsViewState, IntegrityStatus};
@@ -33,8 +30,8 @@ pub fn render_details_tab(
                     painter.rect(
                         box_rect,
                         CornerRadius::same(16),
-                        ACCENT_AMBER_TINT_05,
-                        Stroke::new(1.0_f32, ACCENT_AMBER_TINT_15),
+                        crate::ui::theme::palette().primary_tint(13),
+                        Stroke::new(1.0_f32, crate::ui::theme::palette().primary_tint(38)),
                         egui::StrokeKind::Inside,
                     );
 
@@ -45,7 +42,7 @@ pub fn render_details_tab(
                         Align2::CENTER_CENTER,
                         icon_glyph,
                         FontId::proportional(icon_size),
-                        ACCENT_AMBER,
+                        crate::ui::theme::palette().primary,
                     );
                 }
 
@@ -58,7 +55,7 @@ pub fn render_details_tab(
                             egui::RichText::new(&provider.name)
                                 .size(24.0)
                                 .strong()
-                                .color(TEXT_PRIMARY),
+                                .color(crate::ui::theme::palette().text_1),
                         );
                         ui.add_space(8.0);
                         StatusBadge::neutral(ui, &format!("v{}", provider.version));
@@ -70,20 +67,20 @@ pub fn render_details_tab(
                         ui.label(
                             egui::RichText::new("by")
                                 .size(13.5)
-                                .color(TEXT_MUTED),
+                                .color(crate::ui::theme::palette().text_2),
                         );
                         ui.label(
                             egui::RichText::new(&provider.author)
                                 .size(13.5)
                                 .strong()
-                                .color(TEXT_PRIMARY),
+                                .color(crate::ui::theme::palette().text_1),
                         );
 
                         if let Some(ref hp) = provider.homepage {
                             ui.label(
                                 egui::RichText::new("•")
                                     .size(13.5)
-                                    .color(TEXT_MUTED),
+                                    .color(crate::ui::theme::palette().text_2),
                             );
 
                             if ui
@@ -93,7 +90,7 @@ pub fn render_details_tab(
                                         egui_phosphor::regular::ARROW_SQUARE_OUT
                                     ))
                                     .size(13.0)
-                                    .color(ACCENT_AMBER),
+                                    .color(crate::ui::theme::palette().primary),
                                 )
                                 .clicked()
                             {
@@ -110,7 +107,7 @@ pub fn render_details_tab(
                 ui.label(
                     egui::RichText::new(desc)
                         .size(14.0)
-                        .color(TEXT_MUTED),
+                        .color(crate::ui::theme::palette().text_2),
                 );
             }
 
@@ -121,7 +118,7 @@ pub fn render_details_tab(
                     egui::RichText::new("Capabilities")
                         .size(15.0)
                         .strong()
-                        .color(TEXT_PRIMARY),
+                        .color(crate::ui::theme::palette().text_1),
                 );
                 ui.add_space(10.0);
 
@@ -130,7 +127,7 @@ pub fn render_details_tab(
                     ui.label(
                         egui::RichText::new("None declared")
                             .size(13.0)
-                            .color(TEXT_MUTED),
+                            .color(crate::ui::theme::palette().text_2),
                     );
                 } else {
                     ui.horizontal_wrapped(|ui| {
@@ -149,7 +146,7 @@ pub fn render_details_tab(
                     egui::RichText::new("System Info")
                         .size(15.0)
                         .strong()
-                        .color(TEXT_PRIMARY),
+                        .color(crate::ui::theme::palette().text_1),
                 );
                 ui.add_space(12.0);
 
@@ -231,7 +228,7 @@ fn render_capability_tag(ui: &mut Ui, icons: &ExtensionsIcons, cap: &str) {
         }
     };
 
-    let galley = ui.painter().layout_no_wrap(capitalized, font_id, TEXT_PRIMARY);
+    let galley = ui.painter().layout_no_wrap(capitalized, font_id, crate::ui::theme::palette().text_1);
     let icon_size = 14.0;
     let padding = vec2(10.0, 6.0);
     let size = vec2(icon_size + 6.0 + galley.size().x + padding.x * 2.0, galley.size().y + padding.y * 2.0);
@@ -245,8 +242,8 @@ fn render_capability_tag(ui: &mut Ui, icons: &ExtensionsIcons, cap: &str) {
     painter.rect(
         rect,
         CornerRadius::same(8),
-        ECHO_BORDER,
-        Stroke::new(1.0_f32, ECHO_BORDER_MEDIUM),
+        crate::ui::theme::palette().border,
+        Stroke::new(1.0_f32, crate::ui::theme::palette().border_medium),
         egui::StrokeKind::Inside,
     );
 
@@ -256,7 +253,7 @@ fn render_capability_tag(ui: &mut Ui, icons: &ExtensionsIcons, cap: &str) {
         Align2::CENTER_CENTER,
         icon,
         FontId::proportional(icon_size),
-        TEXT_MUTED,
+        crate::ui::theme::palette().text_2,
     );
 
     let text_pos = Pos2::new(rect.min.x + padding.x + icon_size + 6.0, rect.center().y - galley.size().y / 2.0);

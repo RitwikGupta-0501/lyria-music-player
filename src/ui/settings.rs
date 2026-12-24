@@ -12,10 +12,6 @@ use lyria_core::AppState;
 
 use crate::ui::components::render_spinner;
 
-use crate::ui::theme::{
-    ACCENT_AMBER, ACCENT_AMBER_MUTED, BG_APP, BORDER_SUBTLE, SURFACE_ACTIVE, SURFACE_ELEVATED,
-    TEXT_MUTED, TEXT_PRIMARY,
-};
 
 pub const DANGER_RED: Color32 = Color32::from_rgb(239, 68, 68);
 pub const DANGER_RED_HOVER: Color32 = Color32::from_rgb(220, 38, 38);
@@ -419,7 +415,7 @@ impl SettingsViewState {
                 pos2(sep_x, avail_rect.min.y),
                 pos2(sep_x, avail_rect.max.y),
             ],
-            Stroke::new(1.0_f32, BORDER_SUBTLE),
+            Stroke::new(1.0_f32, crate::ui::theme::palette().border_subtle),
         );
 
         // ── 3. Right Scrollable Content Pane (Covers full vertical space adapting to window) ──
@@ -492,7 +488,7 @@ impl SettingsViewState {
                     RichText::new("Settings")
                         .font(FontId::proportional(26.0))
                         .strong()
-                        .color(TEXT_PRIMARY),
+                        .color(crate::ui::theme::palette().text_1),
                 );
             });
 
@@ -532,24 +528,24 @@ impl SettingsViewState {
                     painter.rect_filled(
                         pill_rect,
                         CornerRadius { nw: 0, sw: 0, ne: 3, se: 3 },
-                        ACCENT_AMBER,
+                        crate::ui::theme::palette().primary,
                     );
                 } else if response.hovered() {
                     // Soft matte gray hover highlight (no harsh solid white)
                     painter.rect_filled(
                         rect,
                         CornerRadius::same(6),
-                        Color32::from_rgb(26, 26, 32),
+                        crate::ui::theme::palette().surface_elevated,
                     );
                 }
 
                 // Text label
                 let text_color = if is_active {
-                    TEXT_PRIMARY
+                    crate::ui::theme::palette().text_1
                 } else if response.hovered() {
                     Color32::from_rgb(215, 215, 225)
                 } else {
-                    TEXT_MUTED
+                    crate::ui::theme::palette().text_2
                 };
 
                 let text_pos = pos2(rect.min.x + 22.0, rect.center().y - 7.0);
@@ -758,7 +754,7 @@ impl SettingsViewState {
                     let border_color = if is_selected {
                         p.primary
                     } else {
-                        BORDER_SUBTLE
+                        p.border_subtle
                     };
 
                     let frame_resp = egui::Frame::NONE
@@ -859,7 +855,11 @@ impl SettingsViewState {
                     .fill(active_palette.surface_elevated)
                     .stroke(Stroke::new(
                         if is_selected { 1.5_f32 } else { 1.0_f32 },
-                        if is_selected { active_palette.primary } else { BORDER_SUBTLE },
+                        if is_selected {
+                            active_palette.primary
+                        } else {
+                            active_palette.border_subtle
+                        },
                     ))
                     .corner_radius(CornerRadius::same(8))
                     .inner_margin(10)
@@ -898,7 +898,9 @@ impl SettingsViewState {
                 }
             }
         });
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        if ui.ctx().input(|i| i.focused) {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        }
 
         ui.add_space(10.0);
         ui.horizontal(|ui| {
@@ -907,10 +909,10 @@ impl SettingsViewState {
                     egui::Button::new(
                         RichText::new("Preview Animation")
                             .size(12.5)
-                            .color(TEXT_PRIMARY),
+                            .color(active_palette.text_1),
                     )
-                    .fill(SURFACE_ELEVATED)
-                    .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+                    .fill(active_palette.surface_elevated)
+                    .stroke(Stroke::new(1.0_f32, active_palette.border_subtle))
                     .corner_radius(CornerRadius::same(6)),
                 )
                 .clicked()
@@ -925,10 +927,10 @@ impl SettingsViewState {
                     egui::Button::new(
                         RichText::new("Re-run Setup Wizard")
                             .size(12.5)
-                            .color(TEXT_PRIMARY),
+                            .color(active_palette.text_1),
                     )
-                    .fill(SURFACE_ELEVATED)
-                    .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+                    .fill(active_palette.surface_elevated)
+                    .stroke(Stroke::new(1.0_f32, active_palette.border_subtle))
                     .corner_radius(CornerRadius::same(6)),
                 )
                 .clicked()
@@ -941,8 +943,8 @@ impl SettingsViewState {
 
         // Typography Card
         egui::Frame::NONE
-            .fill(SURFACE_ELEVATED)
-            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+            .fill(active_palette.surface_elevated)
+            .stroke(Stroke::new(1.0_f32, active_palette.border_subtle))
             .corner_radius(CornerRadius::same(8))
             .inner_margin(16)
             .show(ui, |ui| {
@@ -951,14 +953,14 @@ impl SettingsViewState {
                         RichText::new("Typography Engine")
                             .size(14.0)
                             .strong()
-                            .color(TEXT_PRIMARY),
+                            .color(active_palette.text_1),
                     );
                     ui.add_space(4.0);
                     ui.add(
                         egui::Label::new(
-                            RichText::new("Headings & UI: Inter Tight\nMonospace Telemetry: JetBrains Mono\nSubpixel Hinting: Enabled via egui 0.29 font rasterizer")
+                            RichText::new("Headings & UI: Inter Tight\nMonospace Telemetry: JetBrains Mono\nSubpixel Hinting: Enabled via egui font rasterizer")
                                 .size(12.0)
-                                .color(TEXT_MUTED),
+                                .color(active_palette.text_2),
                         )
                         .wrap(),
                     );
@@ -976,12 +978,12 @@ impl SettingsViewState {
                     RichText::new("Shortcuts & Keybindings")
                         .size(18.0)
                         .strong()
-                        .color(TEXT_PRIMARY),
+                        .color(crate::ui::theme::palette().text_1),
                 );
                 ui.label(
                     RichText::new("Global keyboard shortcuts for rapid playback and discovery control.")
                         .size(12.0)
-                        .color(TEXT_MUTED),
+                        .color(crate::ui::theme::palette().text_2),
                 );
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -996,7 +998,7 @@ impl SettingsViewState {
         let rect = ui.available_rect_before_wrap();
         ui.painter().line_segment(
             [rect.left_top(), rect.right_top()],
-            Stroke::new(1.0_f32, BORDER_SUBTLE),
+            Stroke::new(1.0_f32, crate::ui::theme::palette().border_subtle),
         );
         ui.add_space(16.0);
 
@@ -1005,7 +1007,7 @@ impl SettingsViewState {
             RichText::new("DISCOVERY & NAVIGATION")
                 .size(11.0)
                 .strong()
-                .color(ACCENT_AMBER),
+                .color(crate::ui::theme::palette().primary),
         );
         ui.add_space(8.0);
 
@@ -1020,7 +1022,7 @@ impl SettingsViewState {
             RichText::new("PLAYBACK & AUDIO CONTROLS")
                 .size(11.0)
                 .strong()
-                .color(ACCENT_AMBER),
+                .color(crate::ui::theme::palette().primary),
         );
         ui.add_space(8.0);
 
@@ -1076,14 +1078,14 @@ impl SettingsViewState {
         ui.horizontal(|ui| {
             ui.add_space(4.0);
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width().min(500.0), 26.0), Sense::hover());
-            ui.painter().rect_filled(rect, CornerRadius::same(4), Color32::from_rgb(18, 18, 22));
-            ui.painter().rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.0_f32, BORDER_SUBTLE), egui::StrokeKind::Inside);
+            ui.painter().rect_filled(rect, CornerRadius::same(4), crate::ui::theme::palette().surface);
+            ui.painter().rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.0_f32, crate::ui::theme::palette().border_subtle), egui::StrokeKind::Inside);
             ui.painter().text(
                 pos2(rect.min.x + 8.0, rect.center().y - 6.0),
                 Align2::LEFT_TOP,
                 &downloads_path,
                 FontId::monospace(12.0),
-                TEXT_MUTED,
+                crate::ui::theme::palette().text_2,
             );
         });
         ui.add_space(16.0);
@@ -1149,7 +1151,7 @@ impl SettingsViewState {
                         egui::Label::new(
                             RichText::new("Choose specific categories to delete — indexed songs, liked songs, playlists, artist images, playback history, caches, extensions, or active queue. Physical audio files on disk are never modified.")
                                 .size(12.0)
-                                .color(TEXT_MUTED),
+                                .color(crate::ui::theme::palette().text_2),
                         )
                         .wrap(),
                     );
@@ -1189,7 +1191,7 @@ impl SettingsViewState {
             RichText::new("REQUIRES DIAGNOSTIC LOG COLLECTION")
                 .size(11.0)
                 .strong()
-                .color(if log_enabled { ACCENT_AMBER } else { TEXT_MUTED }),
+                .color(if log_enabled { crate::ui::theme::palette().primary } else { crate::ui::theme::palette().text_2 }),
         );
         ui.add_space(8.0);
 
@@ -1329,12 +1331,12 @@ impl SettingsViewState {
                 ui.painter().rect_filled(
                     modal_rect,
                     CornerRadius::same(10),
-                    Color32::from_rgb(20, 20, 24),
+                    crate::ui::theme::palette().surface_elevated,
                 );
                 ui.painter().rect_stroke(
                     modal_rect,
                     CornerRadius::same(10),
-                    Stroke::new(1.0_f32, BORDER_SUBTLE),
+                    Stroke::new(1.0_f32, crate::ui::theme::palette().border_subtle),
                     egui::StrokeKind::Inside,
                 );
 
@@ -1358,7 +1360,7 @@ impl SettingsViewState {
                                     let (close_rect, close_resp) =
                                         ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
                                     let close_bg = if close_resp.hovered() {
-                                        Color32::from_rgb(36, 36, 44)
+                                        crate::ui::theme::palette().surface_active
                                     } else {
                                         Color32::TRANSPARENT
                                     };
@@ -1372,7 +1374,7 @@ impl SettingsViewState {
                                         Align2::CENTER_CENTER,
                                         egui_phosphor::regular::X,
                                         FontId::proportional(14.0),
-                                        TEXT_MUTED,
+                                        crate::ui::theme::palette().text_2,
                                     );
                                     if close_resp.clicked() {
                                         self.show_purge_modal = false;
@@ -1401,7 +1403,7 @@ impl SettingsViewState {
             egui::Label::new(
                 RichText::new("Choose the specific data categories you want to delete. Your local music files on disk are never touched.")
                     .size(12.0)
-                    .color(TEXT_MUTED),
+                    .color(crate::ui::theme::palette().text_2),
             )
             .wrap(),
         );
@@ -1424,7 +1426,7 @@ impl SettingsViewState {
                 ui.label(
                     RichText::new(format!("{selected_count} of {PURGE_CATEGORY_COUNT} selected"))
                         .size(11.5)
-                        .color(TEXT_MUTED),
+                        .color(crate::ui::theme::palette().text_2),
                 );
             });
         });
@@ -1450,7 +1452,7 @@ impl SettingsViewState {
                             RichText::new(current_group.to_uppercase())
                                 .size(10.5)
                                 .strong()
-                                .color(ACCENT_AMBER),
+                                .color(crate::ui::theme::palette().primary),
                         );
                         ui.add_space(4.0);
                     }
@@ -1462,7 +1464,7 @@ impl SettingsViewState {
                                 let label_color = if spec.is_destructive {
                                     DANGER_RED
                                 } else {
-                                    TEXT_PRIMARY
+                                    crate::ui::theme::palette().text_1
                                 };
                                 if ui
                                     .add(
@@ -1490,7 +1492,7 @@ impl SettingsViewState {
                                 egui::Label::new(
                                     RichText::new(spec.description)
                                         .size(11.0)
-                                        .color(TEXT_MUTED),
+                                        .color(crate::ui::theme::palette().text_2),
                                 )
                                 .wrap(),
                             );
@@ -1541,7 +1543,7 @@ impl SettingsViewState {
             egui::Label::new(
                 RichText::new("You selected irreversible categories. Review the items below before confirming deletion:")
                     .size(12.5)
-                    .color(TEXT_MUTED),
+                    .color(crate::ui::theme::palette().text_2),
             )
             .wrap(),
         );
@@ -1567,7 +1569,7 @@ impl SettingsViewState {
                                 let bullet_col = if spec.is_destructive {
                                     DANGER_RED
                                 } else {
-                                    TEXT_PRIMARY
+                                    crate::ui::theme::palette().text_1
                                 };
                                 ui.label(RichText::new("•").color(bullet_col));
                                 ui.label(
@@ -1598,7 +1600,7 @@ impl SettingsViewState {
                 ui.label(
                     RichText::new(status)
                         .size(12.0)
-                        .color(if self.purge_in_progress { TEXT_MUTED } else { DANGER_RED }),
+                        .color(if self.purge_in_progress { crate::ui::theme::palette().text_2 } else { DANGER_RED }),
                 );
             });
             ui.add_space(8.0);
@@ -1641,12 +1643,12 @@ impl SettingsViewState {
                 let bg_color = if *is_error {
                     Color32::from_rgb(180, 30, 30)
                 } else {
-                    Color32::from_rgb(24, 24, 30)
+                    crate::ui::theme::palette().surface_hover
                 };
                 let stroke_color = if *is_error {
                     DANGER_RED
                 } else {
-                    ACCENT_AMBER
+                    crate::ui::theme::palette().primary
                 };
 
                 let painter = ui.painter();
@@ -1657,7 +1659,7 @@ impl SettingsViewState {
                     Align2::CENTER_CENTER,
                     msg,
                     FontId::proportional(12.0),
-                    TEXT_PRIMARY,
+                    crate::ui::theme::palette().text_1,
                 );
             } else {
                 self.toast = None;
@@ -1676,13 +1678,13 @@ fn section_header(ui: &mut Ui, title: &str) {
         RichText::new(title)
             .size(18.0)
             .strong()
-            .color(TEXT_PRIMARY),
+            .color(crate::ui::theme::palette().text_1),
     );
     ui.add_space(6.0);
     let rect = ui.available_rect_before_wrap();
     ui.painter().line_segment(
         [rect.left_top(), rect.right_top()],
-        Stroke::new(1.0_f32, BORDER_SUBTLE),
+        Stroke::new(1.0_f32, crate::ui::theme::palette().border_subtle),
     );
     ui.add_space(10.0);
 }
@@ -1710,7 +1712,7 @@ pub fn setting_row(
                         RichText::new(label)
                             .size(14.0)
                             .strong()
-                            .color(TEXT_PRIMARY),
+                            .color(crate::ui::theme::palette().text_1),
                     )
                     .wrap(),
                 );
@@ -1719,7 +1721,7 @@ pub fn setting_row(
                     egui::Label::new(
                         RichText::new(desc)
                             .size(12.0)
-                            .color(TEXT_MUTED),
+                            .color(crate::ui::theme::palette().text_2),
                     )
                     .wrap(),
                 );
@@ -1768,15 +1770,15 @@ pub fn custom_select<T: PartialEq + Clone>(
 
     // ── 1. Trigger Box Styling ──
     let bg_color = if response.hovered() || is_open {
-        Color32::from_rgb(26, 26, 30) // subtle hover surface
+        crate::ui::theme::palette().surface_hover // subtle hover surface
     } else {
-        Color32::from_rgb(22, 22, 24) // var(--echo-surface, #161618)
+        crate::ui::theme::palette().surface // var(--echo-surface, #161618)
     };
 
     let border_color = if is_open {
-        ACCENT_AMBER
+        crate::ui::theme::palette().primary
     } else if response.hovered() {
-        ACCENT_AMBER_MUTED
+        crate::ui::theme::palette().primary_dark
     } else {
         Color32::from_rgb(44, 44, 52) // var(--echo-border-medium)
     };
@@ -1802,7 +1804,7 @@ pub fn custom_select<T: PartialEq + Clone>(
     let mut truncated_text = selected_label.to_string();
     while !truncated_text.is_empty()
         && painter
-            .layout_no_wrap(format!("{}…", truncated_text), font_id.clone(), TEXT_PRIMARY)
+            .layout_no_wrap(format!("{}…", truncated_text), font_id.clone(), crate::ui::theme::palette().text_1)
             .size()
             .x
             > max_text_w
@@ -1821,12 +1823,12 @@ pub fn custom_select<T: PartialEq + Clone>(
         Align2::LEFT_CENTER,
         &text_to_draw,
         font_id.clone(),
-        TEXT_PRIMARY,
+        crate::ui::theme::palette().text_1,
     );
 
     // ── 3. Phosphor CaretDown Vector Chevron ──
     let caret_center = pos2(rect.max.x - 14.0, rect.center().y);
-    let caret_color = if is_open { ACCENT_AMBER } else { TEXT_MUTED };
+    let caret_color = if is_open { crate::ui::theme::palette().primary } else { crate::ui::theme::palette().text_2 };
 
     if is_open {
         // Rotated 180° (Pointing up)
@@ -1858,19 +1860,20 @@ pub fn custom_select<T: PartialEq + Clone>(
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .frame(egui::Frame::NONE)
         .show(|ui| {
+            let popup_palette = crate::ui::theme::palette();
             let menu_w = width.clamp(200.0, 320.0);
             ui.set_min_width(menu_w);
             ui.style_mut().spacing.item_spacing = vec2(0.0, 2.0);
 
             egui::Frame::NONE
-                .fill(Color32::from_rgb(22, 22, 24))
-                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(44, 44, 52)))
+                .fill(popup_palette.overlay)
+                .stroke(Stroke::new(1.0_f32, popup_palette.border_subtle))
                 .corner_radius(CornerRadius::same(8))
                 .shadow(egui::Shadow {
                     offset: [0, 10],
                     blur: 30,
                     spread: 0,
-                    color: Color32::from_rgba_premultiplied(0, 0, 0, 180),
+                    color: Color32::from_rgba_premultiplied(0, 0, 0, if popup_palette.is_dark { 180 } else { 40 }),
                 })
                 .inner_margin(4)
                 .show(ui, |ui| {
@@ -1894,13 +1897,13 @@ pub fn custom_select<T: PartialEq + Clone>(
                             opt_painter.rect_filled(
                                 opt_rect,
                                 CornerRadius::same(6),
-                                Color32::from_rgb(32, 32, 38),
+                                crate::ui::theme::palette().surface_active,
                             );
                         }
 
                         // Text color & weight
                         let text_color = if is_selected {
-                            ACCENT_AMBER
+                            crate::ui::theme::palette().primary
                         } else if opt_resp.hovered() {
                             Color32::WHITE
                         } else {
@@ -1922,7 +1925,7 @@ pub fn custom_select<T: PartialEq + Clone>(
                                 Align2::RIGHT_CENTER,
                                 egui_phosphor::regular::CHECK,
                                 FontId::proportional(13.0),
-                                ACCENT_AMBER,
+                                crate::ui::theme::palette().primary,
                             );
                         }
 
@@ -1956,8 +1959,8 @@ pub fn toggle_switch(ui: &mut Ui, on: &mut bool) -> Response {
     // Track colors:
     // Unchecked: dark raised track #1c1c24, border #32323e
     // Checked: amber track #e2a973, border #e2a973
-    let bg_color = lerp_color(Color32::from_rgb(28, 28, 36), ACCENT_AMBER, how_on);
-    let border_color = lerp_color(Color32::from_rgb(50, 50, 62), ACCENT_AMBER, how_on);
+    let bg_color = lerp_color(crate::ui::theme::palette().surface_active, crate::ui::theme::palette().primary, how_on);
+    let border_color = lerp_color(Color32::from_rgb(50, 50, 62), crate::ui::theme::palette().primary, how_on);
 
     let rounding = CornerRadius::same((rect.height() / 2.0).round() as u8);
     painter.rect(
@@ -1977,7 +1980,7 @@ pub fn toggle_switch(ui: &mut Ui, on: &mut bool) -> Response {
     let center = pos2(center_x, rect.center().y);
     let thumb_color = lerp_color(
         Color32::from_rgb(150, 150, 160),
-        Color32::from_rgb(14, 14, 17),
+        crate::ui::theme::palette().bg_app,
         how_on,
     );
 
@@ -1996,7 +1999,7 @@ pub enum ButtonStyle {
 pub fn action_button(ui: &mut Ui, text: &str, style: ButtonStyle) -> Response {
     let padding = vec2(16.0, 7.0);
     let font_id = FontId::proportional(13.0);
-    let text_size = ui.painter().layout_no_wrap(text.to_string(), font_id.clone(), TEXT_PRIMARY).size();
+    let text_size = ui.painter().layout_no_wrap(text.to_string(), font_id.clone(), crate::ui::theme::palette().text_1).size();
     let btn_size = text_size + padding * 2.0;
 
     let (rect, response) = ui.allocate_exact_size(btn_size, Sense::click());
@@ -2005,21 +2008,21 @@ pub fn action_button(ui: &mut Ui, text: &str, style: ButtonStyle) -> Response {
     let (bg_color, stroke_color, text_color) = match style {
         ButtonStyle::Primary => {
             if response.is_pointer_button_down_on() {
-                (ACCENT_AMBER_MUTED, ACCENT_AMBER_MUTED, BG_APP)
+                (crate::ui::theme::palette().primary_dark, crate::ui::theme::palette().primary_dark, crate::ui::theme::palette().bg_app)
             } else if response.hovered() {
-                (Color32::from_rgb(238, 185, 135), ACCENT_AMBER, BG_APP)
+                (Color32::from_rgb(238, 185, 135), crate::ui::theme::palette().primary, crate::ui::theme::palette().bg_app)
             } else {
-                (ACCENT_AMBER, ACCENT_AMBER, BG_APP)
+                (crate::ui::theme::palette().primary, crate::ui::theme::palette().primary, crate::ui::theme::palette().bg_app)
             }
         }
         ButtonStyle::Secondary => {
             if response.is_pointer_button_down_on() {
-                (SURFACE_ACTIVE, BORDER_SUBTLE, TEXT_PRIMARY)
+                (crate::ui::theme::palette().surface_active, crate::ui::theme::palette().border_subtle, crate::ui::theme::palette().text_1)
             } else if response.hovered() {
                 // Soft gray hover highlight (no harsh solid white)
-                (Color32::from_rgb(32, 32, 38), Color32::from_rgb(52, 52, 62), TEXT_PRIMARY)
+                (crate::ui::theme::palette().surface_active, crate::ui::theme::palette().border_strong, crate::ui::theme::palette().text_1)
             } else {
-                (Color32::from_rgb(22, 22, 26), BORDER_SUBTLE, Color32::from_rgb(210, 210, 220))
+                (crate::ui::theme::palette().surface, crate::ui::theme::palette().border_subtle, crate::ui::theme::palette().text_1)
             }
         }
         ButtonStyle::Danger => {
@@ -2068,7 +2071,7 @@ fn keybind_row(ui: &mut Ui, label: &str, desc: &str, keys: &[&str]) {
                         RichText::new(label)
                             .size(13.5)
                             .strong()
-                            .color(TEXT_PRIMARY),
+                            .color(crate::ui::theme::palette().text_1),
                     )
                     .wrap(),
                 );
@@ -2076,7 +2079,7 @@ fn keybind_row(ui: &mut Ui, label: &str, desc: &str, keys: &[&str]) {
                     egui::Label::new(
                         RichText::new(desc)
                             .size(11.5)
-                            .color(TEXT_MUTED),
+                            .color(crate::ui::theme::palette().text_2),
                     )
                     .wrap(),
                 );
@@ -2096,16 +2099,16 @@ fn keybind_row(ui: &mut Ui, label: &str, desc: &str, keys: &[&str]) {
 fn render_key_badge(ui: &mut Ui, key: &str) {
     let font_id = FontId::monospace(12.0);
     let padding = vec2(10.0, 4.0);
-    let text_size = ui.painter().layout_no_wrap(key.to_string(), font_id.clone(), TEXT_PRIMARY).size();
+    let text_size = ui.painter().layout_no_wrap(key.to_string(), font_id.clone(), crate::ui::theme::palette().text_1).size();
     let badge_size = vec2((text_size.x + padding.x * 2.0).max(28.0), 24.0);
 
     let (rect, response) = ui.allocate_exact_size(badge_size, Sense::hover());
     let painter = ui.painter();
 
     let bg_color = if response.hovered() {
-        Color32::from_rgb(32, 32, 40)
+        crate::ui::theme::palette().surface_active
     } else {
-        Color32::from_rgb(24, 24, 28)
+        crate::ui::theme::palette().surface_elevated
     };
     let border_color = if response.hovered() {
         Color32::from_rgb(60, 60, 74)
@@ -2121,7 +2124,7 @@ fn render_key_badge(ui: &mut Ui, key: &str) {
         Align2::CENTER_CENTER,
         key,
         font_id,
-        TEXT_PRIMARY,
+        crate::ui::theme::palette().text_1,
     );
 
     ui.add_space(4.0);

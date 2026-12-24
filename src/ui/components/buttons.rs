@@ -2,10 +2,7 @@ use egui::{
     vec2, Color32, CornerRadius, FontId, Pos2, Response, Sense, Stroke, Ui,
 };
 
-use crate::ui::theme::{
-    ACCENT_AMBER, ACCENT_AMBER_MUTED, BORDER_SUBTLE, DANGER_HOVER, DANGER_NORMAL, ECHO_BORDER,
-    ECHO_BORDER_MEDIUM, ECHO_BORDER_STRONG, ECHO_TEXT_3, ECHO_VOID, TEXT_MUTED, TEXT_PRIMARY,
-};
+use crate::ui::theme::{DANGER_HOVER, DANGER_NORMAL};
 use super::spinner::paint_spinner;
 
 pub const DANGER_CORAL: Color32 = DANGER_NORMAL;
@@ -30,7 +27,7 @@ pub fn ghost_button_with_trailing(
     disabled: bool,
 ) -> Response {
     let font_id = FontId::proportional(13.0);
-    let galley = ui.painter().layout_no_wrap(label.to_string(), font_id, TEXT_MUTED);
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font_id, crate::ui::theme::palette().text_2);
     let icon_size = 14.0;
     let icon_spacing = if icon.is_some() || is_loading { 6.0 } else { 0.0 };
     let trailing_size = 11.0;
@@ -55,21 +52,21 @@ pub fn ghost_button_with_trailing(
 
     let is_hovered = resp.hovered() && !disabled && !is_loading;
     let bg_fill = if is_hovered {
-        ECHO_BORDER_MEDIUM
+        crate::ui::theme::palette().border_medium
     } else {
         Color32::TRANSPARENT
     };
     let border_color = if is_hovered {
-        TEXT_MUTED
+        crate::ui::theme::palette().text_2
     } else {
-        BORDER_SUBTLE
+        crate::ui::theme::palette().border_subtle
     };
     let text_color = if disabled {
-        ECHO_TEXT_3
+        crate::ui::theme::palette().text_3
     } else if is_hovered {
-        TEXT_PRIMARY
+        crate::ui::theme::palette().text_1
     } else {
-        TEXT_MUTED
+        crate::ui::theme::palette().text_2
     };
 
     let painter = ui.painter();
@@ -125,8 +122,9 @@ pub fn primary_button(
     is_loading: bool,
     disabled: bool,
 ) -> Response {
+    let p = crate::ui::theme::palette();
     let font_id = FontId::proportional(13.5);
-    let galley = ui.painter().layout_no_wrap(label.to_string(), font_id, Color32::BLACK);
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font_id, p.accent_on_primary);
     let icon_size = 14.0;
     let icon_spacing = if icon.is_some() || is_loading { 6.0 } else { 0.0 };
     let has_icon_or_loader = icon.is_some() || is_loading;
@@ -143,14 +141,14 @@ pub fn primary_button(
 
     let is_hovered = resp.hovered() && !disabled && !is_loading;
     let bg_color = if disabled {
-        Color32::from_rgba_unmultiplied(226, 169, 115, 90)
+        p.primary_tint(90)
     } else if is_hovered {
-        ACCENT_AMBER_MUTED
+        p.primary_dark
     } else {
-        ACCENT_AMBER
+        p.primary
     };
 
-    let text_color = ECHO_VOID;
+    let text_color = p.accent_on_primary;
     let painter = ui.painter();
     painter.rect(
         rect,
@@ -192,8 +190,9 @@ pub fn danger_button(
     is_loading: bool,
     disabled: bool,
 ) -> Response {
+    let p = crate::ui::theme::palette();
     let font_id = FontId::proportional(13.5);
-    let galley = ui.painter().layout_no_wrap(label.to_string(), font_id, Color32::BLACK);
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font_id, p.accent_on_primary);
     let icon_size = 14.0;
     let icon_spacing = if icon.is_some() || is_loading { 6.0 } else { 0.0 };
     let has_icon_or_loader = icon.is_some() || is_loading;
@@ -210,14 +209,14 @@ pub fn danger_button(
 
     let is_hovered = resp.hovered() && !disabled && !is_loading;
     let bg_color = if disabled {
-        Color32::from_rgba_unmultiplied(255, 82, 82, 100)
+        Color32::from_rgba_unmultiplied(p.error.r(), p.error.g(), p.error.b(), 100)
     } else if is_hovered {
         DANGER_CORAL_HOVER
     } else {
         DANGER_CORAL
     };
 
-    let text_color = ECHO_VOID;
+    let text_color = p.accent_on_primary;
     let painter = ui.painter();
     painter.rect(
         rect,
@@ -260,7 +259,7 @@ pub fn bento_button(
     disabled: bool,
 ) -> Response {
     let font_id = FontId::proportional(13.0);
-    let galley = ui.painter().layout_no_wrap(label.to_string(), font_id, TEXT_PRIMARY);
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font_id, crate::ui::theme::palette().text_1);
     let icon_size = 14.0;
     let icon_spacing = if icon.is_some() || is_loading { 6.0 } else { 0.0 };
     let has_icon_or_loader = icon.is_some() || is_loading;
@@ -278,23 +277,23 @@ pub fn bento_button(
 
     let is_hovered = resp.hovered() && !disabled && !is_loading;
     let bg_color = if disabled {
-        ECHO_BORDER
+        crate::ui::theme::palette().border
     } else if is_hovered {
-        ECHO_BORDER_MEDIUM
+        crate::ui::theme::palette().border_medium
     } else {
-        ECHO_BORDER
+        crate::ui::theme::palette().border
     };
 
     let border_color = if is_hovered {
-        ECHO_BORDER_STRONG
+        crate::ui::theme::palette().border_strong
     } else {
         Color32::TRANSPARENT
     };
 
     let text_color = if disabled {
-        Color32::from_rgba_unmultiplied(TEXT_PRIMARY.r(), TEXT_PRIMARY.g(), TEXT_PRIMARY.b(), 100)
+        Color32::from_rgba_unmultiplied(crate::ui::theme::palette().text_1.r(), crate::ui::theme::palette().text_1.g(), crate::ui::theme::palette().text_1.b(), 100)
     } else {
-        TEXT_PRIMARY
+        crate::ui::theme::palette().text_1
     };
 
     let painter = ui.painter();

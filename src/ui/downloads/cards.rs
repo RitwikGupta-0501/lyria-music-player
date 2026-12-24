@@ -7,10 +7,7 @@ use lyria_core::AppState;
 
 use super::icons::DownloadsIcons;
 use super::state::DownloadsViewState;
-use crate::ui::theme::{
-    ECHO_BORDER, ECHO_BORDER_MEDIUM, ECHO_PRIMARY, ECHO_TEXT_1, ECHO_TEXT_2,
-    ECHO_TEXT_3,
-};
+
 
 struct ActiveCardModel {
     job_id: String,
@@ -55,7 +52,7 @@ pub fn render_active_section(
                 RichText::new("Transfers in Progress")
                     .size(19.0)
                     .strong()
-                    .color(ECHO_TEXT_1),
+                    .color(crate::ui::theme::palette().text_1),
             );
 
             let count_badge = egui::Frame::NONE
@@ -68,7 +65,7 @@ pub fn render_active_section(
                     RichText::new(active_count.to_string())
                         .size(11.5)
                         .strong()
-                        .color(ECHO_TEXT_2),
+                        .color(crate::ui::theme::palette().text_2),
                 );
             });
         });
@@ -135,7 +132,7 @@ fn render_active_card(
 
     let frame = egui::Frame::NONE
         .fill(bg_color)
-        .stroke(Stroke::new(1.0_f32, ECHO_BORDER))
+        .stroke(Stroke::new(1.0_f32, crate::ui::theme::palette().border))
         .corner_radius(CornerRadius::same(12))
         .inner_margin(egui::Margin::same(pad as i8));
 
@@ -172,7 +169,7 @@ fn render_active_card(
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
 
-                let title_color = if is_paused { ECHO_TEXT_2 } else { ECHO_TEXT_1 };
+                let title_color = if is_paused { crate::ui::theme::palette().text_2 } else { crate::ui::theme::palette().text_1 };
                 ui.add(
                     egui::Label::new(
                         RichText::new(&item.track_title)
@@ -188,7 +185,7 @@ fn render_active_card(
                     item.artist.clone()
                 };
                 ui.add(
-                    egui::Label::new(RichText::new(artist_text).size(12.5).color(ECHO_TEXT_2))
+                    egui::Label::new(RichText::new(artist_text).size(12.5).color(crate::ui::theme::palette().text_2))
                         .truncate(),
                 );
             });
@@ -212,7 +209,7 @@ fn render_active_card(
                 let fill_color = if is_paused {
                     Color32::from_rgb(160, 120, 80)
                 } else {
-                    ECHO_PRIMARY
+                    crate::ui::theme::palette().primary
                 };
                 ui.painter().rect_filled(fill_rect, CornerRadius::same(255), fill_color);
             }
@@ -224,20 +221,20 @@ fn render_active_card(
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if is_paused {
                 egui::Frame::NONE
-                    .fill(Color32::from_rgba_unmultiplied(226, 169, 115, 35))
+                    .fill(Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary.r(), crate::ui::theme::palette().primary.g(), crate::ui::theme::palette().primary.b(), 35))
                     .corner_radius(CornerRadius::same(4))
                     .inner_margin(egui::Margin::symmetric(4, 2))
                     .show(ui, |ui| {
-                        ui.label(RichText::new("PAUSED").size(10.0).color(ECHO_PRIMARY));
+                        ui.label(RichText::new("PAUSED").size(10.0).color(crate::ui::theme::palette().primary));
                     });
             } else if let Some(live_prog) = live.filter(|p| p.speed_bytes_per_sec > 0) {
                 ui.label(
                     RichText::new(format_speed(live_prog.speed_bytes_per_sec))
                         .size(11.5)
-                        .color(ECHO_TEXT_2),
+                        .color(crate::ui::theme::palette().text_2),
                 );
             } else {
-                ui.label(RichText::new("Connecting...").size(11.0).color(ECHO_TEXT_3));
+                ui.label(RichText::new("Connecting...").size(11.0).color(crate::ui::theme::palette().text_3));
             }
 
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -246,7 +243,7 @@ fn render_active_card(
                 ui.label(
                     RichText::new(format!("{}%", animated_pct.round() as u32))
                         .size(12.5)
-                        .color(ECHO_PRIMARY),
+                        .color(crate::ui::theme::palette().primary),
                 );
 
                 let dl_bytes = live.map(|p| p.downloaded_bytes).unwrap_or(item.downloaded_bytes);
@@ -255,7 +252,7 @@ fn render_active_card(
                     ui.label(
                         RichText::new(format!("{} / {}", format_bytes(dl_bytes), format_bytes(tot_bytes)))
                             .size(11.5)
-                            .color(ECHO_TEXT_3),
+                            .color(crate::ui::theme::palette().text_3),
                     );
                 }
             });
@@ -267,7 +264,7 @@ fn render_active_card(
         ui.painter().rect_stroke(
             frame_resp.rect,
             CornerRadius::same(12),
-            Stroke::new(1.0_f32, ECHO_BORDER_MEDIUM),
+            Stroke::new(1.0_f32, crate::ui::theme::palette().border_medium),
             egui::StrokeKind::Inside,
         );
     }
@@ -285,14 +282,14 @@ fn render_micro_btn(ui: &mut Ui, icon: &str) -> Response {
             Color32::from_rgba_unmultiplied(255, 255, 255, 12)
         };
         let stroke = if is_hover {
-            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(226, 169, 115, 80))
+            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary.r(), crate::ui::theme::palette().primary.g(), crate::ui::theme::palette().primary.b(), 80))
         } else {
-            Stroke::new(1.0_f32, ECHO_BORDER)
+            Stroke::new(1.0_f32, crate::ui::theme::palette().border)
         };
 
         ui.painter().rect(rect, CornerRadius::same(6), bg, stroke, egui::StrokeKind::Inside);
 
-        let tint = if is_hover { ECHO_PRIMARY } else { ECHO_TEXT_2 };
+        let tint = if is_hover { crate::ui::theme::palette().primary } else { crate::ui::theme::palette().text_2 };
         ui.painter().text(
             rect.center(),
             Align2::CENTER_CENTER,
@@ -316,7 +313,7 @@ fn render_cancel_btn(ui: &mut Ui, icon: &str) -> Response {
         let stroke = if is_hover {
             Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(248, 113, 113, 80))
         } else {
-            Stroke::new(1.0_f32, ECHO_BORDER)
+            Stroke::new(1.0_f32, crate::ui::theme::palette().border)
         };
 
         ui.painter().rect(rect, CornerRadius::same(6), bg, stroke, egui::StrokeKind::Inside);
@@ -324,7 +321,7 @@ fn render_cancel_btn(ui: &mut Ui, icon: &str) -> Response {
         let tint = if is_hover {
             Color32::from_rgb(248, 113, 113)
         } else {
-            ECHO_TEXT_2
+            crate::ui::theme::palette().text_2
         };
         ui.painter().text(
             rect.center(),

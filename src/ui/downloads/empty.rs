@@ -5,7 +5,7 @@ use egui::{
 
 use super::icons::DownloadsIcons;
 use super::state::DownloadsViewState;
-use crate::ui::theme::{ECHO_BORDER, ECHO_TEXT_1, ECHO_TEXT_2};
+
 
 pub fn render_global_empty(ui: &mut Ui, view_state: &DownloadsViewState, icons: &DownloadsIcons) {
     ui.vertical_centered(|ui| {
@@ -20,7 +20,7 @@ pub fn render_global_empty(ui: &mut Ui, view_state: &DownloadsViewState, icons: 
                 Align2::CENTER_CENTER,
                 icons.tray,
                 FontId::proportional(icon_sz),
-                Color32::from_rgba_unmultiplied(110, 108, 122, 160), // ECHO_TEXT_3 with 0.6 opacity
+                Color32::from_rgba_unmultiplied(110, 108, 122, 160), // crate::ui::theme::palette().text_3 with 0.6 opacity
             );
         }
 
@@ -30,7 +30,7 @@ pub fn render_global_empty(ui: &mut Ui, view_state: &DownloadsViewState, icons: 
             RichText::new("No downloads yet")
                 .size(24.0)
                 .strong()
-                .color(ECHO_TEXT_1),
+                .color(crate::ui::theme::palette().text_1),
         );
 
         ui.add_space(6.0);
@@ -38,7 +38,7 @@ pub fn render_global_empty(ui: &mut Ui, view_state: &DownloadsViewState, icons: 
         ui.label(
             RichText::new("Lossless FLAC and MP3 tracks downloaded from your extensions will appear here in real-time.")
                 .size(13.5)
-                .color(ECHO_TEXT_2),
+                .color(crate::ui::theme::palette().text_2),
         );
 
         ui.add_space(20.0);
@@ -79,7 +79,7 @@ pub fn render_sub_empty(
             RichText::new(title)
                 .size(20.0)
                 .strong()
-                .color(ECHO_TEXT_1),
+                .color(crate::ui::theme::palette().text_1),
         );
 
         ui.add_space(6.0);
@@ -87,7 +87,7 @@ pub fn render_sub_empty(
         ui.label(
             RichText::new(description)
                 .size(13.5)
-                .color(ECHO_TEXT_2),
+                .color(crate::ui::theme::palette().text_2),
         );
 
         ui.add_space(60.0);
@@ -96,7 +96,7 @@ pub fn render_sub_empty(
 
 fn render_empty_action_btn(ui: &mut Ui, icon: &str, label: &str) -> Response {
     let font_id = FontId::proportional(13.0);
-    let galley = ui.painter().layout_no_wrap(label.to_string(), font_id, ECHO_TEXT_1);
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font_id, crate::ui::theme::palette().text_1);
     let icon_sz = 16.0;
     let pad_x = 16.0;
     let pad_y = 8.0;
@@ -117,7 +117,7 @@ fn render_empty_action_btn(ui: &mut Ui, icon: &str, label: &str) -> Response {
         let stroke = if is_hover {
             Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 35))
         } else {
-            Stroke::new(1.0_f32, ECHO_BORDER)
+            Stroke::new(1.0_f32, crate::ui::theme::palette().border)
         };
 
         ui.painter().rect(rect, CornerRadius::same(6), bg, stroke, egui::StrokeKind::Inside);
@@ -126,7 +126,7 @@ fn render_empty_action_btn(ui: &mut Ui, icon: &str, label: &str) -> Response {
             pos2(rect.min.x + pad_x, rect.center().y - icon_sz * 0.5),
             vec2(icon_sz, icon_sz),
         );
-        let tint = if is_hover { ECHO_TEXT_1 } else { ECHO_TEXT_2 };
+        let tint = if is_hover { crate::ui::theme::palette().text_1 } else { crate::ui::theme::palette().text_2 };
         ui.painter().text(
             icon_rect.center(),
             Align2::CENTER_CENTER,
@@ -136,7 +136,7 @@ fn render_empty_action_btn(ui: &mut Ui, icon: &str, label: &str) -> Response {
         );
 
         let text_pos = pos2(icon_rect.max.x + gap, rect.center().y - galley.size().y * 0.5);
-        let text_color = if is_hover { ECHO_TEXT_1 } else { ECHO_TEXT_2 };
+        let text_color = if is_hover { crate::ui::theme::palette().text_1 } else { crate::ui::theme::palette().text_2 };
         ui.painter().galley(text_pos, galley, text_color);
     }
 

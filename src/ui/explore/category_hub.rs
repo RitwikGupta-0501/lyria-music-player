@@ -9,7 +9,7 @@ use super::state::{
 };
 use crate::ui::components::{render_spinner, EmptyState, ErrorState};
 use crate::ui::player_bar::paint_icon;
-use crate::ui::theme::{ACCENT_AMBER, TEXT_MUTED, TEXT_PRIMARY};
+
 
 pub fn render_category_hub_view(
     ui: &mut Ui,
@@ -53,14 +53,14 @@ pub fn render_category_hub_view(
         ui.painter(),
         icons.arrow_left,
         Rect::from_center_size(pos2(back_rect.left() + 14.0, back_rect.center().y), vec2(13.0, 13.0)),
-        TEXT_PRIMARY,
+        crate::ui::theme::palette().text_1,
     );
     ui.painter().text(
         pos2(back_rect.left() + 26.0, back_rect.center().y),
         Align2::LEFT_CENTER,
         "Back to Explore",
         FontId::proportional(12.0),
-        TEXT_PRIMARY,
+        crate::ui::theme::palette().text_1,
     );
 
     if back_resp.clicked() {
@@ -75,7 +75,7 @@ pub fn render_category_hub_view(
         .color_hex
         .as_deref()
         .map(parse_hex_color)
-        .unwrap_or(Color32::from_rgb(181, 142, 98));
+        .unwrap_or(crate::ui::theme::palette().primary_dark);
 
     let title_h = 38.0_f32;
     let (title_rect, _) = ui.allocate_exact_size(vec2(width, title_h), Sense::hover());
@@ -92,7 +92,7 @@ pub fn render_category_hub_view(
         Align2::LEFT_CENTER,
         &cat.title,
         FontId::proportional(28.0),
-        TEXT_PRIMARY,
+        crate::ui::theme::palette().text_1,
     );
 
     ui.add_space(2.0);
@@ -103,7 +103,7 @@ pub fn render_category_hub_view(
         Align2::LEFT_CENTER,
         "Ranked charts & curated editorial mixes",
         FontId::proportional(13.0),
-        TEXT_MUTED,
+        crate::ui::theme::palette().text_2,
     );
 
     ui.add_space(24.0);
@@ -112,12 +112,12 @@ pub fn render_category_hub_view(
     if explore_state.is_category_loading {
         ui.vertical_centered(|ui| {
             ui.add_space(64.0);
-            render_spinner(ui, 26.0, ACCENT_AMBER);
+            render_spinner(ui, 26.0, crate::ui::theme::palette().primary);
             ui.add_space(12.0);
             ui.label(
                 egui::RichText::new(format!("Loading {}...", cat.title))
                     .size(14.0)
-                    .color(TEXT_MUTED),
+                    .color(crate::ui::theme::palette().text_2),
             );
             ui.add_space(64.0);
         });
@@ -222,14 +222,14 @@ fn render_category_playlist_shelf(
         ui.painter(),
         icons.disc,
         Rect::from_center_size(pos2(header_rect.left() + 10.0, header_rect.center().y), vec2(16.0, 16.0)),
-        ACCENT_AMBER,
+        crate::ui::theme::palette().primary,
     );
     ui.painter().text(
         pos2(header_rect.left() + 24.0, header_rect.center().y),
         Align2::LEFT_CENTER,
         &shelf.title,
         FontId::proportional(17.0),
-        TEXT_PRIMARY,
+        crate::ui::theme::palette().text_1,
     );
 
     ui.add_space(10.0);
@@ -272,7 +272,7 @@ fn render_playlist_card(
     };
 
     let stroke = if is_hovered {
-        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(181, 142, 98, 110))
+        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary_dark.r(), crate::ui::theme::palette().primary_dark.g(), crate::ui::theme::palette().primary_dark.b(), 110))
     } else {
         Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 18))
     };
@@ -301,7 +301,7 @@ fn render_playlist_card(
     }
 
     if !painted_art {
-        ui.painter().rect_filled(art_rect, 6.0, Color32::from_rgb(26, 26, 30));
+        ui.painter().rect_filled(art_rect, 6.0, crate::ui::theme::palette().surface_hover);
         paint_icon(
             ui.painter(),
             icons.disc,
@@ -319,13 +319,13 @@ fn render_playlist_card(
 
     let meta_y = art_rect.bottom() + 8.0;
     let title_font = FontId::proportional(13.0);
-    let title_galley = ui.painter().layout_no_wrap(item.title.clone(), title_font, TEXT_PRIMARY);
-    ui.painter().galley(pos2(card_rect.left() + pad + 2.0, meta_y), title_galley, TEXT_PRIMARY);
+    let title_galley = ui.painter().layout_no_wrap(item.title.clone(), title_font, crate::ui::theme::palette().text_1);
+    ui.painter().galley(pos2(card_rect.left() + pad + 2.0, meta_y), title_galley, crate::ui::theme::palette().text_1);
 
     let subtitle = item.author.clone().or_else(|| item.item_count.map(|c| format!("{} tracks", c))).unwrap_or_default();
     let sub_font = FontId::proportional(11.0);
-    let sub_galley = ui.painter().layout_no_wrap(subtitle, sub_font, TEXT_MUTED);
-    ui.painter().galley(pos2(card_rect.left() + pad + 2.0, meta_y + 16.0), sub_galley, TEXT_MUTED);
+    let sub_galley = ui.painter().layout_no_wrap(subtitle, sub_font, crate::ui::theme::palette().text_2);
+    ui.painter().galley(pos2(card_rect.left() + pad + 2.0, meta_y + 16.0), sub_galley, crate::ui::theme::palette().text_2);
 
     if resp.clicked() {
         let p_id = item
@@ -368,14 +368,14 @@ fn render_category_top_songs(
         ui.painter(),
         icons.music_notes,
         Rect::from_center_size(pos2(header_rect.left() + 10.0, header_rect.center().y), vec2(16.0, 16.0)),
-        ACCENT_AMBER,
+        crate::ui::theme::palette().primary,
     );
     ui.painter().text(
         pos2(header_rect.left() + 24.0, header_rect.center().y),
         Align2::LEFT_CENTER,
         format!("Top {} Songs", cat.title),
         FontId::proportional(17.0),
-        TEXT_PRIMARY,
+        crate::ui::theme::palette().text_1,
     );
 
     ui.add_space(10.0);
@@ -479,7 +479,7 @@ fn render_hub_track_row(
             ui.painter(),
             icons.disc,
             Rect::from_center_size(art_rect.center(), vec2(16.0, 16.0)),
-            ACCENT_AMBER,
+            crate::ui::theme::palette().primary,
         );
     }
 
@@ -488,12 +488,12 @@ fn render_hub_track_row(
     let _dur_w = 48.0_f32;
 
     let title_font = FontId::proportional(13.0);
-    let title_galley = ui.painter().layout_no_wrap(track.title.clone(), title_font, TEXT_PRIMARY);
-    ui.painter().galley(pos2(meta_left, rect.center().y - 10.0), title_galley, TEXT_PRIMARY);
+    let title_galley = ui.painter().layout_no_wrap(track.title.clone(), title_font, crate::ui::theme::palette().text_1);
+    ui.painter().galley(pos2(meta_left, rect.center().y - 10.0), title_galley, crate::ui::theme::palette().text_1);
 
     let artist_font = FontId::proportional(11.5);
-    let artist_galley = ui.painter().layout_no_wrap(track.artist.clone(), artist_font, TEXT_MUTED);
-    ui.painter().galley(pos2(meta_left, rect.center().y + 5.0), artist_galley, TEXT_MUTED);
+    let artist_galley = ui.painter().layout_no_wrap(track.artist.clone(), artist_font, crate::ui::theme::palette().text_2);
+    ui.painter().galley(pos2(meta_left, rect.center().y + 5.0), artist_galley, crate::ui::theme::palette().text_2);
 
     let dur_secs = track.duration_ms.unwrap_or(210_000) / 1000;
     let dur_str = format!("{}:{:02}", dur_secs / 60, dur_secs % 60);
@@ -502,7 +502,7 @@ fn render_hub_track_row(
         Align2::RIGHT_CENTER,
         dur_str,
         FontId::monospace(11.5),
-        TEXT_MUTED,
+        crate::ui::theme::palette().text_2,
     );
 
     if resp.clicked() || resp.double_clicked() {
@@ -528,14 +528,14 @@ fn render_category_albums(
         ui.painter(),
         icons.disc,
         Rect::from_center_size(pos2(header_rect.left() + 10.0, header_rect.center().y), vec2(16.0, 16.0)),
-        ACCENT_AMBER,
+        crate::ui::theme::palette().primary,
     );
     ui.painter().text(
         pos2(header_rect.left() + 24.0, header_rect.center().y),
         Align2::LEFT_CENTER,
         format!("Featured {} Albums", cat.title),
         FontId::proportional(17.0),
-        TEXT_PRIMARY,
+        crate::ui::theme::palette().text_1,
     );
 
     ui.add_space(10.0);
@@ -580,7 +580,7 @@ fn render_category_album_card(
     };
 
     let stroke = if is_hovered {
-        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(181, 142, 98, 110))
+        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary_dark.r(), crate::ui::theme::palette().primary_dark.g(), crate::ui::theme::palette().primary_dark.b(), 110))
     } else {
         Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 18))
     };
@@ -609,7 +609,7 @@ fn render_category_album_card(
     }
 
     if !painted_art {
-        ui.painter().rect_filled(art_rect, 6.0, Color32::from_rgb(26, 26, 30));
+        ui.painter().rect_filled(art_rect, 6.0, crate::ui::theme::palette().surface_hover);
         paint_icon(
             ui.painter(),
             icons.disc,
@@ -632,7 +632,7 @@ fn render_category_album_card(
     );
 
     if is_hovered {
-        ui.painter().circle_filled(play_btn_rect.center(), play_btn_size / 2.0, ACCENT_AMBER);
+        ui.painter().circle_filled(play_btn_rect.center(), play_btn_size / 2.0, crate::ui::theme::palette().primary);
         paint_icon(
             ui.painter(),
             icons.disc,
@@ -643,12 +643,12 @@ fn render_category_album_card(
 
     let meta_y = art_rect.bottom() + 8.0;
     let title_font = FontId::proportional(13.0);
-    let title_galley = ui.painter().layout_no_wrap(album.title.clone(), title_font, TEXT_PRIMARY);
-    ui.painter().galley(pos2(card_rect.left() + pad + 2.0, meta_y), title_galley, TEXT_PRIMARY);
+    let title_galley = ui.painter().layout_no_wrap(album.title.clone(), title_font, crate::ui::theme::palette().text_1);
+    ui.painter().galley(pos2(card_rect.left() + pad + 2.0, meta_y), title_galley, crate::ui::theme::palette().text_1);
 
     let artist_font = FontId::proportional(11.0);
-    let artist_galley = ui.painter().layout_no_wrap(album.artist.clone(), artist_font, TEXT_MUTED);
-    ui.painter().galley(pos2(card_rect.left() + pad + 2.0, meta_y + 16.0), artist_galley, TEXT_MUTED);
+    let artist_galley = ui.painter().layout_no_wrap(album.artist.clone(), artist_font, crate::ui::theme::palette().text_2);
+    ui.painter().galley(pos2(card_rect.left() + pad + 2.0, meta_y + 16.0), artist_galley, crate::ui::theme::palette().text_2);
 
     if resp.clicked() {
         play_album_item_helper(state, album, fallback_provider);

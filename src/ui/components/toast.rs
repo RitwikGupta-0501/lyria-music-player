@@ -1,6 +1,6 @@
 use std::time::Instant;
 use egui::{vec2, Align2, Color32, CornerRadius, FontId, Id, Order, Pos2, Stroke};
-use crate::ui::theme::{ACCENT_AMBER, ECHO_OVERLAY, STATUS_ERROR, TEXT_PRIMARY};
+
 
 pub struct ToastContainer;
 
@@ -40,7 +40,7 @@ impl ToastContainer {
             .pivot(Align2::CENTER_CENTER)
             .show(ctx, |ui| {
                 let font_id = FontId::proportional(13.5);
-                let text_color = Color32::from_rgba_unmultiplied(TEXT_PRIMARY.r(), TEXT_PRIMARY.g(), TEXT_PRIMARY.b(), (255.0 * alpha) as u8);
+                let text_color = Color32::from_rgba_unmultiplied(crate::ui::theme::palette().text_1.r(), crate::ui::theme::palette().text_1.g(), crate::ui::theme::palette().text_1.b(), (255.0 * alpha) as u8);
                 let galley = ui.painter().layout_no_wrap(msg.clone(), font_id, text_color);
 
                 let padding = vec2(16.0, 10.0);
@@ -51,11 +51,11 @@ impl ToastContainer {
                     return;
                 }
 
-                let bg_color = Color32::from_rgba_unmultiplied(ECHO_OVERLAY.r(), ECHO_OVERLAY.g(), ECHO_OVERLAY.b(), (240.0 * alpha) as u8);
+                let bg_color = Color32::from_rgba_unmultiplied(crate::ui::theme::palette().overlay.r(), crate::ui::theme::palette().overlay.g(), crate::ui::theme::palette().overlay.b(), (240.0 * alpha) as u8);
                 let border_color = if *is_error {
-                    Color32::from_rgba_unmultiplied(STATUS_ERROR.r(), STATUS_ERROR.g(), STATUS_ERROR.b(), (160.0 * alpha) as u8)
+                    Color32::from_rgba_unmultiplied(crate::ui::theme::palette().error.r(), crate::ui::theme::palette().error.g(), crate::ui::theme::palette().error.b(), (160.0 * alpha) as u8)
                 } else {
-                    Color32::from_rgba_unmultiplied(ACCENT_AMBER.r(), ACCENT_AMBER.g(), ACCENT_AMBER.b(), (120.0 * alpha) as u8)
+                    Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary.r(), crate::ui::theme::palette().primary.g(), crate::ui::theme::palette().primary.b(), (120.0 * alpha) as u8)
                 };
 
                 let painter = ui.painter();

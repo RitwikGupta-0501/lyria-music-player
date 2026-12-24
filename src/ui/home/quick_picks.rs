@@ -9,7 +9,7 @@ use lyria_core::db::canonical::FederatedTrack;
 use crate::ui::explore::image_cache::RemoteImageCache;
 use crate::ui::home::icons::HomeIcons;
 use crate::ui::home::state::HomeViewState;
-use crate::ui::theme::{ECHO_PRIMARY, ECHO_TEXT_2};
+
 
 pub fn render_quick_picks(
     ui: &mut Ui,
@@ -50,13 +50,13 @@ pub fn render_quick_picks(
                 Align2::CENTER_CENTER,
                 icons.lightning_fill,
                 FontId::proportional(icon_size),
-                ECHO_PRIMARY,
+                crate::ui::theme::palette().primary,
             );
             ui.label(
                 RichText::new("Quick Picks")
                     .size(20.0)
                     .strong()
-                    .color(Color32::WHITE),
+                    .color(crate::ui::theme::palette().text_1),
             );
         });
 
@@ -100,7 +100,7 @@ pub fn render_quick_picks(
 
                     // Pill background & border styling
                     let bg_color = if is_active {
-                        Color32::from_rgba_unmultiplied(181, 142, 98, 28)
+                        Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary_dark.r(), crate::ui::theme::palette().primary_dark.g(), crate::ui::theme::palette().primary_dark.b(), 28)
                     } else if hovered {
                         Color32::from_rgba_unmultiplied(28, 28, 34, 255)
                     } else {
@@ -108,9 +108,9 @@ pub fn render_quick_picks(
                     };
 
                     let border_color = if is_active {
-                        Color32::from_rgba_unmultiplied(181, 142, 98, 110)
+                        Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary_dark.r(), crate::ui::theme::palette().primary_dark.g(), crate::ui::theme::palette().primary_dark.b(), 110)
                     } else if hovered {
-                        Color32::from_rgba_unmultiplied(181, 142, 98, 70)
+                        Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary_dark.r(), crate::ui::theme::palette().primary_dark.g(), crate::ui::theme::palette().primary_dark.b(), 70)
                     } else {
                         Color32::from_rgba_unmultiplied(255, 255, 255, 14)
                     };
@@ -142,7 +142,7 @@ pub fn render_quick_picks(
                         ui.painter().rect_filled(
                             art_rect,
                             CornerRadius::same(6),
-                            Color32::from_rgb(26, 26, 32),
+                            crate::ui::theme::palette().surface_elevated,
                         );
                         let icon_size = 22.0;
                         ui.painter().text(
@@ -175,7 +175,7 @@ pub fn render_quick_picks(
                                 pos2(bx, bottom_y - h),
                                 pos2(bx + bar_w, bottom_y),
                             );
-                            ui.painter().rect_filled(bar_rect, CornerRadius::same(1), ECHO_PRIMARY);
+                            ui.painter().rect_filled(bar_rect, CornerRadius::same(1), crate::ui::theme::palette().primary);
                         }
                     } else if hovered {
                         ui.painter().rect_filled(
@@ -208,7 +208,7 @@ pub fn render_quick_picks(
                         icons.heart_regular
                     };
                     let heart_tint = if song.liked {
-                        ECHO_PRIMARY
+                        crate::ui::theme::palette().primary
                     } else if heart_hovered {
                         Color32::WHITE
                     } else {
@@ -239,7 +239,7 @@ pub fn render_quick_picks(
                     let text_w = (text_right - text_left).max(20.0);
 
                     let title_color = if is_active {
-                        ECHO_PRIMARY
+                        crate::ui::theme::palette().primary
                     } else if hovered {
                         Color32::WHITE
                     } else {
@@ -273,7 +273,7 @@ pub fn render_quick_picks(
                         Align2::LEFT_TOP,
                         sub_text,
                         FontId::proportional(11.5),
-                        ECHO_TEXT_2,
+                        crate::ui::theme::palette().text_2,
                     );
 
                     // Card click (if heart wasn't clicked)

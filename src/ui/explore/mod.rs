@@ -25,7 +25,7 @@ use self::spotlight::render_spotlight_carousel;
 use self::state::SearchResultsFeedData;
 use self::thematic_shelf::render_thematic_shelf;
 use crate::ui::components::{ghost_button, render_spinner, EmptyState, ErrorState};
-use crate::ui::theme::{ACCENT_AMBER, TEXT_MUTED};
+
 
 #[allow(clippy::too_many_arguments)]
 pub fn render_explore_view(
@@ -54,27 +54,34 @@ pub fn render_explore_view(
         .id_salt("explore_canvas_scroll")
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.add_space(8.0);
+            egui::Frame::NONE
+                .inner_margin(egui::Margin {
+                    left: 24,
+                    right: 24,
+                    top: 10,
+                    bottom: 0,
+                })
+                .show(ui, |ui| {
+                    // A. Discovery Search Bar (Top of canvas)
+                    render_discovery_search_bar(ui, state, explore_state, icons, image_cache);
+                    ui.add_space(24.0);
 
-            // A. Discovery Search Bar (Top of canvas)
-            render_discovery_search_bar(ui, state, explore_state, icons, image_cache);
-            ui.add_space(24.0);
+                    // B. Canvas View Branching
+                    let query = explore_state.search_query.trim();
+                    if !query.is_empty() {
+                        // View 1: Search Results Feed
+                        render_search_results_feed(ui, state, explore_state, icons, image_cache);
+                    } else if explore_state.active_category.is_some() {
+                        // View 2: Category Hub Sub-View
+                        render_category_hub_view(ui, state, explore_state, icons, image_cache);
+                    } else {
+                        // View 3: Curated Explore Canvas
+                        render_curated_explore_canvas(ui, state, explore_state, icons, image_cache);
+                    }
 
-            // B. Canvas View Branching
-            let query = explore_state.search_query.trim();
-            if !query.is_empty() {
-                // View 1: Search Results Feed
-                render_search_results_feed(ui, state, explore_state, icons, image_cache);
-            } else if explore_state.active_category.is_some() {
-                // View 2: Category Hub Sub-View
-                render_category_hub_view(ui, state, explore_state, icons, image_cache);
-            } else {
-                // View 3: Curated Explore Canvas
-                render_curated_explore_canvas(ui, state, explore_state, icons, image_cache);
-            }
-
-            // Floating Player Bar bottom clearance (160px so all content scrolls cleanly past it)
-            ui.add_space(160.0);
+                    // Floating Player Bar bottom clearance (160px so all content scrolls cleanly past it)
+                    ui.add_space(160.0);
+                });
         });
 }
 
@@ -90,12 +97,12 @@ fn render_curated_explore_canvas(
     if explore_state.is_loading && canvas_empty {
         ui.vertical_centered(|ui| {
             ui.add_space(80.0);
-            render_spinner(ui, 28.0, ACCENT_AMBER);
+            render_spinner(ui, 28.0, crate::ui::theme::palette().primary);
             ui.add_space(12.0);
             ui.label(
                 egui::RichText::new("Loading Explore feed...")
                     .size(14.0)
-                    .color(TEXT_MUTED),
+                    .color(crate::ui::theme::palette().text_2),
             );
             ui.add_space(80.0);
         });

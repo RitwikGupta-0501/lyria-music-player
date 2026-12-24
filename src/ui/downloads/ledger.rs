@@ -12,9 +12,7 @@ use lyria_core::AppState;
 use super::cards::format_bytes;
 use super::icons::DownloadsIcons;
 use super::state::DownloadsViewState;
-use crate::ui::theme::{
-    ECHO_BORDER, ECHO_PRIMARY, ECHO_TEXT_1, ECHO_TEXT_2, ECHO_TEXT_3, ECHO_VOID,
-};
+
 
 pub fn render_completed_section(
     ui: &mut Ui,
@@ -41,7 +39,7 @@ pub fn render_completed_section(
                 RichText::new("Completed Tracks")
                     .size(19.0)
                     .strong()
-                    .color(ECHO_TEXT_1),
+                    .color(crate::ui::theme::palette().text_1),
             );
 
             let count_badge = egui::Frame::NONE
@@ -54,7 +52,7 @@ pub fn render_completed_section(
                     RichText::new(completed_items.len().to_string())
                         .size(11.5)
                         .strong()
-                        .color(ECHO_TEXT_2),
+                        .color(crate::ui::theme::palette().text_2),
                 );
             });
         });
@@ -71,7 +69,7 @@ pub fn render_completed_section(
 
         egui::Frame::NONE
             .fill(Color32::from_rgba_unmultiplied(18, 18, 22, 115)) // rgba(18, 18, 22, 0.45)
-            .stroke(Stroke::new(1.0_f32, ECHO_BORDER))
+            .stroke(Stroke::new(1.0_f32, crate::ui::theme::palette().border))
             .corner_radius(CornerRadius::same(12))
             .show(ui, |ui| {
                 ui.vertical(|ui| {
@@ -180,7 +178,7 @@ fn render_completed_row(
     let mut row_clicked = false;
 
     let bg = if is_active {
-        Color32::from_rgba_unmultiplied(226, 169, 115, 20)
+        Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary.r(), crate::ui::theme::palette().primary.g(), crate::ui::theme::palette().primary.b(), 20)
     } else {
         Color32::TRANSPARENT
     };
@@ -206,7 +204,7 @@ fn render_completed_row(
                     Align2::CENTER_CENTER,
                     icons.check_circle_fill,
                     FontId::proportional(status_sz),
-                    ECHO_PRIMARY,
+                    crate::ui::theme::palette().primary,
                 );
             }
 
@@ -214,14 +212,14 @@ fn render_completed_row(
             ui.label(
                 RichText::new(format_bytes(item.total_bytes))
                     .size(11.5)
-                    .color(ECHO_TEXT_3),
+                    .color(crate::ui::theme::palette().text_3),
             );
 
             ui.add_space(10.0);
             let format_str = get_audio_format(item.dest_file_path.as_deref());
             egui::Frame::NONE
-                .fill(Color32::from_rgba_unmultiplied(226, 169, 115, 30))
-                .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(226, 169, 115, 60)))
+                .fill(Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary.r(), crate::ui::theme::palette().primary.g(), crate::ui::theme::palette().primary.b(), 30))
+                .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary.r(), crate::ui::theme::palette().primary.g(), crate::ui::theme::palette().primary.b(), 60)))
                 .corner_radius(CornerRadius::same(4))
                 .inner_margin(egui::Margin::symmetric(4, 2))
                 .show(ui, |ui| {
@@ -229,7 +227,7 @@ fn render_completed_row(
                         RichText::new(format_str)
                             .monospace()
                             .size(10.5)
-                            .color(ECHO_PRIMARY),
+                            .color(crate::ui::theme::palette().primary),
                     );
                 });
 
@@ -247,7 +245,7 @@ fn render_completed_row(
                 if ui.is_rect_visible(play_btn_rect) {
                     let p_hover = p_resp.hovered();
                     let (p_bg, p_stroke, p_scale) = if is_playing || p_hover {
-                        (ECHO_PRIMARY, Stroke::new(1.0_f32, ECHO_PRIMARY), 1.08_f32)
+                        (crate::ui::theme::palette().primary, Stroke::new(1.0_f32, crate::ui::theme::palette().primary), 1.08_f32)
                     } else {
                         (
                             Color32::from_rgba_unmultiplied(255, 255, 255, 20),
@@ -271,9 +269,9 @@ fn render_completed_row(
                     );
 
                     let icon_tint = if is_playing || p_hover {
-                        ECHO_VOID
+                        crate::ui::theme::palette().void
                     } else {
-                        ECHO_TEXT_1
+                        crate::ui::theme::palette().text_1
                     };
                     let (icon, x_off) = if is_playing {
                         (icons.pause_fill, 0.0)
@@ -300,7 +298,7 @@ fn render_completed_row(
                         thumb_rect,
                         CornerRadius::same(6),
                         Color32::from_rgba_unmultiplied(255, 255, 255, 10),
-                        Stroke::new(1.0_f32, ECHO_BORDER),
+                        Stroke::new(1.0_f32, crate::ui::theme::palette().border),
                         egui::StrokeKind::Inside,
                     );
                     ui.painter().text(
@@ -308,7 +306,7 @@ fn render_completed_row(
                         Align2::CENTER_CENTER,
                         icons.music_notes,
                         FontId::proportional(16.0),
-                        ECHO_PRIMARY,
+                        crate::ui::theme::palette().primary,
                     );
                 }
 
@@ -317,7 +315,7 @@ fn render_completed_row(
                     ui.set_width(ui.available_width());
                     ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
 
-                    let title_color = if is_active { ECHO_PRIMARY } else { ECHO_TEXT_1 };
+                    let title_color = if is_active { crate::ui::theme::palette().primary } else { crate::ui::theme::palette().text_1 };
                     ui.add(
                         egui::Label::new(
                             RichText::new(&item.track_title)
@@ -333,7 +331,7 @@ fn render_completed_row(
                         item.artist.clone()
                     };
                     ui.add(
-                        egui::Label::new(RichText::new(artist_text).size(12.0).color(ECHO_TEXT_2))
+                        egui::Label::new(RichText::new(artist_text).size(12.0).color(crate::ui::theme::palette().text_2))
                             .truncate(),
                     );
                 });
@@ -362,7 +360,7 @@ fn render_completed_row(
         ui.painter().rect_filled(
             frame_resp.rect,
             CornerRadius::ZERO,
-            Color32::from_rgba_unmultiplied(226, 169, 115, 10),
+            Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary.r(), crate::ui::theme::palette().primary.g(), crate::ui::theme::palette().primary.b(), 10),
         );
     }
 

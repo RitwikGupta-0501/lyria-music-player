@@ -9,7 +9,7 @@ use lyria_core::db::queries::{HeavyRotationShelf, IncompleteSessionItem};
 use crate::ui::explore::image_cache::RemoteImageCache;
 use crate::ui::home::icons::HomeIcons;
 use crate::ui::home::state::{HeavyRotationTab, HomeViewState};
-use crate::ui::theme::{ECHO_PRIMARY, ECHO_TEXT_2};
+
 
 pub fn render_deep_shelves(
     ui: &mut Ui,
@@ -76,13 +76,13 @@ fn render_jump_back_in_shelf(
                 Align2::CENTER_CENTER,
                 icons.clock_counter_clockwise,
                 FontId::proportional(18.0),
-                ECHO_PRIMARY,
+                crate::ui::theme::palette().primary,
             );
             ui.label(
                 RichText::new("Jump Back In")
                     .size(20.0)
                     .strong()
-                    .color(Color32::WHITE),
+                    .color(crate::ui::theme::palette().text_1),
             );
 
             let total_w = sessions.len() as f32 * card_w + (sessions.len().saturating_sub(1) as f32) * spacing;
@@ -133,7 +133,7 @@ fn render_jump_back_in_shelf(
                             ui.painter().rect_filled(
                                 art_rect,
                                 CornerRadius::same(8),
-                                Color32::from_rgb(26, 26, 32),
+                                crate::ui::theme::palette().surface_elevated,
                             );
                             ui.painter().text(
                                 art_rect.center(),
@@ -162,7 +162,7 @@ fn render_jump_back_in_shelf(
                         ui.painter().rect_filled(
                             bar_fill,
                             CornerRadius::same(2),
-                            ECHO_PRIMARY,
+                            crate::ui::theme::palette().primary,
                         );
 
                         // Hover play overlay
@@ -173,7 +173,7 @@ fn render_jump_back_in_shelf(
                                 Color32::from_rgba_unmultiplied(0, 0, 0, 100),
                             );
                             let play_c = art_rect.center();
-                            ui.painter().circle_filled(play_c, 22.0, ECHO_PRIMARY);
+                            ui.painter().circle_filled(play_c, 22.0, crate::ui::theme::palette().primary);
                             ui.painter().text(
                                 play_c,
                                 Align2::CENTER_CENTER,
@@ -190,7 +190,7 @@ fn render_jump_back_in_shelf(
                             Align2::LEFT_TOP,
                             truncate(&session.title, 20),
                             FontId::proportional(13.5),
-                            if hovered { ECHO_PRIMARY } else { Color32::WHITE },
+                            if hovered { crate::ui::theme::palette().primary } else { Color32::WHITE },
                         );
 
                         ui.painter().text(
@@ -198,7 +198,7 @@ fn render_jump_back_in_shelf(
                             Align2::LEFT_TOP,
                             truncate(&session.subtitle, 22),
                             FontId::proportional(12.0),
-                            ECHO_TEXT_2,
+                            crate::ui::theme::palette().text_2,
                         );
 
                         if resp.clicked() {
@@ -241,7 +241,7 @@ fn render_daily_discover_carousel(
                 Align2::CENTER_CENTER,
                 icons.compass,
                 FontId::proportional(18.0),
-                ECHO_PRIMARY,
+                crate::ui::theme::palette().primary,
             );
             ui.label(
                 RichText::new("Daily Discover")
@@ -298,7 +298,7 @@ fn render_daily_discover_carousel(
                             ui.painter().rect_filled(
                                 art_rect,
                                 CornerRadius::same(8),
-                                Color32::from_rgb(26, 26, 32),
+                                crate::ui::theme::palette().surface_elevated,
                             );
                             ui.painter().text(
                                 art_rect.center(),
@@ -317,7 +317,7 @@ fn render_daily_discover_carousel(
                                 Color32::from_rgba_unmultiplied(0, 0, 0, 100),
                             );
                             let play_c = art_rect.center();
-                            ui.painter().circle_filled(play_c, 22.0, ECHO_PRIMARY);
+                            ui.painter().circle_filled(play_c, 22.0, crate::ui::theme::palette().primary);
                             ui.painter().text(
                                 play_c,
                                 Align2::CENTER_CENTER,
@@ -334,7 +334,7 @@ fn render_daily_discover_carousel(
                             Align2::LEFT_TOP,
                             truncate(&track.title, 20),
                             FontId::proportional(13.5),
-                            if hovered { ECHO_PRIMARY } else { Color32::WHITE },
+                            if hovered { crate::ui::theme::palette().primary } else { Color32::WHITE },
                         );
 
                         ui.painter().text(
@@ -342,7 +342,7 @@ fn render_daily_discover_carousel(
                             Align2::LEFT_TOP,
                             truncate(&track.artist, 22),
                             FontId::proportional(12.0),
-                            ECHO_TEXT_2,
+                            crate::ui::theme::palette().text_2,
                         );
 
                         if resp.clicked() {
@@ -435,7 +435,7 @@ fn render_heavy_rotation_column(
                 Align2::CENTER_CENTER,
                 icons.flame,
                 FontId::proportional(18.0),
-                ECHO_PRIMARY,
+                crate::ui::theme::palette().primary,
             );
             ui.label(
                 RichText::new("Heavy Rotation")
@@ -519,7 +519,7 @@ fn render_heavy_rotation_column(
                                     ui.painter().circle_stroke(
                                         avatar_center,
                                         avatar_radius,
-                                        Stroke::new(2.0_f32, ECHO_PRIMARY),
+                                        Stroke::new(2.0_f32, crate::ui::theme::palette().primary),
                                     );
                                 }
 
@@ -530,7 +530,7 @@ fn render_heavy_rotation_column(
                                     Align2::CENTER_TOP,
                                     truncate(&artist.artist, 14),
                                     FontId::proportional(12.5),
-                                    if hovered { ECHO_PRIMARY } else { Color32::WHITE },
+                                    if hovered { crate::ui::theme::palette().primary } else { Color32::WHITE },
                                 );
                             }
                         });
@@ -571,7 +571,7 @@ fn render_heavy_rotation_column(
                                     ui.painter().rect_filled(
                                         art_rect,
                                         CornerRadius::same(8),
-                                        Color32::from_rgb(26, 26, 32),
+                                        crate::ui::theme::palette().surface_elevated,
                                     );
                                 }
 
@@ -579,7 +579,7 @@ fn render_heavy_rotation_column(
                                     ui.painter().rect_stroke(
                                         art_rect,
                                         CornerRadius::same(8),
-                                        Stroke::new(1.5_f32, ECHO_PRIMARY),
+                                        Stroke::new(1.5_f32, crate::ui::theme::palette().primary),
                                         egui::StrokeKind::Inside,
                                     );
                                 }
@@ -590,7 +590,7 @@ fn render_heavy_rotation_column(
                                     Align2::LEFT_TOP,
                                     truncate(&album.album_title, 16),
                                     FontId::proportional(12.5),
-                                    if hovered { ECHO_PRIMARY } else { Color32::WHITE },
+                                    if hovered { crate::ui::theme::palette().primary } else { Color32::WHITE },
                                 );
 
                                 if !album.artist.is_empty() {
@@ -599,7 +599,7 @@ fn render_heavy_rotation_column(
                                         Align2::LEFT_TOP,
                                         truncate(&album.artist, 18),
                                         FontId::proportional(11.5),
-                                        ECHO_TEXT_2,
+                                        crate::ui::theme::palette().text_2,
                                     );
                                 }
                             }
@@ -637,7 +637,7 @@ fn render_forgotten_favorites_column(
                 Align2::CENTER_CENTER,
                 icons.clock_counter_clockwise,
                 FontId::proportional(18.0),
-                ECHO_PRIMARY,
+                crate::ui::theme::palette().primary,
             );
             ui.label(
                 RichText::new("Forgotten Favorites")
@@ -694,7 +694,7 @@ fn render_forgotten_favorites_column(
                             ui.painter().rect_filled(
                                 art_rect,
                                 CornerRadius::same(8),
-                                Color32::from_rgb(26, 26, 32),
+                                crate::ui::theme::palette().surface_elevated,
                             );
                         }
 
@@ -705,7 +705,7 @@ fn render_forgotten_favorites_column(
                                 Color32::from_rgba_unmultiplied(0, 0, 0, 100),
                             );
                             let play_c = art_rect.center();
-                            ui.painter().circle_filled(play_c, 20.0, ECHO_PRIMARY);
+                            ui.painter().circle_filled(play_c, 20.0, crate::ui::theme::palette().primary);
                             ui.painter().text(
                                 play_c,
                                 Align2::CENTER_CENTER,
@@ -721,7 +721,7 @@ fn render_forgotten_favorites_column(
                             Align2::LEFT_TOP,
                             truncate(&track.title, 16),
                             FontId::proportional(12.5),
-                            if hovered { ECHO_PRIMARY } else { Color32::WHITE },
+                            if hovered { crate::ui::theme::palette().primary } else { Color32::WHITE },
                         );
 
                         ui.painter().text(
@@ -729,7 +729,7 @@ fn render_forgotten_favorites_column(
                             Align2::LEFT_TOP,
                             truncate(&track.artist, 18),
                             FontId::proportional(11.5),
-                            ECHO_TEXT_2,
+                            crate::ui::theme::palette().text_2,
                         );
 
                         if resp.clicked() {
@@ -755,7 +755,7 @@ fn render_rot_tab(
     let galley = ui.painter().layout_no_wrap(
         label.to_string(),
         FontId::proportional(11.5),
-        if is_active { Color32::WHITE } else { ECHO_TEXT_2 },
+        if is_active { Color32::WHITE } else { crate::ui::theme::palette().text_2 },
     );
 
     let btn_size = vec2(14.0 + 6.0 + galley.size().x + padding.x * 2.0, 26.0);
@@ -763,7 +763,7 @@ fn render_rot_tab(
     let hovered = resp.hovered();
 
     let bg = if is_active {
-        Color32::from_rgba_unmultiplied(181, 142, 98, 40)
+        Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary_dark.r(), crate::ui::theme::palette().primary_dark.g(), crate::ui::theme::palette().primary_dark.b(), 40)
     } else if hovered {
         Color32::from_rgba_unmultiplied(255, 255, 255, 20)
     } else {
@@ -787,11 +787,11 @@ fn render_rot_tab(
         Align2::CENTER_CENTER,
         icon,
         FontId::proportional(12.0),
-        if is_active { ECHO_PRIMARY } else { ECHO_TEXT_2 },
+        if is_active { crate::ui::theme::palette().primary } else { crate::ui::theme::palette().text_2 },
     );
 
     let text_pos = pos2(rect.min.x + padding.x + 16.0, rect.center().y - galley.size().y / 2.0);
-    ui.painter().galley(text_pos, galley, if is_active { Color32::WHITE } else { ECHO_TEXT_2 });
+    ui.painter().galley(text_pos, galley, if is_active { Color32::WHITE } else { crate::ui::theme::palette().text_2 });
 
     resp
 }
@@ -812,7 +812,7 @@ fn render_shelf_chevron(ui: &mut Ui, icon: &str, enabled: bool) -> Response {
     ui.painter().rect_filled(rect, CornerRadius::same(13), bg);
 
     let tint = if enabled {
-        if hovered { Color32::WHITE } else { ECHO_TEXT_2 }
+        if hovered { Color32::WHITE } else { crate::ui::theme::palette().text_2 }
     } else {
         Color32::from_rgba_unmultiplied(255, 255, 255, 40)
     };

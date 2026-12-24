@@ -4,10 +4,7 @@ use egui::{
 
 use lyria_core::queue::{QueueTrack, TrackSourceInfo};
 use lyria_core::{AppState, ProviderInfo};
-use crate::ui::theme::{
-    ACCENT_AMBER, ACCENT_AMBER_GLOW, BORDER_SUBTLE, ECHO_BORDER_MEDIUM, ECHO_OVERLAY, ECHO_TEXT_3,
-    STATUS_ERROR, SURFACE_ELEVATED, TEXT_MUTED, TEXT_PRIMARY,
-};
+
 use crate::ui::components::{paint_spinner, primary_button, EmptyState};
 use super::icons::ExtensionsIcons;
 use super::state::ExtensionsViewState;
@@ -33,7 +30,7 @@ pub fn render_sandbox_tab(
                         Align2::CENTER_CENTER,
                         icons.magnifying_glass,
                         FontId::proportional(search_icon_size),
-                        TEXT_MUTED,
+                        crate::ui::theme::palette().text_2,
                     );
                 }
                 ui.add_space(4.0);
@@ -67,8 +64,8 @@ pub fn render_sandbox_tab(
 
         // ── Results Container ──
         let container_frame = egui::Frame::NONE
-            .fill(SURFACE_ELEVATED)
-            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+            .fill(crate::ui::theme::palette().surface_elevated)
+            .stroke(Stroke::new(1.0_f32, crate::ui::theme::palette().border_subtle))
             .corner_radius(CornerRadius::same(8))
             .inner_margin(12);
 
@@ -81,8 +78,8 @@ pub fn render_sandbox_tab(
             // Error Banner
             if let Some(ref err) = ext_state.search_error {
                 let err_frame = egui::Frame::NONE
-                    .fill(Color32::from_rgba_unmultiplied(STATUS_ERROR.r(), STATUS_ERROR.g(), STATUS_ERROR.b(), 25))
-                    .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(STATUS_ERROR.r(), STATUS_ERROR.g(), STATUS_ERROR.b(), 80)))
+                    .fill(Color32::from_rgba_unmultiplied(crate::ui::theme::palette().error.r(), crate::ui::theme::palette().error.g(), crate::ui::theme::palette().error.b(), 25))
+                    .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(crate::ui::theme::palette().error.r(), crate::ui::theme::palette().error.g(), crate::ui::theme::palette().error.b(), 80)))
                     .corner_radius(CornerRadius::same(6))
                     .inner_margin(12);
 
@@ -91,7 +88,7 @@ pub fn render_sandbox_tab(
                         egui::RichText::new(err)
                             .size(12.5)
                             .monospace()
-                            .color(STATUS_ERROR),
+                            .color(crate::ui::theme::palette().error),
                     );
                 });
                 ui.add_space(10.0);
@@ -124,7 +121,7 @@ pub fn render_sandbox_tab(
                             if ui.is_rect_visible(row_rect) {
                                 let is_hovered = row_resp.hovered();
                                 let bg_color = if is_hovered {
-                                    ECHO_BORDER_MEDIUM
+                                    crate::ui::theme::palette().border_medium
                                 } else {
                                     Color32::TRANSPARENT
                                 };
@@ -162,14 +159,14 @@ pub fn render_sandbox_tab(
                                     painter.rect_filled(
                                         cover_rect,
                                         CornerRadius::same(4),
-                                        ECHO_OVERLAY,
+                                        crate::ui::theme::palette().overlay,
                                     );
                                 }
 
                                 // Track Info (Title, Artist + Album, ID)
                                 let text_x = row_rect.min.x + 60.0;
                                 let title_font = FontId::proportional(14.0);
-                                let title_galley = painter.layout_no_wrap(track.title.clone(), title_font, TEXT_PRIMARY);
+                                let title_galley = painter.layout_no_wrap(track.title.clone(), title_font, crate::ui::theme::palette().text_1);
                                 painter.galley(Pos2::new(text_x, row_rect.center().y - 18.0), title_galley, Color32::TRANSPARENT);
 
                                 let artist_album = if let Some(ref alb) = track.album {
@@ -178,24 +175,24 @@ pub fn render_sandbox_tab(
                                     track.artist.clone()
                                 };
                                 let sub_font = FontId::proportional(12.5);
-                                let sub_galley = painter.layout_no_wrap(artist_album, sub_font, TEXT_MUTED);
+                                let sub_galley = painter.layout_no_wrap(artist_album, sub_font, crate::ui::theme::palette().text_2);
                                 painter.galley(Pos2::new(text_x, row_rect.center().y + 1.0), sub_galley, Color32::TRANSPARENT);
 
                                 let id_font = FontId::monospace(10.5);
                                 let id_text = format!("ID: {}", track.id);
-                                let id_galley = painter.layout_no_wrap(id_text, id_font, ECHO_TEXT_3);
+                                let id_galley = painter.layout_no_wrap(id_text, id_font, crate::ui::theme::palette().text_3);
                                 painter.galley(Pos2::new(text_x, row_rect.center().y + 16.0), id_galley, Color32::TRANSPARENT);
 
                                 // Render Play Button
                                 if is_loading_track {
                                     let time = ui.input(|i| i.time);
                                     ui.ctx().request_repaint();
-                                    paint_spinner(painter, play_rect.center(), 20.0, ACCENT_AMBER, time);
+                                    paint_spinner(painter, play_rect.center(), 20.0, crate::ui::theme::palette().primary, time);
                                 } else {
                                     let play_color = if play_resp.hovered() {
-                                        ACCENT_AMBER_GLOW
+                                        crate::ui::theme::palette().primary_glow
                                     } else {
-                                        ACCENT_AMBER
+                                        crate::ui::theme::palette().primary
                                     };
                                     painter.text(
                                         play_rect.center(),

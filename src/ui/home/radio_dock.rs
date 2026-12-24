@@ -8,7 +8,7 @@ use lyria_core::providers::recommendations::RadioMixCard;
 use crate::ui::explore::category_grid::parse_hex_color;
 use crate::ui::home::icons::HomeIcons;
 use crate::ui::home::state::HomeViewState;
-use crate::ui::theme::{ECHO_PRIMARY, ECHO_TEXT_2};
+
 
 pub fn render_radio_dock(
     ui: &mut Ui,
@@ -40,13 +40,13 @@ pub fn render_radio_dock(
                 Align2::CENTER_CENTER,
                 icons.broadcast,
                 FontId::proportional(icon_size),
-                ECHO_PRIMARY,
+                crate::ui::theme::palette().primary,
             );
             ui.label(
                 RichText::new("Radios")
                     .size(20.0)
                     .strong()
-                    .color(Color32::WHITE),
+                    .color(crate::ui::theme::palette().text_1),
             );
 
             let total_width =
@@ -136,7 +136,7 @@ pub fn render_radio_dock(
                             Align2::CENTER_CENTER,
                             icons.waves,
                             FontId::proportional(12.0),
-                            ECHO_PRIMARY,
+                            crate::ui::theme::palette().primary,
                         );
 
                         ui.painter().text(
@@ -144,7 +144,7 @@ pub fn render_radio_dock(
                             Align2::LEFT_CENTER,
                             "RADIO",
                             FontId::proportional(10.0),
-                            Color32::from_rgb(245, 203, 153),
+                            crate::ui::theme::palette().primary_glow,
                         );
 
                         // Middle: Title and Subtitle
@@ -266,7 +266,7 @@ fn render_chevron_button(
         if hovered {
             Color32::WHITE
         } else {
-            ECHO_TEXT_2
+            crate::ui::theme::palette().text_2
         }
     } else {
         Color32::from_rgba_unmultiplied(255, 255, 255, 40)

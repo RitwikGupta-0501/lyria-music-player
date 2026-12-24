@@ -1,6 +1,6 @@
 use egui::{pos2, vec2, Align, Color32, Layout, Rect, Response, Sense, Stroke, Ui, ViewportCommand};
 use super::sidebar::ActiveTab;
-use super::theme::{SURFACE_ACTIVE, TEXT_MUTED, TEXT_PRIMARY};
+
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowControlAction {
@@ -75,14 +75,14 @@ fn window_control_btn(
                 if is_hovered {
                     (Color32::from_rgb(220, 50, 50), Color32::WHITE)
                 } else {
-                    (Color32::TRANSPARENT, TEXT_MUTED)
+                    (Color32::TRANSPARENT, crate::ui::theme::palette().text_2)
                 }
             }
             WindowControlAction::Minimize | WindowControlAction::Maximize => {
                 if is_hovered {
-                    (SURFACE_ACTIVE, TEXT_PRIMARY)
+                    (crate::ui::theme::palette().surface_active, crate::ui::theme::palette().text_1)
                 } else {
-                    (Color32::TRANSPARENT, TEXT_MUTED)
+                    (Color32::TRANSPARENT, crate::ui::theme::palette().text_2)
                 }
             }
         };
@@ -125,7 +125,7 @@ fn window_control_btn(
                         vec2(size, size),
                     );
                     // Clear background behind front rectangle
-                    let fill = if is_hovered { SURFACE_ACTIVE } else { Color32::from_rgb(14, 14, 17) };
+                    let fill = if is_hovered { crate::ui::theme::palette().surface_active } else { crate::ui::theme::palette().bg_app };
                     ui.painter().rect_filled(front_rect, 0.0, fill);
                     ui.painter().rect_stroke(front_rect, 0.0, stroke, egui::StrokeKind::Inside);
                 } else {
