@@ -327,6 +327,14 @@ impl eframe::App for LyriaApp {
             ctx.request_repaint();
         }
 
+        if self.settings_state.loaded {
+            let pagination_mode = self.settings_state.get_setting(
+                lyria_core::SETTING_SEARCH_PAGINATION_MODE,
+                lyria_core::DEFAULT_SEARCH_PAGINATION_MODE,
+            );
+            self.explore_state.search_pagination_infinite = pagination_mode == "infinite";
+        }
+
         if self.settings_state.loaded
             && !self.explore_state.is_initialized
             && !self.explore_state.is_loading

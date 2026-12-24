@@ -189,6 +189,50 @@ pub fn render_search_results_feed(
         }
         ui.add_space(24.0);
     }
+
+    // G. Pagination Footer (category tabs only, when provider supplies a continuation token)
+    if filter != SearchFilter::All {
+        let p = crate::ui::theme::palette();
+        if explore_state.loading_search_category == Some(filter) {
+            ui.vertical_centered(|ui| {
+                ui.horizontal(|ui| {
+                    crate::ui::components::render_spinner(ui, 14.0, p.primary);
+                    ui.label(
+                        egui::RichText::new("Loading more...")
+                            .size(12.5)
+                            .color(p.text_2),
+                    );
+                });
+            });
+        } else if explore_state.category_continuation_tokens.contains_key(&filter) {
+            if explore_state.search_pagination_infinite {
+                let (sentinel, _) = ui.allocate_exact_size(vec2(width, 4.0), Sense::hover());
+                if ui.is_rect_visible(sentinel) {
+                    explore_state.requested_search_category = Some(filter);
+                }
+            } else {
+                ui.vertical_centered(|ui| {
+                    let resp = ui.add(
+                        egui::Button::new(
+                            egui::RichText::new("Load more")
+                                .size(13.0)
+                                .color(p.text_1),
+                        )
+                        .fill(p.surface_elevated)
+                        .stroke(Stroke::new(1.0_f32, p.border_subtle))
+                        .corner_radius(egui::CornerRadius::same(16))
+                        .min_size(vec2(128.0, 34.0)),
+                    );
+                    if resp.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if resp.clicked() {
+                        explore_state.requested_search_category = Some(filter);
+                    }
+                });
+            }
+        }
+    }
 }
 
 // ── Search Controls (Filter Chips + Sources Dropdown) ──

@@ -667,6 +667,29 @@ impl SettingsViewState {
             self.set_bool_setting(state, "explore_eager_load", explore_eager);
         }
 
+        // Search Pagination Mode (Explicit "Load more" vs Infinite Scroll)
+        let current_pagination = self.get_setting(
+            lyria_core::SETTING_SEARCH_PAGINATION_MODE,
+            lyria_core::DEFAULT_SEARCH_PAGINATION_MODE,
+        );
+        let mut selected_pagination = current_pagination.clone();
+        let pagination_options = [
+            ("explicit".to_string(), "Explicit (Load more)"),
+            ("infinite".to_string(), "Infinite scroll"),
+        ];
+        if setting_row(
+            ui,
+            "Search Pagination",
+            "Choose whether category tabs load additional pages when you click Load more or automatically as you scroll.",
+            |ui| custom_select(ui, "search_pagination_select", &mut selected_pagination, &pagination_options, 195.0),
+        ).changed() {
+            self.set_setting(
+                state,
+                lyria_core::SETTING_SEARCH_PAGINATION_MODE,
+                &selected_pagination,
+            );
+        }
+
         // Default Streaming / Fallback Provider
         let current_provider = self.get_setting("default_remote_provider", "local");
         let mut selected_provider = current_provider.clone();

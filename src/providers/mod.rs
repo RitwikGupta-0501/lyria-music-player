@@ -186,6 +186,8 @@ pub struct CategorizedSearchResult {
 pub struct SearchQueryInput {
     pub query: String,
     pub filter: Option<String>, // "all", "songs", "albums", "artists", "playlists"
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continuation_token: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -635,6 +637,7 @@ impl ProviderManager {
             if let Ok(categorized) = self.search_categorized(&provider_id, &SearchQueryInput {
                 query: query.clone(),
                 filter: None,
+                continuation_token: None,
             }).await {
                 for section in categorized.sections {
                     for item in section.items {

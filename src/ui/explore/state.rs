@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 use egui::Context;
 use lyria_core::providers::{
@@ -180,8 +180,11 @@ pub struct CategoryHubPayload {
 }
 
 type SearchFetchReceiver = oneshot::Receiver<(u64, Result<SearchResultsFeedData, String>)>;
-type SearchCategoryFetchReceiver =
-    oneshot::Receiver<(u64, SearchFilter, Result<SearchResultsFeedData, String>)>;
+type SearchCategoryFetchReceiver = oneshot::Receiver<(
+    u64,
+    SearchFilter,
+    Result<(SearchResultsFeedData, Option<String>), String>,
+)>;
 type ChartFetchReceiver = oneshot::Receiver<(ChartTab, u64, Result<Vec<TrackResult>, String>)>;
 type CategoryFetchReceiver = oneshot::Receiver<(u64, Result<CategoryHubPayload, String>)>;
 type FeedFetchReceiver = oneshot::Receiver<(u64, Result<ExploreFeedPayload, String>)>;
@@ -275,6 +278,9 @@ pub struct ExploreState {
     pub pending_search_category_rx: Option<SearchCategoryFetchReceiver>,
     pub loaded_search_categories: HashSet<SearchFilter>,
     pub loading_search_category: Option<SearchFilter>,
+    pub category_continuation_tokens: HashMap<SearchFilter, String>,
+    pub requested_search_category: Option<SearchFilter>,
+    pub search_pagination_infinite: bool,
     pub search_generation: u64,
 
     // Spotlight Carousel
@@ -344,6 +350,9 @@ impl Default for ExploreState {
             pending_search_category_rx: None,
             loaded_search_categories: HashSet::new(),
             loading_search_category: None,
+            category_continuation_tokens: HashMap::new(),
+            requested_search_category: None,
+            search_pagination_infinite: false,
             search_generation: 0,
 
             spotlights: Vec::new(),
@@ -689,6 +698,8 @@ impl ExploreState {
                         self.is_searching = false;
                         self.loaded_search_categories.clear();
                         self.loading_search_category = None;
+                        self.category_continuation_tokens.clear();
+                        self.requested_search_category = None;
                         self.pending_search_category_rx = None;
                         match result {
                             Ok(data) => {
@@ -720,10 +731,17 @@ impl ExploreState {
                     if gen == self.search_generation {
                         self.loading_search_category = None;
                         self.loaded_search_categories.insert(filter);
-                        if let (Ok(incoming), Some(existing)) =
+                        if let (Ok((incoming, next_token)), Some(existing)) =
                             (result, self.search_results.as_mut())
                         {
                             merge_search_category_results(existing, filter, incoming);
+                            apply_category_continuation_token(
+                                &mut self.category_continuation_tokens,
+                                filter,
+                                next_token,
+                            );
+                        } else {
+                            self.category_continuation_tokens.remove(&filter);
                         }
                         ctx.request_repaint();
                     }
@@ -736,6 +754,30 @@ impl ExploreState {
                     ctx.request_repaint();
                 }
             }
+        }
+    }
+}
+
+/// Updates the continuation token map for `filter`, removing the token when empty
+/// or identical to the previous token to prevent infinite pagination loops.
+pub fn apply_category_continuation_token(
+    tokens: &mut HashMap<SearchFilter, String>,
+    filter: SearchFilter,
+    next_token: Option<String>,
+) {
+    let trimmed = next_token
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty());
+    match trimmed {
+        Some(tok) => {
+            if tokens.get(&filter).map(String::as_str) == Some(tok.as_str()) {
+                tokens.remove(&filter);
+            } else {
+                tokens.insert(filter, tok);
+            }
+        }
+        None => {
+            tokens.remove(&filter);
         }
     }
 }
@@ -1330,5 +1372,41 @@ mod tests {
         assert_eq!(existing.songs.len(), 2);
         assert_eq!(existing.songs[0].id, "s1");
         assert_eq!(existing.songs[1].id, "s2");
+    }
+
+    #[test]
+    fn test_search_query_input_serde_backwards_compat() {
+        let old_json = r#"{"query":"radio bershy","filter":"songs"}"#;
+        let parsed: lyria_core::providers::SearchQueryInput =
+            serde_json::from_str(old_json).unwrap();
+        assert_eq!(parsed.continuation_token, None);
+
+        let with_token = lyria_core::providers::SearchQueryInput {
+            query: "radio bershy".to_string(),
+            filter: Some("songs".to_string()),
+            continuation_token: Some("page2".to_string()),
+        };
+        let encoded = serde_json::to_string(&with_token).unwrap();
+        assert!(encoded.contains("continuation_token"));
+        let decoded: lyria_core::providers::SearchQueryInput =
+            serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, with_token);
+    }
+
+    #[test]
+    fn test_continuation_token_loop_guard() {
+        let mut tokens = HashMap::new();
+        apply_category_continuation_token(&mut tokens, SearchFilter::Songs, Some("tok1".to_string()));
+        assert_eq!(tokens.get(&SearchFilter::Songs).map(String::as_str), Some("tok1"));
+
+        // Repeating the exact same token clears it to prevent infinite loops
+        apply_category_continuation_token(&mut tokens, SearchFilter::Songs, Some("tok1".to_string()));
+        assert!(!tokens.contains_key(&SearchFilter::Songs));
+
+        // New token is accepted; empty/None clears
+        apply_category_continuation_token(&mut tokens, SearchFilter::Songs, Some("tok2".to_string()));
+        assert_eq!(tokens.get(&SearchFilter::Songs).map(String::as_str), Some("tok2"));
+        apply_category_continuation_token(&mut tokens, SearchFilter::Songs, Some("   ".to_string()));
+        assert!(!tokens.contains_key(&SearchFilter::Songs));
     }
 }

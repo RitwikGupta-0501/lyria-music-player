@@ -34,10 +34,12 @@ pub const SETTING_CACHE_DIR: &str = "cache_dir";
 pub const SETTING_MUSIC_FOLDER: &str = "music_folder";
 pub const SETTING_DOWNLOAD_FOLDER: &str = "download_folder";
 pub const SETTING_DEFAULT_START_TAB: &str = "default_start_tab";
+pub const SETTING_SEARCH_PAGINATION_MODE: &str = "search_pagination_mode";
 
 pub const DEFAULT_APP_THEME: &str = "obsidian_brass";
 pub const DEFAULT_LAUNCH_ANIMATION: &str = "pulse";
 pub const DEFAULT_START_TAB: &str = "library";
+pub const DEFAULT_SEARCH_PAGINATION_MODE: &str = "explicit";
 
 static ACTIVE_CACHE_DIR: std::sync::RwLock<Option<std::path::PathBuf>> =
     std::sync::RwLock::new(None);

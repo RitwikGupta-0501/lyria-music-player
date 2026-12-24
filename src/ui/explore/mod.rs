@@ -187,6 +187,8 @@ fn handle_search_dispatch(state: &AppState, explore_state: &mut ExploreState) {
                 explore_state.search_error = None;
                 explore_state.loaded_search_categories.clear();
                 explore_state.loading_search_category = None;
+                explore_state.category_continuation_tokens.clear();
+                explore_state.requested_search_category = None;
                 explore_state.pending_search_category_rx = None;
 
                 if query.is_empty() {
@@ -240,7 +242,7 @@ fn handle_search_dispatch(state: &AppState, explore_state: &mut ExploreState) {
 
                         // 2. Local SQLite Library Search
                         if active_sources.contains("local") {
-                            match lyria_core::search_library(&state_clone, query_clone, 15).await {
+                            match lyria_core::search_library(&state_clone, query_clone, 100).await {
                                 Ok(locals) => feed.local_tracks = locals,
                                 Err(err) => errors.push(err),
                             }
@@ -263,6 +265,7 @@ fn handle_search_dispatch(state: &AppState, explore_state: &mut ExploreState) {
 fn handle_search_category_dispatch(state: &AppState, explore_state: &mut ExploreState) {
     let filter = explore_state.active_search_filter;
     let Some(filter_key) = filter.provider_filter_key() else {
+        explore_state.requested_search_category = None;
         return;
     };
     let query = explore_state.last_searched_query.trim().to_string();
@@ -270,10 +273,19 @@ fn handle_search_category_dispatch(state: &AppState, explore_state: &mut Explore
         || explore_state.is_searching
         || explore_state.search_results.is_none()
         || explore_state.loading_search_category.is_some()
-        || explore_state.loaded_search_categories.contains(&filter)
     {
         return;
     }
+
+    let is_initial_fetch = !explore_state.loaded_search_categories.contains(&filter);
+    let is_paginated_fetch = explore_state.requested_search_category == Some(filter)
+        && explore_state.category_continuation_tokens.contains_key(&filter);
+
+    if !is_initial_fetch && !is_paginated_fetch {
+        return;
+    }
+    explore_state.requested_search_category = None;
+
     if !explore_state.active_sources.iter().any(|s| s != "local") {
         explore_state.loaded_search_categories.insert(filter);
         return;
@@ -294,6 +306,15 @@ fn handle_search_category_dispatch(state: &AppState, explore_state: &mut Explore
         return;
     };
 
+    let continuation_token = if is_paginated_fetch {
+        explore_state
+            .category_continuation_tokens
+            .get(&filter)
+            .cloned()
+    } else {
+        None
+    };
+
     let gen = explore_state.search_generation;
     let (tx, rx) = oneshot::channel();
     explore_state.pending_search_category_rx = Some(rx);
@@ -301,17 +322,19 @@ fn handle_search_category_dispatch(state: &AppState, explore_state: &mut Explore
 
     let state_clone = state.clone();
     state.tokio_handle.spawn(async move {
-        let res = lyria_core::search_provider_categorized(
+        let res = lyria_core::search_provider_categorized_page(
             &state_clone,
             p_id.clone(),
             query,
             Some(filter_key.to_string()),
+            continuation_token,
         )
         .await
         .map(|categorized| {
+            let next_token = categorized.continuation_token.clone();
             let mut feed = SearchResultsFeedData::default();
             populate_feed_from_categorized(&mut feed, categorized, &p_id);
-            feed
+            (feed, next_token)
         });
         let _ = tx.send((gen, filter, res));
         state_clone.wake_ui();
