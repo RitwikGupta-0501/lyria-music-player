@@ -106,31 +106,94 @@ pub fn render_search_results_feed(
 
     // B. Songs Section (full width below Top Results)
     if (filter == SearchFilter::All || filter == SearchFilter::Songs) && !results.songs.is_empty() {
-        render_search_songs_section(ui, state, &results.songs, icons, image_cache, width, 10);
+        let max_songs = if filter == SearchFilter::All { 5 } else { usize::MAX };
+        let show_see_all = filter == SearchFilter::All && results.songs.len() > max_songs;
+        if render_search_songs_section(
+            ui,
+            state,
+            &results.songs,
+            icons,
+            image_cache,
+            width,
+            max_songs,
+            show_see_all,
+        ) {
+            explore_state.active_search_filter = SearchFilter::Songs;
+        }
         ui.add_space(24.0);
     }
 
     // C. Local Library Matches
     if (filter == SearchFilter::All || filter == SearchFilter::Songs) && !results.local_tracks.is_empty() {
-        render_search_local_tracks_section(ui, state, &results.local_tracks, icons, width);
+        let max_local = if filter == SearchFilter::All { 4 } else { usize::MAX };
+        let show_see_all = filter == SearchFilter::All && results.local_tracks.len() > max_local;
+        if render_search_local_tracks_section(
+            ui,
+            state,
+            &results.local_tracks,
+            icons,
+            width,
+            max_local,
+            show_see_all,
+        ) {
+            explore_state.active_search_filter = SearchFilter::Songs;
+        }
         ui.add_space(24.0);
     }
 
     // D. Albums Section
     if (filter == SearchFilter::All || filter == SearchFilter::Albums) && !results.albums.is_empty() {
-        render_search_albums_section(ui, state, &results.albums, icons, image_cache, width);
+        let max_albums = if filter == SearchFilter::All { 6 } else { usize::MAX };
+        let show_see_all = filter == SearchFilter::All && results.albums.len() > max_albums;
+        if render_search_albums_section(
+            ui,
+            state,
+            &results.albums,
+            icons,
+            image_cache,
+            width,
+            max_albums,
+            show_see_all,
+        ) {
+            explore_state.active_search_filter = SearchFilter::Albums;
+        }
         ui.add_space(24.0);
     }
 
     // E. Artists Section
     if (filter == SearchFilter::All || filter == SearchFilter::Artists) && !results.artists.is_empty() {
-        render_search_artists_section(ui, &results.artists, icons, image_cache, width);
+        let max_artists = if filter == SearchFilter::All { 6 } else { usize::MAX };
+        let show_see_all = filter == SearchFilter::All && results.artists.len() > max_artists;
+        if render_search_artists_section(
+            ui,
+            &results.artists,
+            icons,
+            image_cache,
+            width,
+            max_artists,
+            show_see_all,
+        ) {
+            explore_state.active_search_filter = SearchFilter::Artists;
+        }
         ui.add_space(24.0);
     }
 
     // F. Playlists Section
     if (filter == SearchFilter::All || filter == SearchFilter::Playlists) && !results.playlists.is_empty() {
-        render_search_playlists_section(ui, state, &results.playlists, icons, image_cache, width);
+        let max_playlists = if filter == SearchFilter::All { 6 } else { usize::MAX };
+        let show_see_all = filter == SearchFilter::All && results.playlists.len() > max_playlists;
+        if render_search_playlists_section(
+            ui,
+            state,
+            &results.playlists,
+            icons,
+            image_cache,
+            width,
+            max_playlists,
+            show_see_all,
+        ) {
+            explore_state.active_search_filter = SearchFilter::Playlists;
+        }
         ui.add_space(24.0);
     }
 }
@@ -645,6 +708,46 @@ fn render_top_album_card(
 
 // ── Search Sections ──
 
+fn render_see_all_button(
+    ui: &mut Ui,
+    header_rect: Rect,
+    id: &str,
+    total_count: usize,
+    icons: &ExploreIcons,
+) -> bool {
+    let p = crate::ui::theme::palette();
+    let label = format!("See all ({total_count})");
+    let font = FontId::proportional(12.5);
+    let text_w = ui.painter().layout_no_wrap(label.clone(), font.clone(), p.text_2).size().x;
+    let btn_w = text_w + 32.0;
+    let btn_h = 28.0_f32;
+    let btn_rect = Rect::from_min_size(
+        pos2(header_rect.right() - btn_w, header_rect.center().y - btn_h * 0.5),
+        vec2(btn_w, btn_h),
+    );
+    let resp = ui.interact(btn_rect, ui.scope_id().with(id), Sense::click());
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        ui.painter().rect_filled(btn_rect, 14.0, p.surface_hover);
+    }
+    let fg = if resp.hovered() { p.primary } else { p.text_2 };
+    ui.painter().text(
+        pos2(btn_rect.left() + 12.0, btn_rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        font,
+        fg,
+    );
+    paint_icon(
+        ui.painter(),
+        icons.caret_right,
+        Rect::from_center_size(pos2(btn_rect.right() - 12.0, btn_rect.center().y), vec2(11.0, 11.0)),
+        fg,
+    );
+    resp.clicked()
+}
+
+#[allow(clippy::too_many_arguments)]
 fn render_search_songs_section(
     ui: &mut Ui,
     state: &AppState,
@@ -653,7 +756,8 @@ fn render_search_songs_section(
     image_cache: &mut RemoteImageCache,
     width: f32,
     max_items: usize,
-) {
+    show_see_all: bool,
+) -> bool {
     let header_h = 32.0_f32;
     let (header_rect, _) = ui.allocate_exact_size(vec2(width, header_h), Sense::hover());
 
@@ -671,12 +775,20 @@ fn render_search_songs_section(
         crate::ui::theme::palette().text_1,
     );
 
+    let see_all_clicked = if show_see_all {
+        render_see_all_button(ui, header_rect, "see_all_songs", songs.len(), icons)
+    } else {
+        false
+    };
+
     ui.add_space(8.0);
 
     for track in songs.iter().take(max_items) {
         render_search_song_row(ui, state, track, icons, image_cache);
         ui.add_space(4.0);
     }
+
+    see_all_clicked
 }
 
 fn render_search_song_row(
@@ -764,7 +876,9 @@ fn render_search_local_tracks_section(
     local_tracks: &[lyria_core::LocalTrack],
     icons: &ExploreIcons,
     width: f32,
-) {
+    max_items: usize,
+    show_see_all: bool,
+) -> bool {
     let header_h = 32.0_f32;
     let (header_rect, _) = ui.allocate_exact_size(vec2(width, header_h), Sense::hover());
 
@@ -782,15 +896,21 @@ fn render_search_local_tracks_section(
         crate::ui::theme::palette().text_1,
     );
 
+    let see_all_clicked = if show_see_all {
+        render_see_all_button(ui, header_rect, "see_all_local", local_tracks.len(), icons)
+    } else {
+        false
+    };
+
     ui.add_space(8.0);
 
-    for track in local_tracks.iter().take(6) {
+    for track in local_tracks.iter().take(max_items) {
         let row_h = 44.0_f32;
         let row_w = ui.available_width();
         let (rect, resp) = ui.allocate_exact_size(vec2(row_w, row_h), Sense::click());
 
         if resp.hovered() {
-            ui.painter().rect_filled(rect, 8.0, Color32::from_rgba_unmultiplied(255, 255, 255, 14));
+            ui.painter().rect_filled(rect, 8.0, crate::ui::theme::palette().surface_hover);
         }
 
         let art_size = 36.0_f32;
@@ -831,6 +951,8 @@ fn render_search_local_tracks_section(
 
         ui.add_space(4.0);
     }
+
+    see_all_clicked
 }
 
 fn responsive_card_grid(width: f32, target_w: f32, gap: f32) -> (usize, f32) {
@@ -876,6 +998,7 @@ fn truncate_search_card_text(s: &str, max_chars: usize) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_search_albums_section(
     ui: &mut Ui,
     state: &AppState,
@@ -883,7 +1006,9 @@ fn render_search_albums_section(
     icons: &ExploreIcons,
     image_cache: &mut RemoteImageCache,
     width: f32,
-) {
+    max_items: usize,
+    show_see_all: bool,
+) -> bool {
     let p = crate::ui::theme::palette();
     let header_h = 32.0_f32;
     let (header_rect, _) = ui.allocate_exact_size(vec2(width, header_h), Sense::hover());
@@ -902,6 +1027,12 @@ fn render_search_albums_section(
         p.text_1,
     );
 
+    let see_all_clicked = if show_see_all {
+        render_see_all_button(ui, header_rect, "see_all_albums", albums.len(), icons)
+    } else {
+        false
+    };
+
     ui.add_space(10.0);
 
     let gap = 14.0_f32;
@@ -913,7 +1044,7 @@ fn render_search_albums_section(
     egui::Grid::new("search_albums_grid")
         .spacing(vec2(gap, gap))
         .show(ui, |ui| {
-            for (idx, album) in albums.iter().take(12).enumerate() {
+            for (idx, album) in albums.iter().take(max_items).enumerate() {
                 ui.allocate_ui(vec2(col_w, card_h), |ui| {
                     render_search_album_card(ui, state, album, icons, image_cache, col_w, card_h);
                 });
@@ -922,6 +1053,8 @@ fn render_search_albums_section(
                 }
             }
         });
+
+    see_all_clicked
 }
 
 fn render_search_album_card(
@@ -1010,13 +1143,16 @@ fn render_search_album_card(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_search_artists_section(
     ui: &mut Ui,
     artists: &[ArtistItem],
     icons: &ExploreIcons,
     image_cache: &mut RemoteImageCache,
     width: f32,
-) {
+    max_items: usize,
+    show_see_all: bool,
+) -> bool {
     let p = crate::ui::theme::palette();
     let header_h = 32.0_f32;
     let (header_rect, _) = ui.allocate_exact_size(vec2(width, header_h), Sense::hover());
@@ -1035,6 +1171,12 @@ fn render_search_artists_section(
         p.text_1,
     );
 
+    let see_all_clicked = if show_see_all {
+        render_see_all_button(ui, header_rect, "see_all_artists", artists.len(), icons)
+    } else {
+        false
+    };
+
     ui.add_space(10.0);
 
     let gap = 14.0_f32;
@@ -1045,7 +1187,7 @@ fn render_search_artists_section(
     egui::Grid::new("search_artists_grid")
         .spacing(vec2(gap, gap))
         .show(ui, |ui| {
-            for (idx, artist) in artists.iter().take(6).enumerate() {
+            for (idx, artist) in artists.iter().take(max_items).enumerate() {
                 ui.allocate_ui(vec2(col_w, card_h), |ui| {
                     let (card_rect, resp) = ui.allocate_exact_size(vec2(col_w, card_h), Sense::click());
                     let is_hovered = resp.hovered();
@@ -1112,8 +1254,11 @@ fn render_search_artists_section(
                 }
             }
         });
+
+    see_all_clicked
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_search_playlists_section(
     ui: &mut Ui,
     state: &AppState,
@@ -1121,7 +1266,9 @@ fn render_search_playlists_section(
     icons: &ExploreIcons,
     image_cache: &mut RemoteImageCache,
     width: f32,
-) {
+    max_items: usize,
+    show_see_all: bool,
+) -> bool {
     let p = crate::ui::theme::palette();
     let header_h = 32.0_f32;
     let (header_rect, _) = ui.allocate_exact_size(vec2(width, header_h), Sense::hover());
@@ -1140,6 +1287,12 @@ fn render_search_playlists_section(
         p.text_1,
     );
 
+    let see_all_clicked = if show_see_all {
+        render_see_all_button(ui, header_rect, "see_all_playlists", playlists.len(), icons)
+    } else {
+        false
+    };
+
     ui.add_space(10.0);
 
     let gap = 14.0_f32;
@@ -1151,7 +1304,7 @@ fn render_search_playlists_section(
     egui::Grid::new("search_playlists_grid")
         .spacing(vec2(gap, gap))
         .show(ui, |ui| {
-            for (idx, pl) in playlists.iter().take(8).enumerate() {
+            for (idx, pl) in playlists.iter().take(max_items).enumerate() {
                 ui.allocate_ui(vec2(col_w, card_h), |ui| {
                     let (card_rect, resp) = ui.allocate_exact_size(vec2(col_w, card_h), Sense::click());
                     let is_hovered = resp.hovered();
@@ -1252,6 +1405,8 @@ fn render_search_playlists_section(
                 }
             }
         });
+
+    see_all_clicked
 }
 
 fn render_search_loading(ui: &mut Ui, width: f32) {
