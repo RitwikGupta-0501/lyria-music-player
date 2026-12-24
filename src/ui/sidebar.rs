@@ -10,8 +10,6 @@ pub enum ActiveTab {
     Extensions,
     Settings,
     Queue,
-    #[allow(dead_code)]
-    Diagnostics,
 }
 
 impl ActiveTab {
@@ -24,7 +22,6 @@ impl ActiveTab {
             Self::Extensions => "Extensions",
             Self::Settings => "Settings",
             Self::Queue => "Queue",
-            Self::Diagnostics => "Diagnostics",
         }
     }
 }
@@ -469,7 +466,6 @@ mod tests {
         assert_eq!(ActiveTab::Extensions.label(), "Extensions");
         assert_eq!(ActiveTab::Settings.label(), "Settings");
         assert_eq!(ActiveTab::Queue.label(), "Queue");
-        assert_eq!(ActiveTab::Diagnostics.label(), "Diagnostics");
     }
 
     #[test]

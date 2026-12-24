@@ -12,7 +12,6 @@ use lyria_core::AppState;
 
 use crate::ui::components::render_spinner;
 
-use crate::ui::sidebar::ActiveTab;
 use crate::ui::theme::{
     ACCENT_AMBER, ACCENT_AMBER_MUTED, BG_APP, BORDER_SUBTLE, SURFACE_ACTIVE, SURFACE_ELEVATED,
     TEXT_MUTED, TEXT_PRIMARY,
@@ -170,6 +169,10 @@ pub struct SettingsViewState {
     pub copied_logs_instant: Option<Instant>,
     // Cached downloads dir
     pub downloads_dir: Option<PathBuf>,
+    // Cross-shell requests handled by LyriaApp
+    pub preview_launch_animation: Option<crate::ui::launch_animation::LaunchAnimationPreset>,
+    pub reopen_onboarding_requested: bool,
+    pub appearance_preview_started_at: Instant,
 }
 
 impl SettingsViewState {
@@ -196,6 +199,9 @@ impl SettingsViewState {
             toast: None,
             copied_logs_instant: None,
             downloads_dir,
+            preview_launch_animation: None,
+            reopen_onboarding_requested: false,
+            appearance_preview_started_at: Instant::now(),
         }
     }
 
@@ -394,7 +400,7 @@ impl SettingsViewState {
         }
     }
 
-    pub fn render(&mut self, ui: &mut Ui, state: &AppState, app_active_tab: &mut ActiveTab) {
+    pub fn render(&mut self, ui: &mut Ui, state: &AppState, open_diagnostics: &mut bool) {
         self.poll_pending();
 
         let avail_rect = ui.available_rect_before_wrap();
@@ -456,7 +462,7 @@ impl SettingsViewState {
                                         self.render_data_tab(ui, state);
                                     }
                                     SettingsTab::Advanced => {
-                                        self.render_advanced_tab(ui, state, app_active_tab);
+                                        self.render_advanced_tab(ui, state, open_diagnostics);
                                     }
                                 }
                                 ui.add_space(110.0); // bottom clearance for floating capsule player bar
@@ -733,50 +739,205 @@ impl SettingsViewState {
         ui.add_space(20.0);
         section_header(ui, "Design System & Theme");
 
-        // Studio Dark Theme Card
+        // Theme Preset Swatch Grid
         ui.add_space(8.0);
-        egui::Frame::NONE
-            .fill(SURFACE_ELEVATED)
-            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-            .corner_radius(CornerRadius::same(8))
-            .inner_margin(16)
+        let active_theme = crate::ui::theme::ThemeId::from_key(
+            &self.get_setting(lyria_core::SETTING_APP_THEME, lyria_core::DEFAULT_APP_THEME),
+        );
+        let avail_w = ui.available_width();
+        let gap = 12.0_f32;
+        let card_w = ((avail_w - gap) * 0.5).max(200.0);
+
+        egui::Grid::new("appearance_theme_grid")
+            .num_columns(2)
+            .spacing(vec2(gap, gap))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.label(
-                            RichText::new("Studio Dark (Liquid Glass)")
-                                .size(14.0)
-                                .strong()
-                                .color(TEXT_PRIMARY),
-                        );
-                        ui.add_space(4.0);
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new("High-contrast obsidian theme with subtle warm amber accents inspired by analog studio consoles.")
-                                .size(12.0)
-                                .color(TEXT_MUTED),
-                            )
-                            .wrap(),
-                        );
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        // Palette swatches
-                        let swatches = [
-                            ACCENT_AMBER,
-                            Color32::from_rgb(242, 114, 94), // Coral
-                            Color32::from_rgb(36, 36, 44),   // Surface
-                            Color32::from_rgb(14, 14, 17),   // Void
-                        ];
-                        for color in swatches {
-                            let (rect, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
-                            ui.painter().circle_filled(rect.center(), 7.0, color);
-                            ui.add_space(4.0);
-                        }
-                    });
-                });
+                for (idx, theme_id) in crate::ui::theme::ThemeId::ALL.iter().copied().enumerate() {
+                    let p = theme_id.palette();
+                    let is_selected = theme_id == active_theme;
+                    let border_color = if is_selected {
+                        p.primary
+                    } else {
+                        BORDER_SUBTLE
+                    };
+
+                    let frame_resp = egui::Frame::NONE
+                        .fill(p.surface_elevated)
+                        .stroke(Stroke::new(if is_selected { 1.5_f32 } else { 1.0_f32 }, border_color))
+                        .corner_radius(CornerRadius::same(8))
+                        .inner_margin(14)
+                        .show(ui, |ui| {
+                            ui.set_width(card_w - 28.0);
+                            ui.vertical(|ui| {
+                                ui.horizontal(|ui| {
+                                    let theme_title = if theme_id == crate::ui::theme::ThemeId::PaperLight {
+                                        format!("{} (Beta)", theme_id.display_name())
+                                    } else {
+                                        theme_id.display_name().to_string()
+                                    };
+                                    ui.label(
+                                        RichText::new(theme_title)
+                                            .size(14.0)
+                                            .strong()
+                                            .color(p.text_1),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if is_selected {
+                                                ui.label(
+                                                    RichText::new("Active")
+                                                        .size(11.0)
+                                                        .strong()
+                                                        .color(p.primary),
+                                                );
+                                                ui.add_space(6.0);
+                                            }
+                                            for color in [p.primary, p.surface_active, p.bg_app] {
+                                                let (rect, _) = ui.allocate_exact_size(
+                                                    vec2(14.0, 14.0),
+                                                    Sense::hover(),
+                                                );
+                                                ui.painter().circle_filled(rect.center(), 6.0, color);
+                                                ui.painter().circle_stroke(
+                                                    rect.center(),
+                                                    6.0,
+                                                    Stroke::new(0.75, p.border_subtle),
+                                                );
+                                                ui.add_space(2.0);
+                                            }
+                                        },
+                                    );
+                                });
+                                ui.add_space(6.0);
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(theme_id.description())
+                                            .size(11.5)
+                                            .color(p.text_2),
+                                    )
+                                    .wrap(),
+                                );
+                            });
+                        })
+                        .response
+                        .interact(Sense::click());
+
+                    if frame_resp.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if frame_resp.clicked() && !is_selected {
+                        self.set_setting(state, lyria_core::SETTING_APP_THEME, theme_id.key());
+                        crate::ui::theme::apply_theme(ui.ctx(), theme_id);
+                    }
+
+                    if idx % 2 == 1 {
+                        ui.end_row();
+                    }
+                }
             });
 
-        ui.add_space(12.0);
+        ui.add_space(20.0);
+        section_header(ui, "Launch Animation");
+
+        let active_anim = crate::ui::launch_animation::LaunchAnimationPreset::from_key(
+            &self.get_setting(
+                lyria_core::SETTING_LAUNCH_ANIMATION,
+                lyria_core::DEFAULT_LAUNCH_ANIMATION,
+            ),
+        );
+        let t = self.appearance_preview_started_at.elapsed().as_secs_f32();
+        let active_palette = crate::ui::theme::palette();
+        let anim_card_w = ((ui.available_width() - 36.0) * 0.25).max(110.0);
+
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            for preset in crate::ui::launch_animation::LaunchAnimationPreset::ALL {
+                let is_selected = preset == active_anim;
+                let resp = egui::Frame::NONE
+                    .fill(active_palette.surface_elevated)
+                    .stroke(Stroke::new(
+                        if is_selected { 1.5_f32 } else { 1.0_f32 },
+                        if is_selected { active_palette.primary } else { BORDER_SUBTLE },
+                    ))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(10)
+                    .show(ui, |ui| {
+                        ui.set_width(anim_card_w - 20.0);
+                        ui.vertical_centered(|ui| {
+                            let (prev_rect, _) =
+                                ui.allocate_exact_size(vec2(anim_card_w - 24.0, 48.0), Sense::hover());
+                            crate::ui::launch_animation::paint_mini_preview(
+                                ui.painter(),
+                                prev_rect,
+                                preset,
+                                t,
+                                active_palette,
+                            );
+                            ui.add_space(6.0);
+                            ui.label(
+                                RichText::new(preset.display_name())
+                                    .size(12.5)
+                                    .strong()
+                                    .color(if is_selected {
+                                        active_palette.primary
+                                    } else {
+                                        active_palette.text_1
+                                    }),
+                            );
+                        });
+                    })
+                    .response
+                    .interact(Sense::click());
+                if resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if resp.clicked() && !is_selected {
+                    self.set_setting(state, lyria_core::SETTING_LAUNCH_ANIMATION, preset.key());
+                }
+            }
+        });
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            if ui
+                .add(
+                    egui::Button::new(
+                        RichText::new("Preview Animation")
+                            .size(12.5)
+                            .color(TEXT_PRIMARY),
+                    )
+                    .fill(SURFACE_ELEVATED)
+                    .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+                    .corner_radius(CornerRadius::same(6)),
+                )
+                .clicked()
+            {
+                self.preview_launch_animation = Some(active_anim);
+            }
+
+            ui.add_space(8.0);
+
+            if ui
+                .add(
+                    egui::Button::new(
+                        RichText::new("Re-run Setup Wizard")
+                            .size(12.5)
+                            .color(TEXT_PRIMARY),
+                    )
+                    .fill(SURFACE_ELEVATED)
+                    .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+                    .corner_radius(CornerRadius::same(6)),
+                )
+                .clicked()
+            {
+                self.reopen_onboarding_requested = true;
+            }
+        });
+
+        ui.add_space(16.0);
 
         // Typography Card
         egui::Frame::NONE
@@ -1006,7 +1167,7 @@ impl SettingsViewState {
     // ─────────────────────────────────────────────────────────────────────────────
     // TAB: Advanced & Debug
     // ─────────────────────────────────────────────────────────────────────────────
-    fn render_advanced_tab(&mut self, ui: &mut Ui, state: &AppState, app_active_tab: &mut ActiveTab) {
+    fn render_advanced_tab(&mut self, ui: &mut Ui, state: &AppState, open_diagnostics: &mut bool) {
         section_header(ui, "Developer & Debugging");
 
         // Diagnostic Log Collection Toggle
@@ -1037,9 +1198,17 @@ impl SettingsViewState {
             ui,
             "Real-Time Debug Console",
             "Open the built-in diagnostic console to monitor live WASM plugin calls, network requests, and audio engine events.",
-            |ui| action_button(ui, "Open Debug Console", ButtonStyle::Primary),
-        ).clicked() && log_enabled {
-            *app_active_tab = ActiveTab::Diagnostics;
+            |ui| {
+                ui.add_enabled_ui(log_enabled, |ui| {
+                    action_button(ui, "Open Debug Console", ButtonStyle::Primary)
+                })
+                .inner
+            },
+        )
+        .clicked()
+            && log_enabled
+        {
+            *open_diagnostics = true;
         }
 
         // Copy Debug Logs
@@ -1048,12 +1217,16 @@ impl SettingsViewState {
             .map(|t| t.elapsed().as_secs_f32() < 1.5)
             .unwrap_or(false);
 
-        let btn_text = if is_recently_copied { "✓ Copied" } else { "Copy Logs" };
+        let btn_text = if is_recently_copied {
+            format!("{} Copied", egui_phosphor::regular::CHECK)
+        } else {
+            "Copy Logs".to_string()
+        };
         if setting_row(
             ui,
             "Copy Debug Logs",
             "Copy recent in-memory log buffer to clipboard for GitHub bug reports.",
-            |ui| action_button(ui, btn_text, ButtonStyle::Secondary),
+            |ui| action_button(ui, &btn_text, ButtonStyle::Secondary),
         ).clicked() && log_enabled {
             let logs = lyria_core::logger::copy_debug_log_to_clipboard();
             ui.ctx().copy_text(logs);
@@ -1197,7 +1370,7 @@ impl SettingsViewState {
                                     ui.painter().text(
                                         close_rect.center(),
                                         Align2::CENTER_CENTER,
-                                        "✕",
+                                        egui_phosphor::regular::X,
                                         FontId::proportional(14.0),
                                         TEXT_MUTED,
                                     );
@@ -1681,6 +1854,7 @@ pub fn custom_select<T: PartialEq + Clone>(
     let mut value_changed = false;
     egui::Popup::from_response(&response)
         .id(popup_id)
+        .open_memory(None)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .frame(egui::Frame::NONE)
         .show(|ui| {
@@ -1746,7 +1920,7 @@ pub fn custom_select<T: PartialEq + Clone>(
                             opt_painter.text(
                                 pos2(opt_rect.max.x - 10.0, opt_rect.center().y),
                                 Align2::RIGHT_CENTER,
-                                "✓",
+                                egui_phosphor::regular::CHECK,
                                 FontId::proportional(13.0),
                                 ACCENT_AMBER,
                             );
@@ -2006,6 +2180,9 @@ pub mod tests {
             toast: None,
             copied_logs_instant: None,
             downloads_dir: None,
+            preview_launch_animation: None,
+            reopen_onboarding_requested: false,
+            appearance_preview_started_at: Instant::now(),
         }
     }
 

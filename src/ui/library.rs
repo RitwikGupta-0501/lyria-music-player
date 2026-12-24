@@ -641,8 +641,18 @@ impl LibraryViewState {
 
                         if self.is_scanning {
                             ui.add_space(12.0_f32);
+                            let (spinner_rect, _) =
+                                ui.allocate_exact_size(vec2(14.0_f32, 14.0_f32), Sense::hover());
+                            let time = ui.input(|i| i.time);
+                            crate::ui::components::paint_spinner(
+                                ui.painter(),
+                                spinner_rect.center(),
+                                6.0_f32,
+                                ACCENT_AMBER,
+                                time,
+                            );
                             ui.label(
-                                RichText::new("⏳ Scanning...")
+                                RichText::new("Scanning...")
                                     .size(12.0)
                                     .color(ACCENT_AMBER),
                             );
@@ -1042,7 +1052,10 @@ impl LibraryViewState {
                     ui.add_space(32.0_f32);
                     let back_btn = ui.add(
                         egui::Button::new(
-                            RichText::new("←  Back to Library")
+                            RichText::new(format!(
+                                "{}  Back to Library",
+                                egui_phosphor::regular::ARROW_LEFT
+                            ))
                                 .size(12.5)
                                 .color(ACCENT_AMBER),
                         )
@@ -1111,7 +1124,10 @@ impl LibraryViewState {
                         ui.horizontal(|ui| {
                             let play_btn = ui.add(
                                 egui::Button::new(
-                                    RichText::new("▶  Play All")
+                                    RichText::new(format!(
+                                        "{}  Play All",
+                                        egui_phosphor::regular::PLAY
+                                    ))
                                         .size(12.5)
                                         .strong()
                                         .color(Color32::from_rgb(18, 18, 20)),
@@ -1129,7 +1145,10 @@ impl LibraryViewState {
 
                             let shuffle_btn = ui.add(
                                 egui::Button::new(
-                                    RichText::new("🔀  Shuffle")
+                                    RichText::new(format!(
+                                        "{}  Shuffle",
+                                        egui_phosphor::regular::SHUFFLE
+                                    ))
                                         .size(12.5)
                                         .color(TEXT_PRIMARY),
                                 )
@@ -1267,7 +1286,11 @@ impl LibraryViewState {
                             let y = row_rect.center().y;
 
                             // # Column
-                            let idx_text = if is_active { "▶" } else { &format!("{}", idx + 1) };
+                            let idx_text = if is_active {
+                                egui_phosphor::regular::PLAY.to_string()
+                            } else {
+                                format!("{}", idx + 1)
+                            };
                             let idx_color = if is_active { PLAYING_CORAL } else { TEXT_MUTED };
                             painter.text(
                                 pos2(x + col_idx_w * 0.5_f32, y),

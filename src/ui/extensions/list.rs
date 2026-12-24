@@ -203,7 +203,7 @@ pub fn render_installed_list(
                                 .color(STATUS_ERROR),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button("✕").clicked() {
+                            if ui.small_button(egui_phosphor::regular::X).clicked() {
                                 dismiss = true;
                             }
                         });

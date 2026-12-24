@@ -1087,6 +1087,9 @@ mod tests {
             playback_event_tx,
             playback_event_rx,
             ui_wake_callback,
+            startup_config: crate::StartupConfig::default_with_cache_dir(
+                db_path.parent().unwrap_or_else(|| std::path::Path::new(".")).to_path_buf(),
+            ),
         };
 
         let wake_count = Arc::new(AtomicUsize::new(0));

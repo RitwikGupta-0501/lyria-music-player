@@ -86,7 +86,17 @@ pub fn render_details_tab(
                                     .color(TEXT_MUTED),
                             );
 
-                            if ui.link(egui::RichText::new("Website ↗").size(13.0).color(ACCENT_AMBER)).clicked() {
+                            if ui
+                                .link(
+                                    egui::RichText::new(format!(
+                                        "Website {}",
+                                        egui_phosphor::regular::ARROW_SQUARE_OUT
+                                    ))
+                                    .size(13.0)
+                                    .color(ACCENT_AMBER),
+                                )
+                                .clicked()
+                            {
                                 ui.ctx().open_url(egui::OpenUrl::new_tab(hp));
                             }
                         }

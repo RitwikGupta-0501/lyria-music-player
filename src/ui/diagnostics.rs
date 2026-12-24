@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui::{vec2, Align, Align2, Color32, Layout, RichText, ScrollArea, TextEdit, Ui};
@@ -6,11 +7,27 @@ use lyria_core::logger::{
     LOG_BUFFER,
 };
 
-use super::sidebar::ActiveTab;
 use super::theme::{
     ACCENT_AMBER, BORDER_SUBTLE, PLAYING_CORAL, SURFACE_ACTIVE, SURFACE_ELEVATED, TEXT_MUTED,
     TEXT_PRIMARY,
 };
+
+pub fn diagnostics_viewport_id() -> egui::ViewportId {
+    egui::ViewportId::from_hash_of("lyria_diagnostics_window")
+}
+
+pub fn diagnostics_viewport_builder(icon: Option<Arc<egui::IconData>>) -> egui::ViewportBuilder {
+    let mut builder = egui::ViewportBuilder::default()
+        .with_title("Lyria — Diagnostics & Logs")
+        .with_inner_size([920.0, 560.0])
+        .with_min_inner_size([620.0, 360.0])
+        .with_decorations(true)
+        .with_transparent(false);
+    if let Some(icon) = icon {
+        builder = builder.with_icon(icon);
+    }
+    builder
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CategoryFilter {
@@ -149,7 +166,7 @@ impl DiagnosticsView {
         }
     }
 
-    pub fn render(&mut self, ui: &mut Ui, active_tab: &mut ActiveTab) {
+    pub fn render(&mut self, ui: &mut Ui) {
         self.refresh_snapshot_if_needed(ui.ctx());
 
         let copied_recently = self
@@ -161,15 +178,8 @@ impl DiagnosticsView {
         }
 
         ui.vertical(|ui| {
-            // Top Bar: Back, Title, Action Buttons
+            // Top Bar: Title, Action Buttons
             ui.horizontal(|ui| {
-                ui.add_space(8.0);
-                if ui
-                    .button(RichText::new("← Back").size(11.5).color(TEXT_PRIMARY))
-                    .clicked()
-                {
-                    *active_tab = ActiveTab::Settings;
-                }
                 ui.add_space(8.0);
                 ui.label(
                     RichText::new(format!("Diagnostics & Logs ({} events)", self.snapshot.len()))
@@ -203,7 +213,11 @@ impl DiagnosticsView {
                         open_log_directory();
                     }
 
-                    let copy_label = if copied_recently { "✓ Copied" } else { "Copy Logs" };
+                    let copy_label = if copied_recently {
+                        format!("{} Copied", egui_phosphor::regular::CHECK)
+                    } else {
+                        "Copy Logs".to_string()
+                    };
                     if ui
                         .button(RichText::new(copy_label).size(11.0).color(TEXT_PRIMARY))
                         .clicked()

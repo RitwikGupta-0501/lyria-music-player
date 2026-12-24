@@ -17,6 +17,8 @@ pub mod home;
 
 pub mod components;
 pub mod extensions;
+pub mod launch_animation;
+pub mod onboarding;
 
 pub use sidebar::{ActiveTab, SidebarIcons, render_sidebar};
 pub use chrome::render_window_chrome;
@@ -56,3 +58,5 @@ pub use home::{
 };
 #[allow(unused_imports)]
 pub use views::render_settings_view;
+pub use launch_animation::{LaunchAnimationPreset, LaunchAnimationState};
+pub use onboarding::{OnboardingCompletion, OnboardingState};

@@ -27,6 +27,44 @@ pub use queue::playback::{self, PlaybackUiEvent};
 
 pub type UiWakeCallback = Arc<dyn Fn() + Send + Sync>;
 
+pub const SETTING_ONBOARDING_COMPLETED: &str = "onboarding_completed";
+pub const SETTING_APP_THEME: &str = "app_theme";
+pub const SETTING_LAUNCH_ANIMATION: &str = "launch_animation";
+pub const SETTING_CACHE_DIR: &str = "cache_dir";
+pub const SETTING_MUSIC_FOLDER: &str = "music_folder";
+pub const SETTING_DOWNLOAD_FOLDER: &str = "download_folder";
+pub const SETTING_DEFAULT_START_TAB: &str = "default_start_tab";
+
+pub const DEFAULT_APP_THEME: &str = "obsidian_brass";
+pub const DEFAULT_LAUNCH_ANIMATION: &str = "pulse";
+pub const DEFAULT_START_TAB: &str = "library";
+
+static ACTIVE_CACHE_DIR: std::sync::RwLock<Option<std::path::PathBuf>> =
+    std::sync::RwLock::new(None);
+
+#[derive(Debug, Clone)]
+pub struct StartupConfig {
+    pub onboarding_completed: bool,
+    pub app_theme: String,
+    pub launch_animation: String,
+    pub default_start_tab: String,
+    pub cache_dir: std::path::PathBuf,
+    pub is_custom_cache_dir: bool,
+}
+
+impl StartupConfig {
+    pub fn default_with_cache_dir(cache_dir: std::path::PathBuf) -> Self {
+        Self {
+            onboarding_completed: true,
+            app_theme: DEFAULT_APP_THEME.to_string(),
+            launch_animation: DEFAULT_LAUNCH_ANIMATION.to_string(),
+            default_start_tab: DEFAULT_START_TAB.to_string(),
+            cache_dir,
+            is_custom_cache_dir: false,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Album {
     pub id: i64,
@@ -75,6 +113,7 @@ pub struct AppState {
     pub playback_event_tx: crossbeam_channel::Sender<PlaybackUiEvent>,
     pub playback_event_rx: crossbeam_channel::Receiver<PlaybackUiEvent>,
     pub ui_wake_callback: Arc<std::sync::Mutex<Option<UiWakeCallback>>>,
+    pub startup_config: StartupConfig,
 }
 
 impl AppState {
@@ -168,7 +207,88 @@ pub fn get_extensions_dir() -> Result<std::path::PathBuf, String> {
     Ok(ext_dir)
 }
 
-fn parse_json_provider(manifest_path: &std::path::Path, base_dir: &std::path::Path) -> Option<ProviderInfo> {
+pub fn default_cache_dir() -> Result<std::path::PathBuf, String> {
+    get_lyria_data_dir()
+}
+
+pub fn validate_writable_dir(path: &std::path::Path) -> Result<(), String> {
+    if !path.is_absolute() {
+        return Err("Cache directory path must be absolute".to_string());
+    }
+    if path.exists() && !path.is_dir() {
+        return Err(format!("Path exists and is not a directory: {}", path.display()));
+    }
+    if !path.exists() {
+        std::fs::create_dir_all(path)
+            .map_err(|e| format!("Failed to create directory {}: {}", path.display(), e))?;
+    }
+    let probe = path.join(".lyria_write_probe");
+    std::fs::write(&probe, b"ok")
+        .map_err(|e| format!("Directory is not writable {}: {}", path.display(), e))?;
+    let _ = std::fs::remove_file(&probe);
+    Ok(())
+}
+
+/// Resolve the active cache directory from an optional configured path string.
+/// Falls back to `default_cache_dir()` when unset, empty, or invalid/unwritable.
+pub fn resolve_cache_dir(configured: Option<&str>) -> Result<(std::path::PathBuf, bool), String> {
+    if let Some(raw) = configured.map(str::trim).filter(|s| !s.is_empty()) {
+        let candidate = std::path::PathBuf::from(raw);
+        match validate_writable_dir(&candidate) {
+            Ok(()) => return Ok((candidate, true)),
+            Err(e) => {
+                tracing::warn!(
+                    "Configured cache_dir '{}' is invalid ({}); falling back to default cache dir",
+                    raw,
+                    e
+                );
+            }
+        }
+    }
+    Ok((default_cache_dir()?, false))
+}
+
+pub fn get_artwork_cache_dir(cache_dir: &std::path::Path) -> std::path::PathBuf {
+    cache_dir.join("artwork")
+}
+
+pub fn set_active_cache_dir(cache_dir: std::path::PathBuf) {
+    if let Ok(mut guard) = ACTIVE_CACHE_DIR.write() {
+        *guard = Some(cache_dir);
+    }
+}
+
+pub fn get_active_cache_dir() -> Result<std::path::PathBuf, String> {
+    if let Ok(guard) = ACTIVE_CACHE_DIR.read() {
+        if let Some(ref dir) = *guard {
+            return Ok(dir.clone());
+        }
+    }
+    default_cache_dir()
+}
+
+/// Checks whether an existing SQLite DB already contains user data so upgraded
+/// installs are not forced through first-launch onboarding.
+pub fn has_existing_user_data(conn: &rusqlite::Connection) -> bool {
+    for sql in [
+        "SELECT EXISTS(SELECT 1 FROM tracks LIMIT 1)",
+        "SELECT EXISTS(SELECT 1 FROM playback_events LIMIT 1)",
+        "SELECT EXISTS(SELECT 1 FROM saved_albums LIMIT 1)",
+    ] {
+        if let Ok(exists) = conn.query_row(sql, [], |r| r.get::<_, bool>(0)) {
+            if exists {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn parse_json_provider(
+    manifest_path: &std::path::Path,
+    base_dir: &std::path::Path,
+    default_status: &str,
+) -> Option<ProviderInfo> {
     let content = std::fs::read_to_string(manifest_path).ok()?;
     let json: serde_json::Value = serde_json::from_str(&content).ok()?;
 
@@ -220,7 +340,7 @@ fn parse_json_provider(manifest_path: &std::path::Path, base_dir: &std::path::Pa
         author,
         version,
         file_path: target_file_path.to_string_lossy().into_owned(),
-        status: "enabled".to_string(),
+        status: default_status.to_string(),
         error_message: None,
         checksum,
         capabilities,
@@ -344,6 +464,11 @@ fn extract_zip_extension(zip_path: &std::path::Path, extensions_dir: &std::path:
 pub async fn sync_providers(state: &AppState) -> Result<(), String> {
     let mut providers = Vec::new();
     let extensions_dir = get_extensions_dir()?;
+    let default_status = if state.startup_config.onboarding_completed {
+        "enabled"
+    } else {
+        "disabled"
+    };
 
     if let Ok(entries) = std::fs::read_dir(&extensions_dir) {
         for entry in entries.filter_map(|e| e.ok()) {
@@ -351,7 +476,7 @@ pub async fn sync_providers(state: &AppState) -> Result<(), String> {
             if path.is_file() {
                 let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
                 if ext == "json" {
-                    if let Some(p) = parse_json_provider(&path, &extensions_dir) {
+                    if let Some(p) = parse_json_provider(&path, &extensions_dir, default_status) {
                         providers.push(p);
                     }
                 }
@@ -361,7 +486,7 @@ pub async fn sync_providers(state: &AppState) -> Result<(), String> {
                 for candidate in ["manifest.json", "extension.json"] {
                     let manifest_file = path.join(candidate);
                     if manifest_file.exists() {
-                        if let Some(p) = parse_json_provider(&manifest_file, &path) {
+                        if let Some(p) = parse_json_provider(&manifest_file, &path, default_status) {
                             providers.push(p);
                             found_provider = true;
                             break;
@@ -375,7 +500,7 @@ pub async fn sync_providers(state: &AppState) -> Result<(), String> {
                         for sub_entry in sub_entries.filter_map(|e| e.ok()) {
                             let sub_path = sub_entry.path();
                             if sub_path.is_file() && sub_path.extension().and_then(|e| e.to_str()) == Some("json") {
-                                if let Some(p) = parse_json_provider(&sub_path, &path) {
+                                if let Some(p) = parse_json_provider(&sub_path, &path, default_status) {
                                     providers.push(p);
                                     break;
                                 }
@@ -1454,8 +1579,8 @@ pub async fn factory_reset(state: &AppState) -> Result<(), String> {
 }
 
 pub async fn extract_and_cache_artwork(track_id: i64, file_path: String) -> Result<Option<String>, String> {
-    let app_data_dir = get_lyria_data_dir()?;
-    let artwork_dir = app_data_dir.join("artwork");
+    let cache_dir = get_active_cache_dir()?;
+    let artwork_dir = get_artwork_cache_dir(&cache_dir);
     std::fs::create_dir_all(&artwork_dir).map_err(|e| e.to_string())?;
 
     let dest_path = artwork_dir.join(format!("{}.jpg", track_id));
@@ -1683,14 +1808,63 @@ pub fn init_app_state(tokio_handle: tokio::runtime::Handle) -> Result<AppState, 
     let app_data_dir = get_lyria_data_dir()?;
     let db_dir = app_data_dir.join("database");
     let extensions_dir = app_data_dir.join("extensions");
-    let artwork_dir = app_data_dir.join("artwork");
     
     std::fs::create_dir_all(&db_dir).map_err(|e| format!("Failed to create database directory: {}", e))?;
     std::fs::create_dir_all(&extensions_dir).map_err(|e| format!("Failed to create extensions directory: {}", e))?;
-    std::fs::create_dir_all(&artwork_dir).map_err(|e| format!("Failed to create artwork directory: {}", e))?;
     
     let db_path = db_dir.join("echo_library.db");
     let conn = db::schema::init_db(&db_path).map_err(|e| format!("Failed to initialize SQLite: {}", e))?;
+
+    // Resolve startup snapshot settings before moving `conn` into DB actor
+    let onboarding_completed: bool = match db::queries::get_setting(&conn, SETTING_ONBOARDING_COMPLETED)
+        .ok()
+        .flatten()
+        .as_deref()
+    {
+        Some("true") => true,
+        Some("false") => false,
+        None if has_existing_user_data(&conn) => {
+            let _ = db::queries::set_setting(&conn, SETTING_ONBOARDING_COMPLETED, "true");
+            true
+        }
+        _ => false,
+    };
+
+    let app_theme = db::queries::get_setting(&conn, SETTING_APP_THEME)
+        .ok()
+        .flatten()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_APP_THEME.to_string());
+
+    let launch_animation = db::queries::get_setting(&conn, SETTING_LAUNCH_ANIMATION)
+        .ok()
+        .flatten()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_LAUNCH_ANIMATION.to_string());
+
+    let default_start_tab = db::queries::get_setting(&conn, SETTING_DEFAULT_START_TAB)
+        .ok()
+        .flatten()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_START_TAB.to_string());
+
+    let configured_cache_dir = db::queries::get_setting(&conn, SETTING_CACHE_DIR)
+        .ok()
+        .flatten();
+    let (cache_dir, is_custom_cache_dir) = resolve_cache_dir(configured_cache_dir.as_deref())?;
+    let artwork_dir = get_artwork_cache_dir(&cache_dir);
+    std::fs::create_dir_all(&artwork_dir)
+        .map_err(|e| format!("Failed to create artwork directory: {}", e))?;
+    set_active_cache_dir(cache_dir.clone());
+
+    let startup_config = StartupConfig {
+        onboarding_completed,
+        app_theme,
+        launch_animation,
+        default_start_tab,
+        cache_dir,
+        is_custom_cache_dir,
+    };
 
     // Recover queue state on startup
     let recovered_queue = queue::recovery::recover_on_startup(&conn)
@@ -1758,7 +1932,11 @@ pub fn init_app_state(tokio_handle: tokio::runtime::Handle) -> Result<AppState, 
     let sandbox_client = Arc::new(sandbox::SandboxClient::with_idle_timeout(sandbox_idle_timeout));
     let provider_manager = Arc::new(ProviderManager::new((*sandbox_client).clone(), reqwest_client.clone(), db_tx.clone()));
     let lyrics_manager = Arc::new(lyrics::LyricsManager::new(provider_manager.clone(), db_tx.clone()));
-    let recommendation_compiler = Arc::new(providers::recommendations::RecommendationCompiler::new(provider_manager.clone(), db_path.clone()));
+    let recommendation_compiler = Arc::new(providers::recommendations::RecommendationCompiler::with_artwork_dir(
+        provider_manager.clone(),
+        db_path.clone(),
+        artwork_dir,
+    ));
     let in_flight_recommendation_cancel = Arc::new(std::sync::Mutex::new(None));
     let audio_thread_handle = audio::start_audio_thread(
         audio_rx,
@@ -1804,9 +1982,10 @@ pub fn init_app_state(tokio_handle: tokio::runtime::Handle) -> Result<AppState, 
         playback_event_tx,
         playback_event_rx,
         ui_wake_callback,
+        startup_config,
     };
 
-    // Spawn startup provider sync and warmup in Tokio background task
+    // Spawn startup provider sync and (when onboarded) warmup in Tokio background task
     let state_clone = app_state.clone();
     tokio_handle.spawn(async move {
         if let Err(e) = sync_providers(&state_clone).await {
@@ -1814,7 +1993,11 @@ pub fn init_app_state(tokio_handle: tokio::runtime::Handle) -> Result<AppState, 
         } else {
             tracing::info!("Background startup sync_providers completed successfully");
         }
-        warmup_all_eligible_providers(&state_clone).await;
+        if state_clone.startup_config.onboarding_completed {
+            warmup_all_eligible_providers(&state_clone).await;
+        } else {
+            tracing::info!("Skipping provider warmup until onboarding is completed");
+        }
     });
 
     Ok(app_state)
@@ -1928,6 +2111,7 @@ mod tests {
             playback_event_tx,
             playback_event_rx,
             ui_wake_callback: Arc::new(std::sync::Mutex::new(None)),
+            startup_config: StartupConfig::default_with_cache_dir(temp_dir.path().to_path_buf()),
         };
 
         clear_recommendations_cache(&state).await.unwrap();
@@ -1950,6 +2134,61 @@ mod tests {
             1
         );
         state.shutdown();
+    }
+
+    #[test]
+    fn test_validate_and_resolve_cache_dir() {
+        assert!(validate_writable_dir(std::path::Path::new("relative/path")).is_err());
+
+        let temp_dir = tempfile::tempdir().unwrap();
+        let nested = temp_dir.path().join("lyria_cache");
+        assert!(validate_writable_dir(&nested).is_ok());
+        assert!(nested.is_dir());
+
+        let (resolved, is_custom) = resolve_cache_dir(nested.to_str()).unwrap();
+        assert_eq!(resolved, nested);
+        assert!(is_custom);
+
+        let (_default_resolved, is_custom_empty) = resolve_cache_dir(Some("")).unwrap();
+        assert!(!is_custom_empty);
+
+        let (_fallback_resolved, is_custom_invalid) = resolve_cache_dir(Some("not/absolute")).unwrap();
+        assert!(!is_custom_invalid);
+    }
+
+    #[test]
+    fn test_has_existing_user_data_detection() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let db_path = temp_dir.path().join("test.db");
+        let conn = db::schema::init_db(&db_path).unwrap();
+
+        assert!(!has_existing_user_data(&conn));
+
+        conn.execute(
+            "INSERT INTO playback_events (canonical_key, provider_id, source_id, duration_ms, played_at)
+             VALUES ('artist::song', 'local', 't1', 1000, datetime('now'))",
+            [],
+        )
+        .unwrap();
+
+        assert!(has_existing_user_data(&conn));
+    }
+
+    #[test]
+    fn test_parse_json_provider_respects_default_status() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let manifest_path = temp_dir.path().join("manifest.json");
+        std::fs::write(
+            &manifest_path,
+            r#"{"id":"test-ext","name":"Test Ext","version":"1.0.0"}"#,
+        )
+        .unwrap();
+
+        let enabled = parse_json_provider(&manifest_path, temp_dir.path(), "enabled").unwrap();
+        assert_eq!(enabled.status, "enabled");
+
+        let disabled = parse_json_provider(&manifest_path, temp_dir.path(), "disabled").unwrap();
+        assert_eq!(disabled.status, "disabled");
     }
 }
 

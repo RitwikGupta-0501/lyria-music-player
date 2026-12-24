@@ -76,20 +76,43 @@ pub struct AdjacentHorizonPayload {
 pub struct RecommendationCompiler {
     provider_manager: Option<Arc<ProviderManager>>,
     db_path: PathBuf,
+    artwork_dir: Option<PathBuf>,
 }
 
 impl RecommendationCompiler {
     pub fn new(provider_manager: Arc<ProviderManager>, db_path: PathBuf) -> Self {
+        let artwork_dir = db_path
+            .parent()
+            .and_then(|p| p.parent())
+            .map(|p| p.join("artwork"));
         Self {
             provider_manager: Some(provider_manager),
             db_path,
+            artwork_dir,
+        }
+    }
+
+    pub fn with_artwork_dir(
+        provider_manager: Arc<ProviderManager>,
+        db_path: PathBuf,
+        artwork_dir: PathBuf,
+    ) -> Self {
+        Self {
+            provider_manager: Some(provider_manager),
+            db_path,
+            artwork_dir: Some(artwork_dir),
         }
     }
 
     pub fn new_for_testing(db_path: PathBuf) -> Self {
+        let artwork_dir = db_path
+            .parent()
+            .and_then(|p| p.parent())
+            .map(|p| p.join("artwork"));
         Self {
             provider_manager: None,
             db_path,
+            artwork_dir,
         }
     }
 
@@ -1088,7 +1111,13 @@ impl RecommendationCompiler {
     }
 
     fn canonical_songs_to_federated(&self, songs: Vec<CanonicalSong>) -> Vec<FederatedTrack> {
-        let artwork_dir = self.db_path.parent().and_then(|p| p.parent()).map(|p| p.join("artwork"));
+        let dynamic_artwork_dir = if self.provider_manager.is_some() {
+            crate::get_active_cache_dir()
+                .ok()
+                .map(|dir| crate::get_artwork_cache_dir(&dir))
+        } else {
+            self.artwork_dir.clone()
+        };
 
         songs
             .into_iter()
@@ -1096,7 +1125,7 @@ impl RecommendationCompiler {
                 let mut resolved_cover = s.cover_art_url.clone();
                 if resolved_cover.is_none() {
                     if let Some(local_id) = s.local_track_id {
-                        if let Some(ref art_dir) = artwork_dir {
+                        if let Some(ref art_dir) = dynamic_artwork_dir {
                             let candidate_path = art_dir.join(format!("{}.jpg", local_id));
                             if candidate_path.exists() {
                                 resolved_cover = Some(candidate_path.to_string_lossy().to_string());

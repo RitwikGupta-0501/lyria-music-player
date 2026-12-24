@@ -138,7 +138,7 @@ pub fn render_queue_view(ui: &mut Ui, state: &AppState) {
                             ui.painter().text(
                                 pos2(status_x, inner_rect.center().y),
                                 Align2::CENTER_CENTER,
-                                "▶",
+                                egui_phosphor::regular::PLAY,
                                 egui::FontId::proportional(11.0),
                                 PLAYING_CORAL,
                             );
@@ -183,10 +183,25 @@ pub fn render_queue_view(ui: &mut Ui, state: &AppState) {
                         ui.scope_builder(egui::UiBuilder::new().max_rect(action_rect), |ui| {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
-                                if !is_current && ui.small_button(RichText::new("▶").size(10.0).color(ACCENT_AMBER)).clicked() {
+                                if !is_current
+                                    && ui
+                                        .small_button(
+                                            RichText::new(egui_phosphor::regular::PLAY)
+                                                .size(10.0)
+                                                .color(ACCENT_AMBER),
+                                        )
+                                        .clicked()
+                                {
                                     track_to_play = Some(track.clone());
                                 }
-                                if ui.small_button(RichText::new("✕").size(10.0).color(TEXT_MUTED)).clicked() {
+                                if ui
+                                    .small_button(
+                                        RichText::new(egui_phosphor::regular::X)
+                                            .size(10.0)
+                                            .color(TEXT_MUTED),
+                                    )
+                                    .clicked()
+                                {
                                     track_to_remove = Some(track.instance_id.clone());
                                 }
                             });

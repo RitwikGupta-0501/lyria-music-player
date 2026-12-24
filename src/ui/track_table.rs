@@ -143,7 +143,11 @@ impl VirtualizedTrackTable {
             // Search / Filter Header Bar
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
-                ui.label(RichText::new("🔍").size(12.0).color(TEXT_MUTED));
+                ui.label(
+                    RichText::new(egui_phosphor::regular::MAGNIFYING_GLASS)
+                        .size(12.0)
+                        .color(TEXT_MUTED),
+                );
                 let mut search_buf = self.search_query.clone();
                 let resp = ui.add(
                     TextEdit::singleline(&mut search_buf)
@@ -298,9 +302,9 @@ impl VirtualizedTrackTable {
 
                             // Column 1: Index / Playing glyph
                             let status_text = if is_active_track {
-                                "▶"
+                                egui_phosphor::regular::PLAY.to_string()
                             } else {
-                                &format!("{}", row_idx + 1)
+                                format!("{}", row_idx + 1)
                             };
                             let status_color = if is_active_track { PLAYING_CORAL } else { TEXT_MUTED };
                             ui.painter().text(
@@ -385,9 +389,13 @@ impl VirtualizedTrackTable {
 #[allow(dead_code)]
 fn header_col_btn(ui: &mut Ui, label: &str, is_active: bool, is_desc: bool, width: f32) -> bool {
     let arrow = if is_active {
-        if is_desc { " ▼" } else { " ▲" }
+        if is_desc {
+            format!(" {}", egui_phosphor::regular::CARET_DOWN)
+        } else {
+            format!(" {}", egui_phosphor::regular::CARET_UP)
+        }
     } else {
-        ""
+        String::new()
     };
     let title = format!("{label}{arrow}");
     let color = if is_active { ACCENT_AMBER } else { TEXT_MUTED };

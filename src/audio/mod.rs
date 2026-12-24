@@ -1301,6 +1301,9 @@ mod tests {
                 playback_event_tx,
                 playback_event_rx,
                 ui_wake_callback,
+                startup_config: crate::StartupConfig::default_with_cache_dir(
+                    temp_dir.path().to_path_buf(),
+                ),
             };
 
             Self {

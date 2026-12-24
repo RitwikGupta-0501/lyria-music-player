@@ -23,6 +23,7 @@ pub struct HomeViewState {
     pub is_loading_remote: bool,
     pub phase1_loaded: bool,
     pub has_telemetry: bool,
+    pub initialized: bool,
 
     pub local_shelves: Option<HomeLocalShelves>,
     pub radio_mixes: Vec<RadioMixCard>,
@@ -54,6 +55,7 @@ impl HomeViewState {
             is_loading_remote: false,
             phase1_loaded: false,
             has_telemetry: false,
+            initialized: false,
             local_shelves: None,
             radio_mixes: Vec::new(),
             adjacent_horizons: Vec::new(),
@@ -72,8 +74,18 @@ impl HomeViewState {
             pending_discover_rx: None,
         };
 
-        view.refresh_all(state);
+        if state.startup_config.onboarding_completed
+            && state.startup_config.default_start_tab == "home"
+        {
+            view.refresh_all(state);
+        }
         view
+    }
+
+    pub fn ensure_initialized(&mut self, state: &AppState) {
+        if !self.initialized && !self.is_loading_local && !self.phase1_loaded {
+            self.refresh_all(state);
+        }
     }
 
     pub fn poll(&mut self, ctx: &egui::Context) {
@@ -154,6 +166,7 @@ impl HomeViewState {
     }
 
     pub fn refresh_all(&mut self, state: &AppState) {
+        self.initialized = true;
         self.refresh_local(state);
         self.refresh_remote(state);
     }
@@ -431,6 +444,7 @@ mod tests {
             is_loading_remote: false,
             phase1_loaded: true,
             has_telemetry: true,
+            initialized: true,
             local_shelves: None,
             radio_mixes: Vec::new(),
             adjacent_horizons: vec![
