@@ -130,19 +130,7 @@ pub fn render_installed_list(
                                         // Item 1: Archive (.zip, .wasm)
                                         if render_dropdown_item(ui, icons.file_archive, "Archive (.zip, .wasm)").clicked() {
                                             ext_state.show_import_dropdown = false;
-                                            let state_clone = state.clone();
-                                            tokio::spawn(async move {
-                                                if let Some(file) = rfd::AsyncFileDialog::new()
-                                                    .add_filter("Extensions", &["zip", "wasm"])
-                                                    .set_title("Import Extension Archive (.zip, .wasm)")
-                                                    .pick_file()
-                                                    .await
-                                                {
-                                                    let path = file.path().to_string_lossy().to_string();
-                                                    let _ = lyria_core::import_extension(&state_clone, path).await;
-                                                    let _ = lyria_core::sync_providers(&state_clone).await;
-                                                }
-                                            });
+                                            ext_state.pick_and_import_archive();
                                         }
 
                                         ui.add_space(2.0);
@@ -150,18 +138,7 @@ pub fn render_installed_list(
                                         // Item 2: Folder
                                         if render_dropdown_item(ui, icons.folder_plus, "Folder").clicked() {
                                             ext_state.show_import_dropdown = false;
-                                            let state_clone = state.clone();
-                                            tokio::spawn(async move {
-                                                if let Some(folder) = rfd::AsyncFileDialog::new()
-                                                    .set_title("Import Extension Folder")
-                                                    .pick_folder()
-                                                    .await
-                                                {
-                                                    let path = folder.path().to_string_lossy().to_string();
-                                                    let _ = lyria_core::import_extension(&state_clone, path).await;
-                                                    let _ = lyria_core::sync_providers(&state_clone).await;
-                                                }
-                                            });
+                                            ext_state.pick_and_import_folder();
                                         }
                                     });
                                 });

@@ -59,7 +59,8 @@ pub struct ExtensionsViewState {
     // Async task receivers
     pub pending_providers_rx: Option<oneshot::Receiver<Result<Vec<ProviderInfo>, String>>>,
     pub pending_sync_rx: Option<oneshot::Receiver<Result<(), String>>>,
-    pub pending_import_rx: Option<oneshot::Receiver<Result<ProviderInfo, String>>>,
+    pub pending_pick_rx: Option<oneshot::Receiver<Option<String>>>,
+    pub pending_import_rxs: Vec<oneshot::Receiver<Result<ProviderInfo, String>>>,
     pub pending_delete_rx: Option<oneshot::Receiver<Result<(), String>>>,
     pub pending_save_rx: Option<oneshot::Receiver<Result<(), String>>>,
     pub pending_search_rx: Option<oneshot::Receiver<Result<Vec<TrackResult>, String>>>,
@@ -92,7 +93,8 @@ impl ExtensionsViewState {
             is_dragging_over: false,
             pending_providers_rx: None,
             pending_sync_rx: None,
-            pending_import_rx: None,
+            pending_pick_rx: None,
+            pending_import_rxs: Vec::new(),
             pending_delete_rx: None,
             pending_save_rx: None,
             pending_search_rx: None,
@@ -157,6 +159,16 @@ impl ExtensionsViewState {
         self.pending_sync_rx = Some(rx);
     }
 
+    pub fn has_in_flight(&self) -> bool {
+        self.pending_providers_rx.is_some()
+            || self.pending_sync_rx.is_some()
+            || self.pending_pick_rx.is_some()
+            || !self.pending_import_rxs.is_empty()
+            || self.pending_delete_rx.is_some()
+            || self.pending_save_rx.is_some()
+            || self.pending_search_rx.is_some()
+    }
+
     pub fn import_path(&mut self, state: &AppState, path: String) {
         self.is_importing = true;
         self.import_error = None;
@@ -166,7 +178,34 @@ impl ExtensionsViewState {
             let res = lyria_core::import_extension(&state_clone, path).await;
             let _ = tx.send(res);
         });
-        self.pending_import_rx = Some(rx);
+        self.pending_import_rxs.push(rx);
+    }
+
+    pub fn pick_and_import_archive(&mut self) {
+        let (tx, rx) = oneshot::channel();
+        tokio::spawn(async move {
+            let path = rfd::AsyncFileDialog::new()
+                .add_filter("Extensions", &["zip", "wasm"])
+                .set_title("Import Extension Archive (.zip, .wasm)")
+                .pick_file()
+                .await
+                .map(|file| file.path().to_string_lossy().to_string());
+            let _ = tx.send(path);
+        });
+        self.pending_pick_rx = Some(rx);
+    }
+
+    pub fn pick_and_import_folder(&mut self) {
+        let (tx, rx) = oneshot::channel();
+        tokio::spawn(async move {
+            let path = rfd::AsyncFileDialog::new()
+                .set_title("Import Extension Folder")
+                .pick_folder()
+                .await
+                .map(|folder| folder.path().to_string_lossy().to_string());
+            let _ = tx.send(path);
+        });
+        self.pending_pick_rx = Some(rx);
     }
 
     pub fn toggle_provider(&mut self, state: &AppState, provider_id: String, enabled: bool) {
@@ -293,26 +332,44 @@ impl ExtensionsViewState {
             }
         }
 
-        // 3. Import provider
-        if let Some(mut rx) = self.pending_import_rx.take() {
+        // 3. File / folder picker result
+        if let Some(mut rx) = self.pending_pick_rx.take() {
             match rx.try_recv() {
-                Ok(Ok(imported)) => {
-                    self.is_importing = false;
-                    self.show_toast(format!("Imported \"{}\" successfully!", imported.name), false);
-                    self.set_active_provider(imported.file_path.clone());
-                    self.load_providers(state);
+                Ok(Some(path)) => {
+                    self.import_path(state, path);
                 }
-                Ok(Err(e)) => {
-                    self.is_importing = false;
-                    self.import_error = Some(e.clone());
-                    self.show_toast(format!("Failed to import extension: {e}"), true);
-                }
+                Ok(None) | Err(oneshot::error::TryRecvError::Closed) => {}
                 Err(oneshot::error::TryRecvError::Empty) => {
-                    self.pending_import_rx = Some(rx);
+                    self.pending_pick_rx = Some(rx);
                 }
-                Err(oneshot::error::TryRecvError::Closed) => {
-                    self.is_importing = false;
+            }
+        }
+
+        // 4. Import provider(s)
+        if !self.pending_import_rxs.is_empty() {
+            let mut still_pending = Vec::new();
+            let mut any_succeeded = false;
+            for mut rx in std::mem::take(&mut self.pending_import_rxs) {
+                match rx.try_recv() {
+                    Ok(Ok(imported)) => {
+                        any_succeeded = true;
+                        self.show_toast(format!("Imported \"{}\" successfully!", imported.name), false);
+                        self.set_active_provider(imported.file_path.clone());
+                    }
+                    Ok(Err(e)) => {
+                        self.import_error = Some(e.clone());
+                        self.show_toast(format!("Failed to import extension: {e}"), true);
+                    }
+                    Err(oneshot::error::TryRecvError::Empty) => {
+                        still_pending.push(rx);
+                    }
+                    Err(oneshot::error::TryRecvError::Closed) => {}
                 }
+            }
+            self.pending_import_rxs = still_pending;
+            self.is_importing = !self.pending_import_rxs.is_empty();
+            if any_succeeded {
+                self.load_providers(state);
             }
         }
 
@@ -488,7 +545,8 @@ mod tests {
             is_dragging_over: false,
             pending_providers_rx: None,
             pending_sync_rx: None,
-            pending_import_rx: None,
+            pending_pick_rx: None,
+            pending_import_rxs: Vec::new(),
             pending_delete_rx: None,
             pending_save_rx: None,
             pending_search_rx: None,
@@ -526,7 +584,8 @@ mod tests {
             is_dragging_over: false,
             pending_providers_rx: None,
             pending_sync_rx: None,
-            pending_import_rx: None,
+            pending_pick_rx: None,
+            pending_import_rxs: Vec::new(),
             pending_delete_rx: None,
             pending_save_rx: None,
             pending_search_rx: None,
@@ -538,5 +597,52 @@ mod tests {
         let (msg, _, is_err) = state.toast.unwrap();
         assert_eq!(msg, "Extensions synchronized");
         assert!(!is_err);
+    }
+
+    #[test]
+    fn test_has_in_flight_tracks_pick_and_import_receivers() {
+        let mut state = ExtensionsViewState {
+            providers: vec![],
+            active_provider_path: None,
+            active_tab: ExtensionTab::Details,
+            draft_settings: HashMap::new(),
+            search_query: String::new(),
+            search_results: vec![],
+            search_error: None,
+            cover_cache: RemoteImageCache::default(),
+            is_scanning: false,
+            is_importing: false,
+            is_searching: false,
+            is_saving_settings: false,
+            is_deleting: false,
+            currently_playing_track_id: None,
+            import_error: None,
+            show_import_dropdown: false,
+            show_delete_modal: false,
+            integrity_status: IntegrityStatus::Idle,
+            is_dragging_over: false,
+            pending_providers_rx: None,
+            pending_sync_rx: None,
+            pending_pick_rx: None,
+            pending_import_rxs: Vec::new(),
+            pending_delete_rx: None,
+            pending_save_rx: None,
+            pending_search_rx: None,
+            toast: None,
+        };
+
+        assert!(!state.has_in_flight());
+
+        let (_tx1, rx1) = oneshot::channel();
+        state.pending_pick_rx = Some(rx1);
+        assert!(state.has_in_flight());
+        state.pending_pick_rx = None;
+        assert!(!state.has_in_flight());
+
+        let (_tx2, rx2) = oneshot::channel();
+        state.pending_import_rxs.push(rx2);
+        assert!(state.has_in_flight());
+        state.pending_import_rxs.clear();
+        assert!(!state.has_in_flight());
     }
 }

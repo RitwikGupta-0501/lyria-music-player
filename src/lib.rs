@@ -395,58 +395,176 @@ fn copy_dir_all(src: &std::path::Path, dst: &std::path::Path) -> Result<(), Stri
     Ok(())
 }
 
-fn extract_zip_extension(zip_path: &std::path::Path, extensions_dir: &std::path::Path) -> Result<(), String> {
+fn extract_zip_extension(
+    zip_path: &std::path::Path,
+    extensions_dir: &std::path::Path,
+) -> Result<std::path::PathBuf, String> {
     let file = std::fs::File::open(zip_path).map_err(|e| format!("Failed to open zip file: {}", e))?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("Invalid zip archive: {}", e))?;
 
-    let default_folder_name = zip_path.file_stem()
+    let default_folder_name = zip_path
+        .file_stem()
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned();
 
-    let mut has_valid_extension_content = false;
-    for i in 0..archive.len() {
-        if let Ok(file) = archive.by_index(i) {
-            if let Some(enclosed) = file.enclosed_name() {
-                let s = enclosed.to_string_lossy().to_lowercase();
-                if s.ends_with(".json") || s.ends_with(".wasm") {
-                    has_valid_extension_content = true;
-                    break;
-                }
-            }
-        }
-    }
-    if !has_valid_extension_content {
-        return Err("Archive is not a valid extension: missing manifest.json or .wasm binary.".to_string());
-    }
-
+    let mut has_json_manifest = false;
+    let mut has_wasm = false;
+    let mut entries_info: Vec<(std::path::PathBuf, bool)> = Vec::new();
     let mut top_levels = std::collections::HashSet::new();
+
     for i in 0..archive.len() {
         if let Ok(file) = archive.by_index(i) {
             if let Some(enclosed) = file.enclosed_name() {
-                if let Some(first_comp) = enclosed.components().next() {
-                    top_levels.insert(first_comp.as_os_str().to_string_lossy().into_owned());
+                let path_buf = enclosed.to_path_buf();
+                if path_buf.as_os_str().is_empty() {
+                    continue;
                 }
+                if let Some(first_comp) = path_buf.components().next() {
+                    let first_str = first_comp.as_os_str().to_string_lossy();
+                    if first_str == "__MACOSX" {
+                        continue;
+                    }
+                    top_levels.insert(first_str.into_owned());
+                }
+                if !file.is_dir() {
+                    let s = path_buf.to_string_lossy().to_lowercase();
+                    if s.ends_with(".json") {
+                        has_json_manifest = true;
+                    } else if s.ends_with(".wasm") {
+                        has_wasm = true;
+                    }
+                }
+                entries_info.push((path_buf, file.is_dir()));
             }
         }
     }
 
-    let target_base_dir = if top_levels.len() == 1 {
-        extensions_dir.to_path_buf()
+    if !has_json_manifest {
+        if has_wasm {
+            return Err(
+                "Archive is missing a manifest (.json). A companion manifest.json is required alongside the .wasm binary."
+                    .to_string(),
+            );
+        }
+        return Err(
+            "Archive is not a valid extension: missing manifest.json or .wasm binary.".to_string(),
+        );
+    }
+
+    let single_top_level = if top_levels.len() == 1 {
+        top_levels.iter().next().cloned()
+    } else {
+        None
+    };
+
+    let single_top_is_dir = single_top_level.as_ref().is_some_and(|top| {
+        entries_info.iter().any(|(p, is_dir)| {
+            let mut comps = p.components();
+            let matches_top = comps
+                .next()
+                .is_some_and(|c| c.as_os_str().to_string_lossy() == top.as_str());
+            matches_top && (*is_dir || comps.next().is_some())
+        })
+    });
+
+    // Determine whether we should unwrap an extra wrapper directory (e.g. outer/inner/manifest.json)
+    let unwrap_prefix: Option<std::path::PathBuf> = if let Some(ref top) = single_top_level {
+        if single_top_is_dir {
+            let has_direct_ext_file = entries_info.iter().any(|(p, is_dir)| {
+                if *is_dir {
+                    return false;
+                }
+                let comps: Vec<_> = p.components().collect();
+                if comps.len() == 2 && comps[0].as_os_str().to_string_lossy() == top.as_str() {
+                    let name = comps[1].as_os_str().to_string_lossy().to_lowercase();
+                    return name.ends_with(".json") || name.ends_with(".wasm");
+                }
+                false
+            });
+
+            if !has_direct_ext_file {
+                let mut second_levels = std::collections::HashSet::new();
+                for (p, is_dir) in &entries_info {
+                    let comps: Vec<_> = p.components().collect();
+                    if comps.len() >= 2
+                        && comps[0].as_os_str().to_string_lossy() == top.as_str()
+                        && (comps.len() > 2 || *is_dir)
+                    {
+                        second_levels.insert(comps[1].as_os_str().to_string_lossy().into_owned());
+                    }
+                }
+                if second_levels.len() == 1 {
+                    Some(std::path::PathBuf::from(top))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let (target_base_dir, returned_dir) = if let Some(ref top) = single_top_level {
+        if single_top_is_dir {
+            if let Some(ref strip) = unwrap_prefix {
+                let inner = entries_info
+                    .iter()
+                    .find_map(|(p, is_dir)| {
+                        let rel = p.strip_prefix(strip).ok()?;
+                        let mut comps = rel.components();
+                        let first = comps.next()?;
+                        if *is_dir || comps.next().is_some() {
+                            Some(first.as_os_str().to_string_lossy().into_owned())
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or_else(|| default_folder_name.clone());
+                (extensions_dir.to_path_buf(), extensions_dir.join(inner))
+            } else {
+                (extensions_dir.to_path_buf(), extensions_dir.join(top))
+            }
+        } else {
+            let folder = extensions_dir.join(&default_folder_name);
+            std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+            (folder.clone(), folder)
+        }
     } else {
         let folder = extensions_dir.join(&default_folder_name);
-        let _ = std::fs::create_dir_all(&folder);
-        folder
+        std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+        (folder.clone(), folder)
     };
 
     for i in 0..archive.len() {
-        let mut file = archive.by_index(i).map_err(|e| format!("Error reading zip entry #{}: {}", i, e))?;
+        let mut file =
+            archive.by_index(i).map_err(|e| format!("Error reading zip entry #{}: {}", i, e))?;
         let enclosed_name = match file.enclosed_name() {
             Some(path) => path.to_owned(),
             None => continue,
         };
+        if enclosed_name
+            .components()
+            .next()
+            .is_some_and(|c| c.as_os_str().to_string_lossy() == "__MACOSX")
+        {
+            continue;
+        }
 
-        let outpath = target_base_dir.join(enclosed_name);
+        let relative_path = if let Some(ref strip) = unwrap_prefix {
+            match enclosed_name.strip_prefix(strip) {
+                Ok(rel) if !rel.as_os_str().is_empty() => rel.to_path_buf(),
+                _ => continue,
+            }
+        } else {
+            enclosed_name
+        };
+
+        let outpath = target_base_dir.join(relative_path);
 
         if file.is_dir() {
             std::fs::create_dir_all(&outpath).map_err(|e| e.to_string())?;
@@ -461,7 +579,22 @@ fn extract_zip_extension(zip_path: &std::path::Path, extensions_dir: &std::path:
         }
     }
 
-    Ok(())
+    Ok(returned_dir)
+}
+
+fn find_imported_provider<'a>(
+    providers: &'a [ProviderInfo],
+    target_prefix: &std::path::Path,
+) -> Option<&'a ProviderInfo> {
+    if target_prefix.is_file() {
+        providers
+            .iter()
+            .find(|p| std::path::Path::new(&p.file_path) == target_prefix)
+    } else {
+        providers
+            .iter()
+            .find(|p| std::path::Path::new(&p.file_path).starts_with(target_prefix))
+    }
 }
 
 pub async fn sync_providers(state: &AppState) -> Result<(), String> {
@@ -534,17 +667,24 @@ pub async fn import_extension(state: &AppState, path: String) -> Result<Provider
 
     let target_prefix = tokio::task::spawn_blocking(move || -> Result<std::path::PathBuf, String> {
         if source_path.is_dir() {
-            let has_extension_files = std::fs::read_dir(&source_path)
+            let has_manifest = std::fs::read_dir(&source_path)
                 .map(|entries| {
                     entries.filter_map(|e| e.ok()).any(|e| {
-                        let name = e.file_name().to_string_lossy().to_lowercase();
-                        name.ends_with(".json") || name.ends_with(".wasm")
+                        let path = e.path();
+                        path.is_file()
+                            && path
+                                .extension()
+                                .and_then(|ext| ext.to_str())
+                                .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
                     })
                 })
                 .unwrap_or(false);
 
-            if !has_extension_files {
-                return Err("Selected folder does not contain an extension: missing manifest.json or .wasm binary.".to_string());
+            if !has_manifest {
+                return Err(
+                    "Selected folder is missing a manifest (.json) file at the folder root."
+                        .to_string(),
+                );
             }
 
             let dir_name = source_path.file_name()
@@ -555,21 +695,25 @@ pub async fn import_extension(state: &AppState, path: String) -> Result<Provider
         } else {
             let ext = source_path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
             if ext == "zip" {
-                extract_zip_extension(&source_path, &extensions_dir)?;
-                let stem = source_path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-                Ok(extensions_dir.join(stem))
+                extract_zip_extension(&source_path, &extensions_dir)
             } else if ext == "wasm" {
+                let matching_json = source_path.with_extension("json");
+                if !matching_json.exists() {
+                    return Err(
+                        "Standalone .wasm files require a matching .json manifest in the same folder."
+                            .to_string(),
+                    );
+                }
+
                 let file_name = source_path.file_name()
                     .ok_or_else(|| "Invalid file name".to_string())?;
                 let target_file = extensions_dir.join(file_name);
                 std::fs::copy(&source_path, &target_file)
                     .map_err(|e| format!("Failed to copy file: {}", e))?;
 
-                let matching_json = source_path.with_extension("json");
-                if matching_json.exists() {
-                    let target_json = target_file.with_extension("json");
-                    let _ = std::fs::copy(&matching_json, &target_json);
-                }
+                let target_json = target_file.with_extension("json");
+                std::fs::copy(&matching_json, &target_json)
+                    .map_err(|e| format!("Failed to copy manifest: {}", e))?;
                 Ok(target_file)
             } else {
                 Err("Unsupported format. Please select a .zip, .wasm, or extension directory.".to_string())
@@ -585,8 +729,7 @@ pub async fn import_extension(state: &AppState, path: String) -> Result<Provider
         .map_err(|e| e.to_string())?;
     let all = rx.await.map_err(|e| e.to_string())??;
 
-    let target_str = target_prefix.to_string_lossy().into_owned();
-    if let Some(matched) = all.iter().find(|p| p.file_path.contains(&target_str) || target_str.contains(&p.id)) {
+    if let Some(matched) = find_imported_provider(&all, &target_prefix) {
         return Ok(matched.clone());
     }
 
@@ -806,10 +949,24 @@ pub async fn search_provider_categorized(
     query: String,
     filter: Option<String>,
 ) -> Result<crate::providers::CategorizedSearchResult, String> {
+    search_provider_categorized_page(state, provider_id, query, filter, None).await
+}
+
+pub async fn search_provider_categorized_page(
+    state: &AppState,
+    provider_id: String,
+    query: String,
+    filter: Option<String>,
+    continuation_token: Option<String>,
+) -> Result<crate::providers::CategorizedSearchResult, String> {
     if state.provider_manager.is_lyrics_provider(&provider_id) {
         return Err(format!("Provider '{}' is a lyrics extension and cannot be searched for songs", provider_id));
     }
-    let input = crate::providers::SearchQueryInput { query, filter };
+    let input = crate::providers::SearchQueryInput {
+        query,
+        filter,
+        continuation_token,
+    };
     let results = state.provider_manager
         .search_categorized(&provider_id, &input)
         .await
@@ -2203,6 +2360,134 @@ mod tests {
 
         let disabled = parse_json_provider(&manifest_path, temp_dir.path(), "disabled").unwrap();
         assert_eq!(disabled.status, "disabled");
+    }
+
+    fn write_test_zip(zip_path: &std::path::Path, entries: &[(&str, &[u8])]) {
+        use std::io::Write;
+        let file = std::fs::File::create(zip_path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default();
+        for (name, bytes) in entries {
+            if name.ends_with('/') {
+                zip.add_directory(*name, options).unwrap();
+            } else {
+                zip.start_file(*name, options).unwrap();
+                zip.write_all(bytes).unwrap();
+            }
+        }
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn test_extract_zip_extension_mismatched_top_level_dir() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let ext_dir = temp_dir.path().join("extensions");
+        std::fs::create_dir_all(&ext_dir).unwrap();
+        let zip_path = temp_dir.path().join("my-plugin-v1.0.0.zip");
+
+        write_test_zip(
+            &zip_path,
+            &[
+                ("my-plugin/", b""),
+                ("my-plugin/manifest.json", br#"{"id":"com.example.myplugin","name":"My Plugin"}"#),
+                ("my-plugin/plugin.wasm", b"\x00asm"),
+            ],
+        );
+
+        let extracted = extract_zip_extension(&zip_path, &ext_dir).unwrap();
+        assert_eq!(extracted, ext_dir.join("my-plugin"));
+        assert!(extracted.join("manifest.json").exists());
+        assert!(extracted.join("plugin.wasm").exists());
+    }
+
+    #[test]
+    fn test_extract_zip_extension_flat_root_entries() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let ext_dir = temp_dir.path().join("extensions");
+        std::fs::create_dir_all(&ext_dir).unwrap();
+        let zip_path = temp_dir.path().join("flat-ext.zip");
+
+        write_test_zip(
+            &zip_path,
+            &[
+                ("manifest.json", br#"{"id":"flat-ext","name":"Flat Ext"}"#),
+                ("plugin.wasm", b"\x00asm"),
+            ],
+        );
+
+        let extracted = extract_zip_extension(&zip_path, &ext_dir).unwrap();
+        assert_eq!(extracted, ext_dir.join("flat-ext"));
+        assert!(extracted.join("manifest.json").exists());
+        assert!(extracted.join("plugin.wasm").exists());
+    }
+
+    #[test]
+    fn test_extract_zip_extension_unwraps_extra_wrapper_dir() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let ext_dir = temp_dir.path().join("extensions");
+        std::fs::create_dir_all(&ext_dir).unwrap();
+        let zip_path = temp_dir.path().join("release.zip");
+
+        write_test_zip(
+            &zip_path,
+            &[
+                ("outer/inner/manifest.json", br#"{"id":"inner","name":"Inner"}"#),
+                ("outer/inner/plugin.wasm", b"\x00asm"),
+            ],
+        );
+
+        let extracted = extract_zip_extension(&zip_path, &ext_dir).unwrap();
+        assert_eq!(extracted, ext_dir.join("inner"));
+        assert!(extracted.join("manifest.json").exists());
+        assert!(extracted.join("plugin.wasm").exists());
+    }
+
+    #[test]
+    fn test_extract_zip_extension_rejects_wasm_without_manifest() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let ext_dir = temp_dir.path().join("extensions");
+        std::fs::create_dir_all(&ext_dir).unwrap();
+        let zip_path = temp_dir.path().join("only-wasm.zip");
+
+        write_test_zip(&zip_path, &[("plugin.wasm", b"\x00asm")]);
+
+        let err = extract_zip_extension(&zip_path, &ext_dir).unwrap_err();
+        assert!(err.contains("manifest"), "unexpected error: {err}");
+        assert_eq!(std::fs::read_dir(&ext_dir).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn test_find_imported_provider_avoids_substring_collision() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let existing_dir = temp_dir.path().join("foo");
+        let new_dir = temp_dir.path().join("foo-bar");
+        std::fs::create_dir_all(&existing_dir).unwrap();
+        std::fs::create_dir_all(&new_dir).unwrap();
+
+        let providers = vec![ProviderInfo {
+            id: "foo".to_string(),
+            name: "Foo".to_string(),
+            author: "Tester".to_string(),
+            version: "1.0.0".to_string(),
+            file_path: existing_dir.join("plugin.wasm").to_string_lossy().into_owned(),
+            status: "enabled".to_string(),
+            error_message: None,
+            checksum: None,
+            capabilities: None,
+            homepage: None,
+            settings_schema: None,
+            priority: 0,
+            icon: None,
+            settings: None,
+            description: None,
+        }];
+
+        // Importing an extension into `foo-bar/` must NOT falsely match existing `foo`
+        assert!(find_imported_provider(&providers, &new_dir).is_none());
+        assert_eq!(
+            find_imported_provider(&providers, &existing_dir).map(|p| p.id.as_str()),
+            Some("foo")
+        );
     }
 }
 
