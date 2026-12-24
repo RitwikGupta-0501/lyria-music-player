@@ -12,12 +12,12 @@ use crate::ui::queue::render_queue_view;
 use crate::ui::theme;
 use crate::ui::{
     render_downloads_view, render_explore_view, render_extensions_view, render_home_view,
-    render_sidebar, render_window_chrome, ActiveTab, ArtworkCache,
+    render_right_drawer, render_sidebar, render_window_chrome, ActiveTab, ArtworkCache,
     DiagnosticsView, DownloadsIcons, DownloadsViewState, ExploreIcons, ExploreState,
     ExtensionsIcons, ExtensionsViewState, HomeIcons, HomeViewState, LaunchAnimationPreset,
     LaunchAnimationState, LibraryViewState, OnboardingCompletion, OnboardingState,
-    PlayerBarIcons, PlayerBarState, RemoteImageCache, SeekbarState, SettingsViewState,
-    SidebarIcons, VirtualizedTrackTable, render_floating_player_bar,
+    PlayerBarIcons, PlayerBarState, RemoteImageCache, RightDrawerState, SeekbarState,
+    SettingsViewState, SidebarIcons, VirtualizedTrackTable, render_floating_player_bar,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +38,7 @@ pub struct LyriaApp {
     pub seekbar_state: SeekbarState,
     pub track_table: VirtualizedTrackTable,
     pub library_state: LibraryViewState,
+    pub right_drawer_state: RightDrawerState,
     diagnostics_open: Arc<AtomicBool>,
     diagnostics_view: Arc<Mutex<DiagnosticsView>>,
     diagnostics_icon: Option<Arc<egui::IconData>>,
@@ -206,6 +207,7 @@ impl LyriaApp {
             seekbar_state: SeekbarState::default(),
             track_table: VirtualizedTrackTable::default(),
             library_state,
+            right_drawer_state: RightDrawerState::new(),
             diagnostics_open: Arc::new(AtomicBool::new(false)),
             diagnostics_view: Arc::new(Mutex::new(DiagnosticsView::default())),
             diagnostics_icon,
@@ -436,6 +438,16 @@ impl eframe::App for LyriaApp {
                 );
             });
 
+        // 3. Poll & Render Right Drawer (400px Queue / Lyrics / Collection Detail) before CentralPanel
+        self.right_drawer_state
+            .poll(&ctx, &self.state, &mut self.library_state);
+        render_right_drawer(
+            ui,
+            &self.state,
+            &mut self.right_drawer_state,
+            &mut self.library_state,
+        );
+
         // 4. Central Content Panel (Tab Routing)
         let mut open_diagnostics_requested = false;
         CentralPanel::default().show(ui, |ui| {
@@ -543,7 +555,8 @@ impl eframe::App for LyriaApp {
         }
 
         // 5. Floating Capsule Player Bar (SvelteKit 1:1 Port)
-        render_floating_player_bar(
+        let has_collection = self.library_state.active_collection.is_some();
+        let drawer_actions = render_floating_player_bar(
             &ctx,
             &self.state,
             &self.player_icons,
@@ -554,7 +567,18 @@ impl eframe::App for LyriaApp {
             &mut self.is_muted,
             &mut self.active_tab,
             sidebar_width,
+            self.right_drawer_state.current_animated_width,
+            self.right_drawer_state.is_queue_active(has_collection),
+            self.right_drawer_state.is_lyrics_active(has_collection),
         );
+        if drawer_actions.queue_clicked {
+            self.right_drawer_state.toggle_queue(&mut self.library_state);
+            ctx.request_repaint();
+        }
+        if drawer_actions.lyrics_toggled {
+            self.right_drawer_state.toggle_lyrics(&mut self.library_state);
+            ctx.request_repaint();
+        }
 
         if self.resolving_track_id.is_some() {
             let screen_rect = ctx.viewport_rect();
@@ -624,6 +648,7 @@ impl eframe::App for LyriaApp {
             || self.explore_state.has_in_flight()
             || self.extensions_state.has_in_flight()
             || self.resolving_track_id.is_some()
+            || self.right_drawer_state.needs_repaint(is_playing, self.library_state.active_collection.is_some())
         {
             ctx.request_repaint_after(Duration::from_millis(50)); // Repaint when async DB or stream resolution is in flight
         } else if is_playing {

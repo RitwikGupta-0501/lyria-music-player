@@ -157,7 +157,6 @@ impl ArtworkCache {
 
 pub struct PlayerBarState {
     pub fullscreen_open: bool,
-    pub lyrics_open: bool,
     pub liked_keys: HashSet<String>,
     pub pending_likes_rx: Option<tokio::sync::oneshot::Receiver<Result<Vec<lyria_core::db::queries::CanonicalSong>, String>>>,
     pub volume_scrubbing: bool,
@@ -177,7 +176,6 @@ impl PlayerBarState {
 
         Self {
             fullscreen_open: false,
-            lyrics_open: false,
             liked_keys: HashSet::new(),
             pending_likes_rx: Some(rx),
             volume_scrubbing: false,
@@ -228,6 +226,7 @@ pub struct PlayerBar<'a> {
     pub is_lyrics_active: bool,
     pub is_fullscreen_active: bool,
     pub sidebar_width: f32,
+    pub right_drawer_width: f32,
     pub is_glassy: Option<bool>,
 }
 
@@ -268,6 +267,7 @@ impl<'a> PlayerBar<'a> {
             is_lyrics_active: false,
             is_fullscreen_active: false,
             sidebar_width: 200.0,
+            right_drawer_width: 0.0,
             is_glassy: None,
         }
     }
@@ -344,6 +344,11 @@ impl<'a> PlayerBar<'a> {
         self
     }
 
+    pub fn right_drawer_width(mut self, width: f32) -> Self {
+        self.right_drawer_width = width;
+        self
+    }
+
     #[allow(dead_code)]
     pub fn glassy(mut self, is_glassy: bool) -> Self {
         self.is_glassy = Some(is_glassy);
@@ -378,7 +383,7 @@ impl<'a> PlayerBar<'a> {
         );
 
         let screen_rect = ctx.viewport_rect();
-        let available_w = screen_rect.width() - self.sidebar_width;
+        let available_w = (screen_rect.width() - self.sidebar_width - self.right_drawer_width).max(200.0);
         let center_x = self.sidebar_width + available_w / 2.0;
         let bottom_y = screen_rect.bottom() - 32.0; // 32px (2rem) above window bottom
         let pill_h = 72.0_f32;
@@ -996,7 +1001,7 @@ impl<'a> PlayerBar<'a> {
                         let queue_tint = if is_queue_active {
                             crate::ui::theme::palette().primary_glow
                         } else if queue_resp.hovered() {
-                            Color32::WHITE
+                            crate::ui::theme::palette().text_1
                         } else {
                             Color32::from_rgba_unmultiplied(crate::ui::theme::palette().text_1.r(), crate::ui::theme::palette().text_1.g(), crate::ui::theme::palette().text_1.b(), (flank_alpha as f32 * (ctrl_alpha as f32 / 255.0)) as u8)
                         };
@@ -1021,7 +1026,7 @@ impl<'a> PlayerBar<'a> {
                         let lyrics_tint = if self.is_lyrics_active {
                             crate::ui::theme::palette().primary_glow
                         } else if lyrics_resp.hovered() {
-                            Color32::WHITE
+                            crate::ui::theme::palette().text_1
                         } else {
                             Color32::from_rgba_unmultiplied(crate::ui::theme::palette().text_1.r(), crate::ui::theme::palette().text_1.g(), crate::ui::theme::palette().text_1.b(), (flank_alpha as f32 * (ctrl_alpha as f32 / 255.0)) as u8)
                         };
@@ -1218,6 +1223,12 @@ impl<'a> FullscreenOverlay<'a> {
 
 // ── Floating Player Bar Coordinator ──
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PlayerBarDrawerActions {
+    pub queue_clicked: bool,
+    pub lyrics_toggled: bool,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn render_floating_player_bar(
     ctx: &egui::Context,
@@ -1228,9 +1239,12 @@ pub fn render_floating_player_bar(
     seekbar_state: &mut SeekbarState,
     volume: &mut f32,
     is_muted: &mut bool,
-    active_tab: &mut ActiveTab,
+    _active_tab: &mut ActiveTab,
     sidebar_width: f32,
-) {
+    right_drawer_width: f32,
+    is_queue_active: bool,
+    is_lyrics_active: bool,
+) -> PlayerBarDrawerActions {
     bar_state.poll_likes();
 
     let is_playing = state.shared_audio.is_playing.load(std::sync::atomic::Ordering::Relaxed);
@@ -1305,10 +1319,11 @@ pub fn render_floating_player_bar(
         .queue_len(queue_len)
         .liked(is_liked)
         .downloaded(is_downloaded)
-        .queue_active(*active_tab == ActiveTab::Queue)
-        .lyrics_active(bar_state.lyrics_open)
+        .queue_active(is_queue_active)
+        .lyrics_active(is_lyrics_active)
         .fullscreen_active(bar_state.fullscreen_open)
         .sidebar_width(sidebar_width)
+        .right_drawer_width(right_drawer_width)
         .show(ctx, bar_state, seekbar_state);
 
     if bar_resp.play_pause_clicked {
@@ -1429,20 +1444,13 @@ pub fn render_floating_player_bar(
         }
     }
 
-    if bar_resp.queue_clicked {
-        if *active_tab == ActiveTab::Queue {
-            *active_tab = ActiveTab::Library;
-        } else {
-            *active_tab = ActiveTab::Queue;
-        }
-    }
-
-    if bar_resp.lyrics_toggled {
-        bar_state.lyrics_open = !bar_state.lyrics_open;
-    }
-
     if bar_resp.fullscreen_toggled {
         bar_state.fullscreen_open = true;
+    }
+
+    PlayerBarDrawerActions {
+        queue_clicked: bar_resp.queue_clicked,
+        lyrics_toggled: bar_resp.lyrics_toggled,
     }
 }
 

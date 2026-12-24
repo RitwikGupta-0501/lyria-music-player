@@ -501,13 +501,8 @@ impl LibraryViewState {
     ) {
         self.drain_in_flight(state);
 
-        // If a collection is open, render its full-page detail view
-        if let Some(coll) = self.active_collection.clone() {
-            self.render_collection_detail(ui, state, coll);
-            return;
-        }
-
-        // Otherwise render standard Library with sticky Header and Sub-tabs
+        // Note: collection details now open in the 400px RightDrawer alongside Library.
+        // Render standard Library with sticky Header and Sub-tabs.
         ui.vertical(|ui| {
             let header_rect = self.render_header(ui, state);
 
@@ -1033,6 +1028,7 @@ impl LibraryViewState {
 
     // ── Collection Detail Drill-Down View (1:1 CollectionDetail.svelte) ───────
 
+    #[allow(dead_code)]
     fn render_collection_detail(
         &mut self,
         ui: &mut Ui,
@@ -1605,7 +1601,7 @@ impl LibraryViewState {
         }
     }
 
-    fn play_collection_now(&mut self, coll: ActiveCollection, state: &AppState) {
+    pub(crate) fn play_collection_now(&mut self, coll: ActiveCollection, state: &AppState) {
         match coll {
             ActiveCollection::Album { id, .. } => self.play_album_now(id, state),
             ActiveCollection::Playlist { id, .. } => {
@@ -1674,13 +1670,14 @@ impl LibraryViewState {
         }
     }
 
-    fn shuffle_collection_now(&mut self, coll: ActiveCollection, state: &AppState) {
+    pub(crate) fn shuffle_collection_now(&mut self, coll: ActiveCollection, state: &AppState) {
         self.play_collection_now(coll, state);
         if let Ok(mut q) = state.queue.lock() {
             let _ = q.set_shuffle(true);
         }
     }
 
+    #[allow(dead_code)]
     fn play_tracks_at(&mut self, start_idx: usize, state: &AppState) {
         if self.collection_tracks.is_empty() || start_idx >= self.collection_tracks.len() {
             return;
@@ -1743,6 +1740,7 @@ fn set_queue_and_play(state: &AppState, queue_tracks: Vec<QueueTrack>, start_idx
     }
 }
 
+#[allow(dead_code)]
 fn is_same_track_source(a: &TrackSourceInfo, b: &TrackSourceInfo) -> bool {
     match (a, b) {
         (
@@ -1765,7 +1763,7 @@ fn is_same_track_source(a: &TrackSourceInfo, b: &TrackSourceInfo) -> bool {
     }
 }
 
-fn track_source_duration_secs(source: &TrackSourceInfo) -> Option<i64> {
+pub(crate) fn track_source_duration_secs(source: &TrackSourceInfo) -> Option<i64> {
     match source {
         TrackSourceInfo::Remote {
             duration_ms: Some(ms),
@@ -1775,6 +1773,7 @@ fn track_source_duration_secs(source: &TrackSourceInfo) -> Option<i64> {
     }
 }
 
+#[allow(dead_code)]
 fn format_track_duration(source: &TrackSourceInfo) -> String {
     match track_source_duration_secs(source) {
         Some(secs) => format!("{}:{:02}", secs / 60, secs % 60),
@@ -2102,7 +2101,7 @@ fn paint_large_folder_icon(painter: &egui::Painter, rect: Rect) {
     );
 }
 
-fn paint_collection_hero_art(ui: &mut Ui, rect: Rect, coll: &ActiveCollection) {
+pub(crate) fn paint_collection_hero_art(ui: &mut Ui, rect: Rect, coll: &ActiveCollection) {
     let painter = ui.painter_at(rect);
 
     match coll {
@@ -2138,7 +2137,7 @@ fn truncate_str(s: &str, max_chars: usize) -> String {
     }
 }
 
-fn format_duration_hm(total_secs: i64) -> String {
+pub(crate) fn format_duration_hm(total_secs: i64) -> String {
     let hours = total_secs / 3600;
     let mins = (total_secs % 3600) / 60;
     if hours > 0 {

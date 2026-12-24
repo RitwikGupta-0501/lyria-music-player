@@ -9,6 +9,7 @@ pub enum ActiveTab {
     Downloads,
     Extensions,
     Settings,
+    #[allow(dead_code)]
     Queue,
 }
 

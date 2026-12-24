@@ -6,6 +6,7 @@ pub mod seekbar;
 pub mod player_bar;
 pub mod track_table;
 pub mod queue;
+pub mod right_drawer;
 pub mod diagnostics;
 pub mod views;
 pub mod settings;
@@ -60,3 +61,4 @@ pub use home::{
 pub use views::render_settings_view;
 pub use launch_animation::{LaunchAnimationPreset, LaunchAnimationState};
 pub use onboarding::{OnboardingCompletion, OnboardingState};
+pub use right_drawer::{render_right_drawer, RightDrawerState};
