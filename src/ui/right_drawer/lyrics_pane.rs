@@ -552,7 +552,13 @@ pub fn render_lyrics_pane(
                 lyrics_state.open_search(state, None);
             }
 
-            if !lyrics_state.providers.is_empty() {
+            let enabled_providers: Vec<_> = lyrics_state
+                .providers
+                .iter()
+                .filter(|p| p.status == "enabled")
+                .cloned()
+                .collect();
+            if !enabled_providers.is_empty() {
                 ui.add_space(20.0);
                 ui.label(
                     RichText::new("TRY SEARCHING WITH:")
@@ -564,10 +570,9 @@ pub fn render_lyrics_pane(
                     .current_lyrics
                     .as_ref()
                     .map(|l| l.provider_id.clone());
-                let providers = lyrics_state.providers.clone();
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                    for p in providers {
+                    for p in enabled_providers {
                         let label = p.name.replace(" Lyrics Provider", "");
                         let is_active = active_pid.as_deref() == Some(p.id.as_str());
                         if render_provider_pill(ui, &label, is_active) {
@@ -943,7 +948,12 @@ fn render_lyrics_search_panel(
                             lyrics_state.search_provider_override = None;
                             run_search = true;
                         }
-                        let providers = lyrics_state.providers.clone();
+                        let providers: Vec<_> = lyrics_state
+                            .providers
+                            .iter()
+                            .filter(|p| p.status == "enabled")
+                            .cloned()
+                            .collect();
                         for p in providers {
                             let label = p.name.replace(" Lyrics Provider", "");
                             let active =
@@ -971,15 +981,6 @@ fn render_lyrics_search_panel(
                                         .size(10.5)
                                         .color(palette.text_2),
                                 );
-                                ui.label(
-                                    RichText::new(format!(
-                                        "{} — {}",
-                                        lyrics_state.target_artist, lyrics_state.target_title
-                                    ))
-                                    .size(12.0)
-                                    .strong()
-                                    .color(palette.text_1),
-                                );
                                 if lyrics_state.current_lyrics.is_some() {
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
@@ -997,7 +998,39 @@ fn render_lyrics_search_panel(
                                             if link.clicked() {
                                                 revert_auto = true;
                                             }
+                                            ui.with_layout(
+                                                egui::Layout::left_to_right(egui::Align::Center),
+                                                |ui| {
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            RichText::new(format!(
+                                                                "{} — {}",
+                                                                lyrics_state.target_artist,
+                                                                lyrics_state.target_title
+                                                            ))
+                                                            .size(12.0)
+                                                            .strong()
+                                                            .color(palette.text_1),
+                                                        )
+                                                        .truncate(),
+                                                    );
+                                                },
+                                            );
                                         },
+                                    );
+                                } else {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(format!(
+                                                "{} — {}",
+                                                lyrics_state.target_artist,
+                                                lyrics_state.target_title
+                                            ))
+                                            .size(12.0)
+                                            .strong()
+                                            .color(palette.text_1),
+                                        )
+                                        .truncate(),
                                     );
                                 }
                             });
@@ -1027,7 +1060,13 @@ fn render_lyrics_search_panel(
                                     .color(palette.text_1),
                             );
                             ui.add_space(6.0);
-                            ui.label(RichText::new(err).size(12.5).color(palette.text_2));
+                            ui.add_sized(
+                                vec2(300.0, 0.0),
+                                egui::Label::new(
+                                    RichText::new(err).size(12.5).color(palette.text_2),
+                                )
+                                .wrap(),
+                            );
                             ui.add_space(12.0);
                             if render_pill_button(
                                 ui,

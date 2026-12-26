@@ -253,6 +253,7 @@ impl LyricsManager {
         }
 
         let mut aggregated: Vec<LyricsSearchResultItem> = Vec::new();
+        let mut errors: Vec<String> = Vec::new();
 
         for provider_id in &candidate_providers {
             match self.provider_manager.search_lyrics(provider_id, trimmed_query).await {
@@ -260,9 +261,15 @@ impl LyricsManager {
                     aggregated.extend(items);
                 }
                 Err(e) => {
-                    tracing::warn!("Error searching lyrics on provider '{}': {}", provider_id, e);
+                    let msg = e.to_string();
+                    tracing::warn!("Error searching lyrics on provider '{}': {}", provider_id, msg);
+                    errors.push(format!("{provider_id}: {msg}"));
                 }
             }
+        }
+
+        if aggregated.is_empty() && !errors.is_empty() {
+            return Err(errors.join("; "));
         }
 
         Ok(aggregated)

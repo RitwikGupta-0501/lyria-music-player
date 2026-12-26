@@ -561,6 +561,7 @@ impl eframe::App for LyriaApp {
             &self.state,
             &self.player_icons,
             &mut self.artwork_cache,
+            &mut self.explore_image_cache,
             &mut self.player_bar_state,
             &mut self.seekbar_state,
             &mut self.volume,

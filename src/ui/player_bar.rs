@@ -639,11 +639,11 @@ impl<'a> PlayerBar<'a> {
                             bar_state.cached_title_trunc.as_ref().unwrap().2.as_str()
                         };
 
-                        // SvelteKit: --text-main (#eae8e3) when playing vs --echo-text-3 (#6e6c7a) when paused
+                        let palette = crate::ui::theme::palette();
                         let title_color = if is_playing {
-                            Color32::from_rgba_unmultiplied(234, 232, 227, flank_alpha)
+                            Color32::from_rgba_unmultiplied(palette.text_1.r(), palette.text_1.g(), palette.text_1.b(), flank_alpha)
                         } else {
-                            Color32::from_rgba_unmultiplied(110, 108, 122, flank_alpha)
+                            Color32::from_rgba_unmultiplied(palette.text_3.r(), palette.text_3.g(), palette.text_3.b(), flank_alpha)
                         };
 
                         painter.text(
@@ -1235,6 +1235,7 @@ pub fn render_floating_player_bar(
     state: &AppState,
     icons: &PlayerBarIcons,
     artwork_cache: &mut ArtworkCache,
+    remote_image_cache: &mut crate::ui::RemoteImageCache,
     bar_state: &mut PlayerBarState,
     seekbar_state: &mut SeekbarState,
     volume: &mut f32,
@@ -1271,6 +1272,19 @@ pub fn render_floating_player_bar(
 
     let track_ref = current_track.as_ref();
     artwork_cache.update(ctx, track_ref);
+    let remote_cover_url = track_ref.and_then(|t| match &t.source {
+        TrackSourceInfo::Remote { cover_art_url, .. } => {
+            cover_art_url.as_deref().filter(|u| !u.trim().is_empty())
+        }
+        TrackSourceInfo::Local { .. } => None,
+    });
+    let cover_texture = if let Some(url) = remote_cover_url {
+        remote_image_cache
+            .get_or_request(ctx, url)
+            .or(artwork_cache.texture.as_ref())
+    } else {
+        artwork_cache.texture.as_ref()
+    };
 
     let is_liked = bar_state
         .cached_canonical_key
@@ -1282,7 +1296,7 @@ pub fn render_floating_player_bar(
     if bar_state.fullscreen_open {
         let fs_resp = FullscreenOverlay::new(icons)
             .track(track_ref)
-            .cover_texture(artwork_cache.texture.as_ref())
+            .cover_texture(cover_texture)
             .playing(is_playing)
             .progress(current_secs, duration_secs)
             .show(ctx);
@@ -1310,7 +1324,7 @@ pub fn render_floating_player_bar(
     // Floating Capsule Component
     let bar_resp = PlayerBar::new(icons)
         .track(track_ref)
-        .cover_texture(artwork_cache.texture.as_ref())
+        .cover_texture(cover_texture)
         .playing(is_playing)
         .progress(current_secs, duration_secs)
         .volume(*volume, *is_muted)
