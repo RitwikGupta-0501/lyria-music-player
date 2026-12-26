@@ -678,9 +678,14 @@ impl ExploreState {
                 Ok((gen, result)) => {
                     if gen == self.feed_generation {
                         self.is_loading = false;
-                        self.is_initialized = true;
                         match result {
                             Ok(payload) => {
+                                let has_content = payload.primary_provider_id.is_some()
+                                    || !payload.spotlights.is_empty()
+                                    || !payload.global_charts.is_empty()
+                                    || !payload.new_releases.is_empty()
+                                    || !payload.trending_albums.is_empty();
+                                self.is_initialized = has_content;
                                 if payload.primary_provider_id.is_some() {
                                     self.primary_explore_provider = payload.primary_provider_id;
                                 }
@@ -699,6 +704,7 @@ impl ExploreState {
                                 self.feed_error = payload.partial_error;
                             }
                             Err(err) => {
+                                self.is_initialized = true;
                                 self.feed_error = Some(err);
                             }
                         }

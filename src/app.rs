@@ -648,6 +648,7 @@ impl eframe::App for LyriaApp {
             || self.library_state.has_in_flight()
             || self.explore_state.has_in_flight()
             || self.extensions_state.has_in_flight()
+            || self.home_state.has_in_flight()
             || self.resolving_track_id.is_some()
             || self.right_drawer_state.needs_repaint(is_playing, self.library_state.active_collection.is_some())
         {

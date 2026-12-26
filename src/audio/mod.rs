@@ -539,7 +539,7 @@ pub fn start_audio_thread(
                                 }
                                 Err(e) => {
                                     is_loading = false;
-                                    eprintln!("Audio load failed: {e}");
+                                    tracing::error!("Audio load failed: {e}");
                                     if let Some(ref tx) = events_tx {
                                         let _ = tx.send(AudioEvent::Error(e));
                                     }
@@ -598,7 +598,7 @@ pub fn start_audio_thread(
                                     if let Some(s) = &sink { s.append(tracked); }
                                 }
                                 Err(e) => {
-                                    eprintln!("Audio queue_next failed: {e}");
+                                    tracing::error!("Audio queue_next failed: {e}");
                                     if let Some(ref tx) = events_tx {
                                         let _ = tx.send(AudioEvent::Error(e));
                                     }

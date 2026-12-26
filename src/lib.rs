@@ -2180,6 +2180,13 @@ pub fn init_app_state(tokio_handle: tokio::runtime::Handle) -> Result<AppState, 
     // Copy / update extension bundles into extensions_dir
     {
         let mut source_dirs = Vec::new();
+        if let Ok(exe_path) = std::env::current_exe() {
+            if let Some(exe_dir) = exe_path.parent() {
+                source_dirs.push(exe_dir.join("extensions"));
+                #[cfg(target_os = "macos")]
+                source_dirs.push(exe_dir.join("../Resources/extensions"));
+            }
+        }
         source_dirs.push(std::path::PathBuf::from("../extensions"));
         source_dirs.push(std::path::PathBuf::from("extensions"));
 
@@ -2215,7 +2222,8 @@ pub fn init_app_state(tokio_handle: tokio::runtime::Handle) -> Result<AppState, 
     let pending_stop_acks = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let resolving_track_id = Arc::new(std::sync::Mutex::new(None));
     let (playback_event_tx, playback_event_rx) = crossbeam_channel::unbounded();
-    let ui_wake_callback = Arc::new(std::sync::Mutex::new(None));
+    let ui_wake_callback: Arc<std::sync::Mutex<Option<UiWakeCallback>>> =
+        Arc::new(std::sync::Mutex::new(None));
     let sandbox_client = Arc::new(sandbox::SandboxClient::with_idle_timeout(sandbox_idle_timeout));
     let provider_manager = Arc::new(ProviderManager::new((*sandbox_client).clone(), reqwest_client.clone(), db_tx.clone()));
     let lyrics_manager = Arc::new(lyrics::LyricsManager::new(provider_manager.clone(), db_tx.clone()));
@@ -2224,16 +2232,46 @@ pub fn init_app_state(tokio_handle: tokio::runtime::Handle) -> Result<AppState, 
         db_path.clone(),
     ));
     let in_flight_recommendation_cancel = Arc::new(std::sync::Mutex::new(None));
+    let (audio_event_tx, audio_event_rx) = crossbeam_channel::unbounded();
     let audio_thread_handle = audio::start_audio_thread(
         audio_rx,
         shared_audio.clone(),
-        None,
+        Some(audio_event_tx),
         reqwest_client.clone(),
         tokio_handle.clone(),
         db_tx.clone(),
         playback_generation.clone(),
         pending_stop_acks.clone(),
     );
+    {
+        let playback_tx = playback_event_tx.clone();
+        let wake_cb = ui_wake_callback.clone();
+        std::thread::Builder::new()
+            .name("audio-event-bridge".to_string())
+            .spawn(move || {
+                while let Ok(event) = audio_event_rx.recv() {
+                    match event {
+                        audio::AudioEvent::Error(err) => {
+                            crate::telemetry::record_error("audio", &err);
+                            let _ = playback_tx.send(PlaybackUiEvent::Error {
+                                title: "Playback Failed".to_string(),
+                                message: err,
+                            });
+                            if let Ok(guard) = wake_cb.lock() {
+                                if let Some(ref cb) = *guard {
+                                    cb();
+                                }
+                            }
+                        }
+                        audio::AudioEvent::DeviceDisconnected => {
+                            crate::telemetry::record_error("audio", "Audio output device disconnected");
+                        }
+                        audio::AudioEvent::TrackAdvanced | audio::AudioEvent::TrackEnded => {}
+                    }
+                }
+            })
+            .ok();
+    }
     let download_circuit_breaker = Arc::new(download::CircuitBreaker::default());
     let download_resolver = Arc::new(download::DownloadResolver::new(download_circuit_breaker));
     let (download_event_tx, _) = tokio::sync::broadcast::channel(256);
