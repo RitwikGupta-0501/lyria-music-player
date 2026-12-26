@@ -134,14 +134,20 @@ pub fn render_search_results_feed(
         ui.add_space(24.0);
     }
 
+    // Ensure saved album/playlist IDs are loaded for heart badges
+    explore_state.ensure_saved_loaded(state);
+
     // D. Albums Section
     if (filter == SearchFilter::All || filter == SearchFilter::Albums) && !results.albums.is_empty() {
         let max_albums = if filter == SearchFilter::All { 6 } else { usize::MAX };
         let show_see_all = filter == SearchFilter::All && results.albums.len() > max_albums;
+        let mut toggled_album: Option<AlbumItem> = None;
         if render_search_albums_section(
             ui,
             state,
             &results.albums,
+            &explore_state.saved_album_ids,
+            &mut toggled_album,
             icons,
             image_cache,
             width,
@@ -149,6 +155,9 @@ pub fn render_search_results_feed(
             show_see_all,
         ) {
             explore_state.active_search_filter = SearchFilter::Albums;
+        }
+        if let Some(album) = toggled_album {
+            explore_state.toggle_save_album(state, &album);
         }
         ui.add_space(24.0);
     }
@@ -175,10 +184,13 @@ pub fn render_search_results_feed(
     if (filter == SearchFilter::All || filter == SearchFilter::Playlists) && !results.playlists.is_empty() {
         let max_playlists = if filter == SearchFilter::All { 6 } else { usize::MAX };
         let show_see_all = filter == SearchFilter::All && results.playlists.len() > max_playlists;
+        let mut toggled_playlist: Option<PlaylistItem> = None;
         if render_search_playlists_section(
             ui,
             state,
             &results.playlists,
+            &explore_state.saved_playlist_ids,
+            &mut toggled_playlist,
             icons,
             image_cache,
             width,
@@ -186,6 +198,9 @@ pub fn render_search_results_feed(
             show_see_all,
         ) {
             explore_state.active_search_filter = SearchFilter::Playlists;
+        }
+        if let Some(pl) = toggled_playlist {
+            explore_state.toggle_save_playlist(state, &pl);
         }
         ui.add_space(24.0);
     }
@@ -1040,6 +1055,8 @@ fn render_search_albums_section(
     ui: &mut Ui,
     state: &AppState,
     albums: &[AlbumItem],
+    saved_album_ids: &std::collections::HashSet<String>,
+    toggled_album: &mut Option<AlbumItem>,
     icons: &ExploreIcons,
     image_cache: &mut RemoteImageCache,
     width: f32,
@@ -1083,7 +1100,10 @@ fn render_search_albums_section(
         .show(ui, |ui| {
             for (idx, album) in albums.iter().take(max_items).enumerate() {
                 ui.allocate_ui(vec2(col_w, card_h), |ui| {
-                    render_search_album_card(ui, state, album, icons, image_cache, col_w, card_h);
+                    let is_saved = saved_album_ids.contains(&album.id);
+                    if render_search_album_card(ui, state, album, is_saved, icons, image_cache, col_w, card_h) {
+                        *toggled_album = Some(album.clone());
+                    }
                 });
                 if (idx + 1) % num_cols == 0 {
                     ui.end_row();
@@ -1094,15 +1114,17 @@ fn render_search_albums_section(
     see_all_clicked
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_search_album_card(
     ui: &mut Ui,
     state: &AppState,
     album: &AlbumItem,
+    is_saved: bool,
     icons: &ExploreIcons,
     image_cache: &mut RemoteImageCache,
     width: f32,
     height: f32,
-) {
+) -> bool {
     let p = crate::ui::theme::palette();
     let (card_rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let is_hovered = resp.hovered();
@@ -1175,9 +1197,22 @@ fn render_search_album_card(
     let artist_galley = tp.layout_no_wrap(truncate_search_card_text(&album.artist, max_artist), FontId::proportional(11.0), p.text_2);
     tp.galley(pos2(card_rect.left() + pad, meta_y + 17.0), artist_galley, p.text_2);
 
-    if resp.clicked() {
+    let heart_clicked = crate::ui::home::shelves::render_hover_heart_badge_glyphs(
+        ui,
+        art_rect,
+        ("search_album_save", &album.id),
+        is_saved,
+        is_hovered,
+        egui_phosphor::regular::HEART,
+        egui_phosphor::fill::HEART,
+        "Save album to library",
+        "Remove album from library",
+    );
+
+    if resp.clicked() && !heart_clicked {
         play_album_item_helper(state, album, "youtube-wasm");
     }
+    heart_clicked
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1300,6 +1335,8 @@ fn render_search_playlists_section(
     ui: &mut Ui,
     state: &AppState,
     playlists: &[PlaylistItem],
+    saved_playlist_ids: &std::collections::HashSet<String>,
+    toggled_playlist: &mut Option<PlaylistItem>,
     icons: &ExploreIcons,
     image_cache: &mut RemoteImageCache,
     width: f32,
@@ -1419,7 +1456,23 @@ fn render_search_playlists_section(
                     let sub_galley = tp.layout_no_wrap(truncate_search_card_text(&sub, max_sub), FontId::proportional(11.0), p.text_2);
                     tp.galley(pos2(card_rect.left() + pad, meta_y + 17.0), sub_galley, p.text_2);
 
-                    if resp.clicked() {
+                    let is_saved = saved_playlist_ids.contains(&pl.id);
+                    let heart_clicked = crate::ui::home::shelves::render_hover_heart_badge_glyphs(
+                        ui,
+                        art_rect,
+                        ("search_playlist_save", &pl.id),
+                        is_saved,
+                        is_hovered,
+                        egui_phosphor::regular::HEART,
+                        egui_phosphor::fill::HEART,
+                        "Save playlist to library",
+                        "Remove playlist from library",
+                    );
+                    if heart_clicked {
+                        *toggled_playlist = Some(pl.clone());
+                    }
+
+                    if resp.clicked() && !heart_clicked {
                         let p_id = "youtube-wasm".to_string();
                         let track = TrackResult {
                             id: pl.id.clone(),

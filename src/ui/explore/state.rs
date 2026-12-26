@@ -328,6 +328,12 @@ pub struct ExploreState {
     pub feed_error: Option<String>,
     pending_feed_rx: Option<FeedFetchReceiver>,
     feed_generation: u64,
+
+    // Saved Library State (for Album/Playlist heart badges)
+    pub saved_album_ids: HashSet<String>,
+    pub saved_playlist_ids: HashSet<String>,
+    saved_state_loaded: bool,
+    pending_saved_rx: Option<oneshot::Receiver<(HashSet<String>, HashSet<String>)>>,
 }
 
 impl Default for ExploreState {
@@ -393,11 +399,96 @@ impl Default for ExploreState {
             feed_error: None,
             pending_feed_rx: None,
             feed_generation: 0,
+
+            saved_album_ids: HashSet::new(),
+            saved_playlist_ids: HashSet::new(),
+            saved_state_loaded: false,
+            pending_saved_rx: None,
         }
     }
 }
 
 impl ExploreState {
+    pub fn ensure_saved_loaded(&mut self, state: &AppState) {
+        if self.saved_state_loaded || self.pending_saved_rx.is_some() {
+            return;
+        }
+        let (tx, rx) = oneshot::channel();
+        self.pending_saved_rx = Some(rx);
+        let state_clone = state.clone();
+        state.tokio_handle.spawn(async move {
+            let album_ids = lyria_core::get_saved_albums(&state_clone)
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .map(|a| a.id)
+                .collect();
+            let playlist_ids = lyria_core::get_saved_playlists(&state_clone)
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .map(|p| p.id)
+                .collect();
+            let _ = tx.send((album_ids, playlist_ids));
+            state_clone.wake_ui();
+        });
+    }
+
+    pub fn toggle_save_album(&mut self, state: &AppState, album: &AlbumItem) {
+        if self.saved_album_ids.contains(&album.id) {
+            self.saved_album_ids.remove(&album.id);
+        } else {
+            self.saved_album_ids.insert(album.id.clone());
+        }
+        let id = album.id.clone();
+        let title = album.title.clone();
+        let artist = if album.artist.trim().is_empty() {
+            None
+        } else {
+            Some(album.artist.clone())
+        };
+        let cover_art_url = album.cover_art_url.clone();
+        let provider_id = album.provider_id.clone();
+        let state_clone = state.clone();
+        state.tokio_handle.spawn(async move {
+            let _ = lyria_core::toggle_save_album(
+                id,
+                title,
+                artist,
+                cover_art_url,
+                provider_id,
+                &state_clone,
+            )
+            .await;
+            state_clone.wake_ui();
+        });
+    }
+
+    pub fn toggle_save_playlist(&mut self, state: &AppState, pl: &PlaylistItem) {
+        if self.saved_playlist_ids.contains(&pl.id) {
+            self.saved_playlist_ids.remove(&pl.id);
+        } else {
+            self.saved_playlist_ids.insert(pl.id.clone());
+        }
+        let id = pl.id.clone();
+        let title = pl.title.clone();
+        let author = pl.author.clone();
+        let cover_art_url = pl.cover_art_url.clone();
+        let provider_id = pl.provider_id.clone();
+        let state_clone = state.clone();
+        state.tokio_handle.spawn(async move {
+            let _ = lyria_core::toggle_save_playlist(
+                id,
+                title,
+                author,
+                cover_art_url,
+                provider_id,
+                &state_clone,
+            )
+            .await;
+            state_clone.wake_ui();
+        });
+    }
     pub fn current_chart_tracks(&self) -> &[TrackResult] {
         match self.chart_tab {
             ChartTab::Global => &self.global_charts,
@@ -687,6 +778,23 @@ impl ExploreState {
                     self.category_error =
                         Some("Category fetch task terminated unexpectedly.".to_string());
                     ctx.request_repaint();
+                }
+            }
+        }
+
+        if let Some(mut rx) = self.pending_saved_rx.take() {
+            match rx.try_recv() {
+                Ok((albums, playlists)) => {
+                    self.saved_album_ids = albums;
+                    self.saved_playlist_ids = playlists;
+                    self.saved_state_loaded = true;
+                    ctx.request_repaint();
+                }
+                Err(oneshot::error::TryRecvError::Empty) => {
+                    self.pending_saved_rx = Some(rx);
+                }
+                Err(oneshot::error::TryRecvError::Closed) => {
+                    self.saved_state_loaded = true;
                 }
             }
         }

@@ -22,7 +22,7 @@ impl Default for AlbumCardIcons {
         Self {
             play_fill: egui_phosphor::regular::PLAY,
             heart_bold: egui_phosphor::regular::HEART,
-            heart_fill: egui_phosphor::regular::HEART,
+            heart_fill: egui_phosphor::fill::HEART,
             disc_regular: egui_phosphor::regular::DISC,
         }
     }
