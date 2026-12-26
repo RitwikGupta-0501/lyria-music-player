@@ -31,6 +31,9 @@ pub struct LyricsDrawerState {
     // Auto-scroll / manual scroll pause (4s)
     pub manual_scroll_pause_until: Option<Instant>,
     last_scrolled_line: Option<isize>,
+    scroll_offset_y: Option<f32>,
+    target_scroll_offset_y: Option<f32>,
+    pending_seek_pin: Option<(usize, u64, Instant)>,
 
     // Manual search state
     pub is_search_open: bool,
@@ -63,6 +66,10 @@ impl LyricsDrawerState {
     }
 
     pub fn needs_repaint(&self) -> bool {
+        let scroll_animating = match (self.scroll_offset_y, self.target_scroll_offset_y) {
+            (Some(cur), Some(tgt)) => (cur - tgt).abs() > 0.5,
+            _ => false,
+        };
         self.is_loading
             || self.is_searching
             || self.pending_lyrics_rx.is_some()
@@ -71,6 +78,8 @@ impl LyricsDrawerState {
             || self.pending_apply_rx.is_some()
             || self.search_debounce_at.is_some()
             || self.manual_scroll_pause_until.is_some()
+            || self.pending_seek_pin.is_some()
+            || scroll_animating
     }
 
     pub fn sync_current_track(&mut self, state: &AppState) {
@@ -138,6 +147,9 @@ impl LyricsDrawerState {
         self.is_loading = true;
         self.error = None;
         self.last_scrolled_line = None;
+        self.scroll_offset_y = None;
+        self.target_scroll_offset_y = None;
+        self.pending_seek_pin = None;
 
         let query = LyricsQuery {
             title,
@@ -592,6 +604,45 @@ pub fn render_lyrics_pane(
     }
 }
 
+fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let ch = |x: u8, y: u8| ((x as f32) + (y as f32 - x as f32) * t).round().clamp(0.0, 255.0) as u8;
+    Color32::from_rgba_unmultiplied(ch(a.r(), b.r()), ch(a.g(), b.g()), ch(a.b(), b.b()), ch(a.a(), b.a()))
+}
+
+fn build_lyric_layout_job(
+    text: &str,
+    font_size: f32,
+    focus_t: f32,
+    is_past: bool,
+    palette: theme::ThemePalette,
+    wrap_width: f32,
+) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = wrap_width.max(40.0);
+
+    let dim_upcoming = palette.text_2;
+    let dim_past = Color32::from_rgba_unmultiplied(
+        palette.text_2.r(),
+        palette.text_2.g(),
+        palette.text_2.b(),
+        100,
+    );
+    let base_inactive = if is_past { dim_past } else { dim_upcoming };
+    let color = lerp_color(base_inactive, palette.text_1, focus_t);
+    job.append(
+        text,
+        0.0,
+        egui::TextFormat {
+            font_id: FontId::proportional(font_size),
+            color,
+            ..Default::default()
+        },
+    );
+
+    job
+}
+
 fn render_synced_lyrics(
     ui: &mut Ui,
     state: &AppState,
@@ -612,11 +663,23 @@ fn render_synced_lyrics(
         .as_ref()
         .map(|l| l.provider_name.clone());
 
-    let active_idx = active_line_index(&lines, cur_ms);
+    // Optimistic seek pin so clicking a line immediately highlights that exact line while remote audio buffers
+    let mut active_idx = active_line_index(&lines, cur_ms);
+    if let Some((pinned_idx, target_ms, clicked_at)) = lyrics_state.pending_seek_pin {
+        let close_enough = cur_ms.abs_diff(target_ms) <= 600;
+        let expired = clicked_at.elapsed().as_secs_f32() >= 2.5;
+        if close_enough || expired {
+            lyrics_state.pending_seek_pin = None;
+        } else if pinned_idx < lines.len() {
+            active_idx = Some(pinned_idx);
+        }
+    }
+
     let viewport_h = ui.available_height().max(240.0);
     let top_pad = (viewport_h * 0.25).clamp(48.0, 220.0);
     let bottom_pad = (viewport_h * 0.40).clamp(120.0, 320.0);
     let time_secs = ui.input(|i| i.time);
+    let dt = ui.input(|i| i.predicted_dt).clamp(0.001, 0.05);
 
     let scroll_delta = ui.input(|i| i.smooth_scroll_delta.y);
     let container_rect = ui.available_rect_before_wrap();
@@ -628,120 +691,163 @@ fn render_synced_lyrics(
     if pointer_in_lyrics && scroll_delta.abs() > 1.0 {
         lyrics_state.manual_scroll_pause_until =
             Some(Instant::now() + std::time::Duration::from_secs(4));
+        lyrics_state.target_scroll_offset_y = None;
     }
 
     let is_paused = lyrics_state
         .manual_scroll_pause_until
         .is_some_and(|until| Instant::now() < until);
-    let should_auto_scroll = !is_paused
-        && active_idx.is_some()
-        && lyrics_state.last_scrolled_line != active_idx.map(|i| i as isize);
 
-    let mut seek_target_ms: Option<u64> = None;
+    // Smoothly ease scroll_offset_y toward target_scroll_offset_y when auto-scrolling
+    if !is_paused {
+        if let (Some(cur), Some(tgt)) = (
+            lyrics_state.scroll_offset_y,
+            lyrics_state.target_scroll_offset_y,
+        ) {
+            let diff = tgt - cur;
+            if diff.abs() > 0.5 {
+                let factor = 1.0 - (-10.0 * dt).exp();
+                lyrics_state.scroll_offset_y = Some(cur + diff * factor);
+                ui.ctx().request_repaint();
+            } else {
+                lyrics_state.scroll_offset_y = Some(tgt);
+            }
+        }
+    }
+
+    let mut seek_target: Option<(usize, u64)> = None;
     let mut open_search_clicked = false;
+    let mut active_line_rel_center_y: Option<f32> = None;
 
-    ScrollArea::vertical()
+    let mut scroll_area = ScrollArea::vertical()
         .id_salt("right_drawer_lyrics_scroll")
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            Frame::NONE
-                .inner_margin(Margin::symmetric(24, 16))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.add_space(top_pad);
+        .auto_shrink([false, false]);
+    if !is_paused {
+        if let Some(offset_y) = lyrics_state.scroll_offset_y {
+            scroll_area = scroll_area.vertical_scroll_offset(offset_y.max(0.0));
+        }
+    }
 
-                    // Instrumental intro (>= 6s)
-                    if let Some(first) = lines.first() {
-                        if first.time_ms >= 6000 {
-                            let is_intro_active = cur_ms < first.time_ms;
-                            if render_instrumental_break(ui, is_intro_active, time_secs) {
-                                seek_target_ms = Some(0);
-                            }
-                            ui.add_space(16.0);
+    let scroll_output = scroll_area.show(ui, |ui| {
+        let content_top = ui.cursor().top();
+        Frame::NONE
+            .inner_margin(Margin::symmetric(24, 16))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.add_space(top_pad);
+
+                // Instrumental intro (>= 6s)
+                if let Some(first) = lines.first() {
+                    if first.time_ms >= 6000 {
+                        let is_intro_active = cur_ms < first.time_ms;
+                        if render_instrumental_break(ui, is_intro_active, time_secs) {
+                            seek_target = Some((0, 0));
                         }
+                        ui.add_space(16.0);
                     }
+                }
 
-                    for (idx, line) in lines.iter().enumerate() {
-                        let is_active = active_idx == Some(idx);
-                        let is_past = active_idx.is_some_and(|a| idx < a);
-                        let text = if line.text.trim().is_empty() {
-                            "♪"
-                        } else {
-                            line.text.as_str()
-                        };
+                for (idx, line) in lines.iter().enumerate() {
+                    let is_active = active_idx == Some(idx);
+                    let is_past = active_idx.is_some_and(|a| idx < a);
+                    let text = if line.text.trim().is_empty() {
+                        "♪"
+                    } else {
+                        line.text.as_str()
+                    };
 
-                        let (font_size, color) = if is_active {
-                            (21.0_f32, palette.text_1)
-                        } else if is_past {
-                            let c = palette.text_2;
-                            (
-                                18.0_f32,
-                                Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 100),
-                            )
-                        } else {
-                            (18.0_f32, palette.text_2)
-                        };
+                    // Smooth per-line focus animation (0.0 -> 1.0 over 220ms)
+                    let focus_t = ui.ctx().animate_value_with_time(
+                        ui.scope_id().with(("lyric_focus", idx)),
+                        if is_active { 1.0 } else { 0.0 },
+                        0.22,
+                    );
+                    let font_size = 18.0_f32 + 3.0_f32 * focus_t;
 
-                        let text_w = ui.available_width();
-                        let rt = RichText::new(text)
-                            .size(font_size)
-                            .color(color);
-                        let rt = if is_active { rt.strong() } else { rt };
+                    let avail_w = ui.available_width().max(40.0);
+                    let pad_x = 8.0_f32;
+                    let pad_y = 6.0_f32;
+                    let job = build_lyric_layout_job(
+                        text,
+                        font_size,
+                        focus_t,
+                        is_past,
+                        *palette,
+                        (avail_w - pad_x * 2.0).max(40.0),
+                    );
+                    let galley = ui.painter().layout_job(job);
+                    let row_h = (galley.size().y + pad_y * 2.0).max(28.0);
+                    let (rect, resp) =
+                        ui.allocate_exact_size(vec2(avail_w, row_h), Sense::click());
 
-                        let resp = ui.add(
-                            egui::Button::new(rt)
-                                .fill(Color32::TRANSPARENT)
-                                .stroke(Stroke::NONE)
-                                .corner_radius(CornerRadius::same(8))
-                                .wrap()
-                                .min_size(vec2(text_w, 0.0)),
+                    // Paint hover background BEHIND text (fixes bug #1 where rect covered text)
+                    if resp.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        ui.painter().rect_filled(
+                            rect,
+                            CornerRadius::same(8),
+                            palette.surface_hover,
                         );
+                    }
 
-                        if resp.hovered() {
-                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                            ui.painter().rect_filled(
-                                resp.rect.expand2(vec2(4.0, 2.0)),
-                                CornerRadius::same(8),
-                                palette.surface_hover,
-                            );
-                        }
-                        if resp.clicked() {
-                            lyrics_state.manual_scroll_pause_until = None;
-                            seek_target_ms = Some(line.time_ms.saturating_sub(150));
-                        }
+                    // Paint galley text cleanly on top of hover background
+                    ui.painter().galley(
+                        pos2(rect.left() + pad_x, rect.top() + pad_y),
+                        galley,
+                        palette.text_1,
+                    );
 
-                        if should_auto_scroll && is_active {
-                            ui.scroll_to_rect(resp.rect, Some(egui::Align::Center));
-                            lyrics_state.last_scrolled_line = Some(idx as isize);
-                        }
+                    if resp.clicked() {
+                        lyrics_state.manual_scroll_pause_until = None;
+                        lyrics_state.pending_seek_pin =
+                            Some((idx, line.time_ms, Instant::now()));
+                        seek_target = Some((idx, line.time_ms));
+                    }
 
-                        // Instrumental break between lines (>= 7s)
-                        if let Some(next_line) = lines.get(idx + 1) {
-                            let gap_ms = next_line.time_ms.saturating_sub(line.time_ms);
-                            if gap_ms >= 7000 {
-                                let break_start = line.time_ms + 2500;
-                                let is_break_active =
-                                    cur_ms >= break_start && cur_ms < next_line.time_ms;
-                                ui.add_space(10.0);
-                                if render_instrumental_break(ui, is_break_active, time_secs) {
-                                    seek_target_ms = Some(break_start);
-                                }
+                    if is_active {
+                        active_line_rel_center_y = Some(rect.center().y - content_top);
+                    }
+
+                    // Instrumental break between lines (>= 7s)
+                    if let Some(next_line) = lines.get(idx + 1) {
+                        let gap_ms = next_line.time_ms.saturating_sub(line.time_ms);
+                        if gap_ms >= 7000 {
+                            let break_start = line.time_ms + 2500;
+                            let is_break_active =
+                                cur_ms >= break_start && cur_ms < next_line.time_ms;
+                            ui.add_space(10.0);
+                            if render_instrumental_break(ui, is_break_active, time_secs) {
+                                seek_target = Some((idx, break_start));
                             }
                         }
-
-                        ui.add_space(14.0);
                     }
 
-                    if let Some(pname) = provider_name {
-                        ui.add_space(18.0);
-                        if render_lyrics_footer(ui, &pname) {
-                            open_search_clicked = true;
-                        }
-                    }
+                    ui.add_space(10.0);
+                }
 
-                    ui.add_space(bottom_pad);
-                });
-        });
+                if let Some(pname) = provider_name {
+                    ui.add_space(18.0);
+                    if render_lyrics_footer(ui, &pname) {
+                        open_search_clicked = true;
+                    }
+                }
+
+                ui.add_space(bottom_pad);
+            });
+    });
+
+    // Update scroll targets cleanly from measured ScrollArea geometry
+    if is_paused {
+        lyrics_state.scroll_offset_y = Some(scroll_output.state.clamped_offset().y);
+    } else if let Some(rel_center_y) = active_line_rel_center_y {
+        let max_scroll = (scroll_output.content_size.y - viewport_h).max(0.0);
+        let desired = (rel_center_y - viewport_h * 0.5).clamp(0.0, max_scroll);
+        if lyrics_state.scroll_offset_y.is_none() {
+            lyrics_state.scroll_offset_y = Some(desired);
+        }
+        lyrics_state.target_scroll_offset_y = Some(desired);
+        lyrics_state.last_scrolled_line = active_idx.map(|i| i as isize);
+    }
 
     // Floating "Sync with playback" pill when user manually scrolls
     if is_paused && active_idx.is_some() {
@@ -780,7 +886,7 @@ fn render_synced_lyrics(
         }
     }
 
-    if let Some(target_ms) = seek_target_ms {
+    if let Some((_idx, target_ms)) = seek_target {
         if let Ok(tx) = state.audio_tx.lock() {
             let _ = tx.send(AudioCommand::Seek(target_ms as f64 / 1000.0));
         }
