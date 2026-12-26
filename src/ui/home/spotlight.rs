@@ -58,11 +58,12 @@ fn render_adjacent_horizons(
                 FontId::proportional(18.0),
                 crate::ui::theme::palette().primary,
             );
+            let palette = crate::ui::theme::palette();
             ui.label(
                 RichText::new("Adjacent Horizons")
                     .size(20.0)
                     .strong()
-                    .color(Color32::WHITE),
+                    .color(palette.text_1),
             );
 
             if total_horizons > 1 {
@@ -86,9 +87,9 @@ fn render_adjacent_horizons(
                         let (dot_rect, dot_resp) =
                             ui.allocate_exact_size(vec2(dot_w, 6.0), Sense::click());
                         let dot_color = if is_active {
-                            crate::ui::theme::palette().primary
+                            palette.primary
                         } else {
-                            Color32::from_rgba_unmultiplied(255, 255, 255, 60)
+                            palette.border_strong
                         };
                         ui.painter()
                             .rect_filled(dot_rect, CornerRadius::same(3), dot_color);
@@ -101,18 +102,20 @@ fn render_adjacent_horizons(
         });
 
         // Double-bezel Stage Card
+        let palette = crate::ui::theme::palette();
         let accent_color = parse_hex_color(&payload.accent_color);
         let ctx = ui.ctx().clone();
 
         egui::Frame::NONE
-            .fill(Color32::from_rgba_unmultiplied(18, 18, 22, 255))
+            .fill(palette.surface_elevated)
             .stroke(Stroke::new(
                 1.0_f32,
-                Color32::from_rgba_unmultiplied(accent_color.r(), accent_color.g(), accent_color.b(), 70),
+                Color32::from_rgba_unmultiplied(accent_color.r(), accent_color.g(), accent_color.b(), 100),
             ))
             .corner_radius(CornerRadius::same(16))
             .inner_margin(egui::Margin::symmetric(28, 26))
             .show(ui, |ui| {
+                ui.set_width(ui.available_width());
                 let avail_w = ui.available_width();
                 let is_stacked = avail_w < 780.0;
 
@@ -189,11 +192,12 @@ fn render_horizon_left(
             });
 
         // Tagline
+        let palette = crate::ui::theme::palette();
         ui.label(
             RichText::new(&payload.tagline)
                 .size(22.0)
                 .strong()
-                .color(Color32::WHITE),
+                .color(palette.text_1),
         );
 
         // Description
@@ -266,7 +270,7 @@ fn render_horizon_right(
             RichText::new("PREVIEW SOUNDSCAPE")
                 .size(11.0)
                 .strong()
-                .color(Color32::from_rgba_unmultiplied(255, 255, 255, 110)),
+                .color(crate::ui::theme::palette().text_3),
         );
 
         for track in payload.preview_tracks.iter().take(3) {
@@ -278,7 +282,7 @@ fn render_horizon_right(
                 ui.painter().rect_filled(
                     rect,
                     CornerRadius::same(8),
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 14),
+                    crate::ui::theme::palette().surface_hover,
                 );
             }
 
@@ -294,10 +298,11 @@ fn render_horizon_right(
                 .and_then(|url| image_cache.get_or_request(ctx, url));
 
             if let Some(tex) = art_tex {
-                ui.painter().image(
-                    tex.id(),
+                crate::ui::home::paint_rounded_texture(
+                    ui.painter(),
                     art_rect,
-                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                    tex.id(),
+                    6.0,
                     Color32::WHITE,
                 );
             } else {
@@ -330,7 +335,7 @@ fn render_horizon_right(
                 Align2::LEFT_TOP,
                 truncate(&track.title, 26),
                 FontId::proportional(13.0),
-                if hovered { crate::ui::theme::palette().primary } else { Color32::WHITE },
+                if hovered { crate::ui::theme::palette().primary_dark } else { crate::ui::theme::palette().text_1 },
             );
 
             ui.painter().text(
@@ -393,20 +398,19 @@ fn render_featured_daily_hero(
                 RichText::new("Spotlight")
                     .size(20.0)
                     .strong()
-                    .color(Color32::WHITE),
+                    .color(crate::ui::theme::palette().text_1),
             );
         });
 
         // Spotlight Card
+        let palette = crate::ui::theme::palette();
         egui::Frame::NONE
-            .fill(Color32::from_rgba_unmultiplied(20, 20, 24, 255))
-            .stroke(Stroke::new(
-                1.0_f32,
-                Color32::from_rgba_unmultiplied(255, 255, 255, 20),
-            ))
+            .fill(palette.surface_elevated)
+            .stroke(Stroke::new(1.0_f32, palette.border_subtle))
             .corner_radius(CornerRadius::same(16))
             .inner_margin(egui::Margin::symmetric(28, 26))
             .show(ui, |ui| {
+                ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     let art_size = 110.0_f32;
                     let (art_rect, _) = ui.allocate_exact_size(vec2(art_size, art_size), Sense::hover());
@@ -417,10 +421,11 @@ fn render_featured_daily_hero(
                         .and_then(|url| image_cache.get_or_request(&ctx, url));
 
                     if let Some(tex) = art_tex {
-                        ui.painter().image(
-                            tex.id(),
+                        crate::ui::home::paint_rounded_texture(
+                            ui.painter(),
                             art_rect,
-                            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                            tex.id(),
+                            10.0,
                             Color32::WHITE,
                         );
                     } else {
@@ -447,7 +452,7 @@ fn render_featured_daily_hero(
                             RichText::new(&featured.title)
                                 .size(22.0)
                                 .strong()
-                                .color(Color32::WHITE),
+                                .color(crate::ui::theme::palette().text_1),
                         );
 
                         ui.label(
@@ -503,18 +508,28 @@ fn render_featured_daily_hero(
 }
 
 fn render_stepper_button(ui: &mut Ui, icon: &str) -> Response {
+    let palette = crate::ui::theme::palette();
     let size = vec2(28.0, 28.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let hovered = resp.hovered();
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
 
     let bg = if hovered {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 30)
+        palette.surface_hover
     } else {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 14)
+        palette.surface_elevated
     };
-    ui.painter().rect_filled(rect, CornerRadius::same(14), bg);
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(14),
+        bg,
+        Stroke::new(1.0_f32, palette.border_subtle),
+        egui::StrokeKind::Inside,
+    );
 
-    let tint = if hovered { Color32::WHITE } else { crate::ui::theme::palette().text_2 };
+    let tint = if hovered { palette.text_1 } else { palette.text_2 };
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,

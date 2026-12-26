@@ -98,21 +98,22 @@ pub fn render_quick_picks(
                         ui.allocate_exact_size(vec2(col_w, pill_h), Sense::click());
                     let hovered = resp.hovered();
 
+                    let palette = crate::ui::theme::palette();
                     // Pill background & border styling
                     let bg_color = if is_active {
-                        Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary_dark.r(), crate::ui::theme::palette().primary_dark.g(), crate::ui::theme::palette().primary_dark.b(), 28)
+                        Color32::from_rgba_unmultiplied(palette.primary_dark.r(), palette.primary_dark.g(), palette.primary_dark.b(), 28)
                     } else if hovered {
-                        Color32::from_rgba_unmultiplied(28, 28, 34, 255)
+                        palette.surface_hover
                     } else {
-                        Color32::from_rgba_unmultiplied(20, 20, 22, 230)
+                        palette.surface_elevated
                     };
 
                     let border_color = if is_active {
-                        Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary_dark.r(), crate::ui::theme::palette().primary_dark.g(), crate::ui::theme::palette().primary_dark.b(), 110)
+                        Color32::from_rgba_unmultiplied(palette.primary_dark.r(), palette.primary_dark.g(), palette.primary_dark.b(), 140)
                     } else if hovered {
-                        Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary_dark.r(), crate::ui::theme::palette().primary_dark.g(), crate::ui::theme::palette().primary_dark.b(), 70)
+                        Color32::from_rgba_unmultiplied(palette.primary_dark.r(), palette.primary_dark.g(), palette.primary_dark.b(), 90)
                     } else {
-                        Color32::from_rgba_unmultiplied(255, 255, 255, 14)
+                        palette.border_subtle
                     };
 
                     ui.painter().rect_filled(rect, CornerRadius::same(10), bg_color);
@@ -132,10 +133,11 @@ pub fn render_quick_picks(
                         .and_then(|url| image_cache.get_or_request(&ctx, url));
 
                     if let Some(tex) = art_tex {
-                        ui.painter().image(
-                            tex.id(),
+                        crate::ui::home::paint_rounded_texture(
+                            ui.painter(),
                             art_rect,
-                            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                            tex.id(),
+                            8.0,
                             Color32::WHITE,
                         );
                     } else {
@@ -150,7 +152,7 @@ pub fn render_quick_picks(
                             Align2::CENTER_CENTER,
                             icons.disc,
                             FontId::proportional(icon_size),
-                            Color32::from_rgba_unmultiplied(255, 255, 255, 60),
+                            palette.text_3,
                         );
                     }
 
@@ -208,11 +210,11 @@ pub fn render_quick_picks(
                         icons.heart_regular
                     };
                     let heart_tint = if song.liked {
-                        crate::ui::theme::palette().primary
+                        palette.primary_dark
                     } else if heart_hovered {
-                        Color32::WHITE
+                        palette.text_1
                     } else {
-                        Color32::from_rgba_unmultiplied(255, 255, 255, 80)
+                        palette.text_3
                     };
 
                     let heart_icon_size = 15.0;
@@ -239,11 +241,9 @@ pub fn render_quick_picks(
                     let text_w = (text_right - text_left).max(20.0);
 
                     let title_color = if is_active {
-                        crate::ui::theme::palette().primary
-                    } else if hovered {
-                        Color32::WHITE
+                        palette.primary_dark
                     } else {
-                        Color32::from_rgb(240, 240, 243)
+                        palette.text_1
                     };
 
                     let title_pos = pos2(text_left, rect.center().y - 14.0);
@@ -262,10 +262,16 @@ pub fn render_quick_picks(
                         .map(format_duration_ms)
                         .unwrap_or_default();
 
+                    let clean_artist = song
+                        .artist
+                        .trim_start_matches("Song • ")
+                        .trim_start_matches("Video • ")
+                        .trim_start_matches("Track • ")
+                        .trim();
                     let sub_text = if !duration_str.is_empty() {
-                        format!("{} • {}", truncate_chars(&song.artist, 16), duration_str)
+                        format!("{} • {}", truncate_chars(clean_artist, 22), duration_str)
                     } else {
-                        truncate_chars(&song.artist, 20)
+                        truncate_chars(clean_artist, 26)
                     };
 
                     ui.painter().text(

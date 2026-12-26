@@ -35,6 +35,7 @@ pub fn render_home_view(
 
         // Scrollable Body
         egui::ScrollArea::vertical()
+            .id_salt("home_main_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.add_space(20.0);
@@ -130,4 +131,124 @@ pub fn render_home_view(
                     });
             });
     });
+}
+
+fn rounded_rect_points(rect: egui::Rect, radius: f32, segs_per_corner: usize) -> Vec<egui::Pos2> {
+    let r = radius.min(rect.width() * 0.5).min(rect.height() * 0.5).max(0.0);
+    let mut pts = Vec::with_capacity((segs_per_corner + 1) * 4);
+    let corners = [
+        (egui::pos2(rect.right() - r, rect.top() + r), -std::f32::consts::FRAC_PI_2),
+        (egui::pos2(rect.right() - r, rect.bottom() - r), 0.0),
+        (egui::pos2(rect.left() + r, rect.bottom() - r), std::f32::consts::FRAC_PI_2),
+        (egui::pos2(rect.left() + r, rect.top() + r), std::f32::consts::PI),
+    ];
+    for (center, start_angle) in corners {
+        for i in 0..=segs_per_corner {
+            let t = i as f32 / segs_per_corner as f32;
+            let angle = start_angle + t * std::f32::consts::FRAC_PI_2;
+            pts.push(egui::pos2(
+                center.x + r * angle.cos(),
+                center.y + r * angle.sin(),
+            ));
+        }
+    }
+    pts
+}
+
+pub(crate) fn paint_rounded_texture(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    tex_id: egui::TextureId,
+    radius: f32,
+    tint: egui::Color32,
+) {
+    let pts = rounded_rect_points(rect, radius, 8);
+    let w = rect.width().max(1.0);
+    let h = rect.height().max(1.0);
+    let uv_of = |p: egui::Pos2| egui::pos2((p.x - rect.left()) / w, (p.y - rect.top()) / h);
+
+    let mut mesh = egui::Mesh::with_texture(tex_id);
+    let center = rect.center();
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: center,
+        uv: uv_of(center),
+        color: tint,
+    });
+    for p in &pts {
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: *p,
+            uv: uv_of(*p),
+            color: tint,
+        });
+    }
+    let count = pts.len() as u32;
+    for i in 0..count {
+        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % count);
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+pub(crate) fn paint_rounded_gradient(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    start_c: egui::Color32,
+    end_c: egui::Color32,
+    radius: f32,
+) {
+    let pts = rounded_rect_points(rect, radius, 10);
+    let h = rect.height().max(1.0);
+    let lerp = |a: u8, b: u8, t: f32| {
+        ((a as f32) + (b as f32 - a as f32) * t).round().clamp(0.0, 255.0) as u8
+    };
+    let color_at = |y: f32| {
+        let t = ((y - rect.top()) / h).clamp(0.0, 1.0);
+        egui::Color32::from_rgba_unmultiplied(
+            lerp(start_c.r(), end_c.r(), t),
+            lerp(start_c.g(), end_c.g(), t),
+            lerp(start_c.b(), end_c.b(), t),
+            lerp(start_c.a(), end_c.a(), t),
+        )
+    };
+
+    let mut mesh = egui::Mesh::default();
+    let center = rect.center();
+    mesh.colored_vertex(center, color_at(center.y));
+    for p in &pts {
+        mesh.colored_vertex(*p, color_at(p.y));
+    }
+    let count = pts.len() as u32;
+    for i in 0..count {
+        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % count);
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+pub(crate) fn paint_circle_texture(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    radius: f32,
+    tex_id: egui::TextureId,
+    tint: egui::Color32,
+) {
+    let segs = 48usize;
+    let mut mesh = egui::Mesh::with_texture(tex_id);
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: center,
+        uv: egui::pos2(0.5, 0.5),
+        color: tint,
+    });
+    for i in 0..segs {
+        let angle = (i as f32 / segs as f32) * std::f32::consts::TAU;
+        let dx = angle.cos();
+        let dy = angle.sin();
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: egui::pos2(center.x + radius * dx, center.y + radius * dy),
+            uv: egui::pos2(0.5 + 0.5 * dx, 0.5 + 0.5 * dy),
+            color: tint,
+        });
+    }
+    for i in 0..segs {
+        mesh.add_triangle(0, 1 + i as u32, 1 + ((i + 1) % segs) as u32);
+    }
+    painter.add(egui::Shape::mesh(mesh));
 }

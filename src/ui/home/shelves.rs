@@ -103,7 +103,9 @@ fn render_jump_back_in_shelf(
         });
 
         // Horizontal Carousel
-        egui::ScrollArea::horizontal()
+        let scroll_out = egui::ScrollArea::horizontal()
+            .id_salt("home_jump_back_scroll")
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .auto_shrink([false, false])
             .horizontal_scroll_offset(home_state.jump_back_scroll_offset)
             .show(ui, |ui| {
@@ -123,10 +125,11 @@ fn render_jump_back_in_shelf(
                             .and_then(|url| image_cache.get_or_request(&ctx, url));
 
                         if let Some(tex) = art_tex {
-                            ui.painter().image(
-                                tex.id(),
+                            crate::ui::home::paint_rounded_texture(
+                                ui.painter(),
                                 art_rect,
-                                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                                tex.id(),
+                                8.0,
                                 Color32::WHITE,
                             );
                         } else {
@@ -140,7 +143,7 @@ fn render_jump_back_in_shelf(
                                 Align2::CENTER_CENTER,
                                 icons.disc,
                                 FontId::proportional(32.0),
-                                Color32::from_rgba_unmultiplied(255, 255, 255, 60),
+                                crate::ui::theme::palette().text_3,
                             );
                         }
 
@@ -190,7 +193,7 @@ fn render_jump_back_in_shelf(
                             Align2::LEFT_TOP,
                             truncate(&session.title, 20),
                             FontId::proportional(13.5),
-                            if hovered { crate::ui::theme::palette().primary } else { Color32::WHITE },
+                            if hovered { crate::ui::theme::palette().primary_dark } else { crate::ui::theme::palette().text_1 },
                         );
 
                         ui.painter().text(
@@ -207,6 +210,7 @@ fn render_jump_back_in_shelf(
                     }
                 });
             });
+        home_state.jump_back_scroll_offset = scroll_out.state.clamped_offset().x;
 
         if let Some(session) = play_session_item {
             home_state.play_incomplete_session(state, &session);
@@ -228,6 +232,7 @@ fn render_daily_discover_carousel(
     let ctx = ui.ctx().clone();
 
     let mut play_track: Option<FederatedTrack> = None;
+    let mut toggle_like_track: Option<FederatedTrack> = None;
 
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing = vec2(0.0, 14.0);
@@ -247,7 +252,7 @@ fn render_daily_discover_carousel(
                 RichText::new("Daily Discover")
                     .size(20.0)
                     .strong()
-                    .color(Color32::WHITE),
+                    .color(crate::ui::theme::palette().text_1),
             );
 
             let total_w = tracks.len() as f32 * card_w + (tracks.len().saturating_sub(1) as f32) * spacing;
@@ -268,7 +273,9 @@ fn render_daily_discover_carousel(
         });
 
         // Horizontal Track Container
-        egui::ScrollArea::horizontal()
+        let scroll_out = egui::ScrollArea::horizontal()
+            .id_salt("home_discover_scroll")
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .auto_shrink([false, false])
             .horizontal_scroll_offset(home_state.discover_scroll_offset)
             .show(ui, |ui| {
@@ -288,10 +295,11 @@ fn render_daily_discover_carousel(
                             .and_then(|url| image_cache.get_or_request(&ctx, url));
 
                         if let Some(tex) = art_tex {
-                            ui.painter().image(
-                                tex.id(),
+                            crate::ui::home::paint_rounded_texture(
+                                ui.painter(),
                                 art_rect,
-                                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                                tex.id(),
+                                8.0,
                                 Color32::WHITE,
                             );
                         } else {
@@ -305,7 +313,7 @@ fn render_daily_discover_carousel(
                                 Align2::CENTER_CENTER,
                                 icons.disc,
                                 FontId::proportional(32.0),
-                                Color32::from_rgba_unmultiplied(255, 255, 255, 60),
+                                crate::ui::theme::palette().text_3,
                             );
                         }
 
@@ -327,6 +335,19 @@ fn render_daily_discover_carousel(
                             );
                         }
 
+                        // Hover / Liked heart badge (top-right, matching SvelteKit TrackCard)
+                        let heart_clicked = render_hover_heart_badge(
+                            ui,
+                            art_rect,
+                            ("discover_like", &track.canonical_key),
+                            track.liked,
+                            hovered,
+                            icons,
+                        );
+                        if heart_clicked {
+                            toggle_like_track = Some(track.clone());
+                        }
+
                         // Title & Artist
                         let text_y = art_rect.bottom() + 8.0;
                         ui.painter().text(
@@ -334,7 +355,7 @@ fn render_daily_discover_carousel(
                             Align2::LEFT_TOP,
                             truncate(&track.title, 20),
                             FontId::proportional(13.5),
-                            if hovered { crate::ui::theme::palette().primary } else { Color32::WHITE },
+                            if hovered { crate::ui::theme::palette().primary_dark } else { crate::ui::theme::palette().text_1 },
                         );
 
                         ui.painter().text(
@@ -345,13 +366,17 @@ fn render_daily_discover_carousel(
                             crate::ui::theme::palette().text_2,
                         );
 
-                        if resp.clicked() {
+                        if resp.clicked() && !heart_clicked {
                             play_track = Some(track.clone());
                         }
                     }
                 });
             });
+        home_state.discover_scroll_offset = scroll_out.state.clamped_offset().x;
 
+        if let Some(track) = toggle_like_track {
+            home_state.toggle_like(state, &track);
+        }
         if let Some(track) = play_track {
             home_state.play_federated_track(state, &track);
         }
@@ -441,7 +466,7 @@ fn render_heavy_rotation_column(
                 RichText::new("Heavy Rotation")
                     .size(20.0)
                     .strong()
-                    .color(Color32::WHITE),
+                    .color(crate::ui::theme::palette().text_1),
             );
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -468,7 +493,9 @@ fn render_heavy_rotation_column(
                 let card_h = 160.0_f32;
                 let spacing = 14.0_f32;
 
-                egui::ScrollArea::horizontal()
+                let scroll_out = egui::ScrollArea::horizontal()
+                    .id_salt("home_artists_scroll")
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                     .auto_shrink([false, false])
                     .horizontal_scroll_offset(home_state.artists_scroll_offset)
                     .show(ui, |ui| {
@@ -490,28 +517,25 @@ fn render_heavy_rotation_column(
                                     .and_then(|url| image_cache.get_or_request(&ctx, url));
 
                                 if let Some(tex) = art_tex {
-                                    let art_rect = Rect::from_center_size(
+                                    crate::ui::home::paint_circle_texture(
+                                        ui.painter(),
                                         avatar_center,
-                                        vec2(avatar_radius * 2.0, avatar_radius * 2.0),
-                                    );
-                                    ui.painter().image(
+                                        avatar_radius,
                                         tex.id(),
-                                        art_rect,
-                                        Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
                                         Color32::WHITE,
                                     );
                                 } else {
                                     ui.painter().circle_filled(
                                         avatar_center,
                                         avatar_radius,
-                                        Color32::from_rgb(30, 30, 38),
+                                        crate::ui::theme::palette().surface_elevated,
                                     );
                                     ui.painter().text(
                                         avatar_center,
                                         Align2::CENTER_CENTER,
                                         icons.user,
                                         FontId::proportional(28.0),
-                                        Color32::from_rgba_unmultiplied(255, 255, 255, 60),
+                                        crate::ui::theme::palette().text_3,
                                     );
                                 }
 
@@ -530,18 +554,21 @@ fn render_heavy_rotation_column(
                                     Align2::CENTER_TOP,
                                     truncate(&artist.artist, 14),
                                     FontId::proportional(12.5),
-                                    if hovered { crate::ui::theme::palette().primary } else { Color32::WHITE },
+                                    if hovered { crate::ui::theme::palette().primary_dark } else { crate::ui::theme::palette().text_1 },
                                 );
                             }
                         });
                     });
+                home_state.artists_scroll_offset = scroll_out.state.clamped_offset().x;
             }
             HeavyRotationTab::Albums => {
                 let card_w = 140.0_f32;
                 let card_h = 196.0_f32;
                 let spacing = 14.0_f32;
 
-                egui::ScrollArea::horizontal()
+                let scroll_out = egui::ScrollArea::horizontal()
+                    .id_salt("home_albums_scroll")
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                     .auto_shrink([false, false])
                     .horizontal_scroll_offset(home_state.albums_scroll_offset)
                     .show(ui, |ui| {
@@ -561,10 +588,11 @@ fn render_heavy_rotation_column(
                                     .and_then(|url| image_cache.get_or_request(&ctx, url));
 
                                 if let Some(tex) = art_tex {
-                                    ui.painter().image(
-                                        tex.id(),
+                                    crate::ui::home::paint_rounded_texture(
+                                        ui.painter(),
                                         art_rect,
-                                        Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                                        tex.id(),
+                                        8.0,
                                         Color32::WHITE,
                                     );
                                 } else {
@@ -590,7 +618,7 @@ fn render_heavy_rotation_column(
                                     Align2::LEFT_TOP,
                                     truncate(&album.album_title, 16),
                                     FontId::proportional(12.5),
-                                    if hovered { crate::ui::theme::palette().primary } else { Color32::WHITE },
+                                    if hovered { crate::ui::theme::palette().primary_dark } else { crate::ui::theme::palette().text_1 },
                                 );
 
                                 if !album.artist.is_empty() {
@@ -605,6 +633,7 @@ fn render_heavy_rotation_column(
                             }
                         });
                     });
+                home_state.albums_scroll_offset = scroll_out.state.clamped_offset().x;
             }
         }
     });
@@ -624,6 +653,7 @@ fn render_forgotten_favorites_column(
     let ctx = ui.ctx().clone();
 
     let mut play_track: Option<FederatedTrack> = None;
+    let mut toggle_like_track: Option<FederatedTrack> = None;
 
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing = vec2(0.0, 14.0);
@@ -643,7 +673,7 @@ fn render_forgotten_favorites_column(
                 RichText::new("Forgotten Favorites")
                     .size(20.0)
                     .strong()
-                    .color(Color32::WHITE),
+                    .color(crate::ui::theme::palette().text_1),
             );
 
             let total_w = tracks.len() as f32 * card_w + (tracks.len().saturating_sub(1) as f32) * spacing;
@@ -664,7 +694,9 @@ fn render_forgotten_favorites_column(
         });
 
         // Horizontal Track Container
-        egui::ScrollArea::horizontal()
+        let scroll_out = egui::ScrollArea::horizontal()
+            .id_salt("home_forgotten_scroll")
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .auto_shrink([false, false])
             .horizontal_scroll_offset(home_state.forgotten_scroll_offset)
             .show(ui, |ui| {
@@ -715,13 +747,25 @@ fn render_forgotten_favorites_column(
                             );
                         }
 
+                        let heart_clicked = render_hover_heart_badge(
+                            ui,
+                            art_rect,
+                            ("forgotten_like", &track.canonical_key),
+                            track.liked,
+                            hovered,
+                            icons,
+                        );
+                        if heart_clicked {
+                            toggle_like_track = Some(track.clone());
+                        }
+
                         let text_y = art_rect.bottom() + 6.0;
                         ui.painter().text(
                             pos2(rect.min.x, text_y),
                             Align2::LEFT_TOP,
                             truncate(&track.title, 16),
                             FontId::proportional(12.5),
-                            if hovered { crate::ui::theme::palette().primary } else { Color32::WHITE },
+                            if hovered { crate::ui::theme::palette().primary_dark } else { crate::ui::theme::palette().text_1 },
                         );
 
                         ui.painter().text(
@@ -732,17 +776,113 @@ fn render_forgotten_favorites_column(
                             crate::ui::theme::palette().text_2,
                         );
 
-                        if resp.clicked() {
+                        if resp.clicked() && !heart_clicked {
                             play_track = Some(track.clone());
                         }
                     }
                 });
             });
+        home_state.forgotten_scroll_offset = scroll_out.state.clamped_offset().x;
 
+        if let Some(track) = toggle_like_track {
+            home_state.toggle_like(state, &track);
+        }
         if let Some(track) = play_track {
             home_state.play_federated_track(state, &track);
         }
     });
+}
+
+fn render_hover_heart_badge(
+    ui: &mut Ui,
+    art_rect: Rect,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    is_liked: bool,
+    card_hovered: bool,
+    icons: &HomeIcons,
+) -> bool {
+    render_hover_heart_badge_glyphs(
+        ui,
+        art_rect,
+        id_salt,
+        is_liked,
+        card_hovered,
+        icons.heart_regular,
+        icons.heart_fill,
+        "Save to favorites",
+        "Remove from favorites",
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_hover_heart_badge_glyphs(
+    ui: &mut Ui,
+    art_rect: Rect,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    is_liked: bool,
+    card_hovered: bool,
+    heart_regular: &str,
+    heart_fill: &str,
+    tooltip_add: &str,
+    tooltip_remove: &str,
+) -> bool {
+    if !is_liked && !card_hovered {
+        return false;
+    }
+
+    let palette = crate::ui::theme::palette();
+    let center = pos2(art_rect.right() - 18.0, art_rect.top() + 18.0);
+    let hit_rect = Rect::from_center_size(center, vec2(28.0, 28.0));
+    let resp = ui.interact(hit_rect, ui.scope_id().with(id_salt), Sense::click());
+    let hovered = resp.hovered();
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+
+    let (bg, border) = if is_liked {
+        (
+            Color32::from_rgba_unmultiplied(45, 35, 25, 230),
+            Stroke::new(1.0_f32, palette.primary),
+        )
+    } else if hovered {
+        (
+            Color32::from_rgba_unmultiplied(30, 32, 40, 240),
+            Stroke::new(1.0_f32, palette.primary),
+        )
+    } else {
+        (
+            Color32::from_rgba_unmultiplied(18, 20, 26, 215),
+            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 45)),
+        )
+    };
+
+    ui.painter().circle_filled(center, 13.0, bg);
+    ui.painter().circle_stroke(center, 13.0, border);
+
+    let (glyph, family, tint) = if is_liked {
+        (
+            heart_fill,
+            egui::FontFamily::Name("phosphor-fill".into()),
+            palette.primary_glow,
+        )
+    } else {
+        (
+            heart_regular,
+            egui::FontFamily::Proportional,
+            Color32::WHITE,
+        )
+    };
+
+    ui.painter().text(
+        center,
+        Align2::CENTER_CENTER,
+        glyph,
+        FontId::new(14.0, family),
+        tint,
+    );
+
+    resp.on_hover_text(if is_liked { tooltip_remove } else { tooltip_add })
+        .clicked()
 }
 
 fn render_rot_tab(
@@ -751,35 +891,46 @@ fn render_rot_tab(
     icon: &str,
     is_active: bool,
 ) -> Response {
+    let palette = crate::ui::theme::palette();
     let padding = vec2(10.0, 5.0);
+    let text_color = if is_active {
+        palette.primary_dark
+    } else {
+        palette.text_2
+    };
     let galley = ui.painter().layout_no_wrap(
         label.to_string(),
         FontId::proportional(11.5),
-        if is_active { Color32::WHITE } else { crate::ui::theme::palette().text_2 },
+        text_color,
     );
 
     let btn_size = vec2(14.0 + 6.0 + galley.size().x + padding.x * 2.0, 26.0);
     let (rect, resp) = ui.allocate_exact_size(btn_size, Sense::click());
     let hovered = resp.hovered();
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
 
     let bg = if is_active {
-        Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary_dark.r(), crate::ui::theme::palette().primary_dark.g(), crate::ui::theme::palette().primary_dark.b(), 40)
+        Color32::from_rgba_unmultiplied(
+            palette.primary_dark.r(),
+            palette.primary_dark.g(),
+            palette.primary_dark.b(),
+            32,
+        )
     } else if hovered {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 20)
+        palette.surface_hover
     } else {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 10)
+        palette.surface_elevated
     };
 
-    ui.painter().rect_filled(rect, CornerRadius::same(13), bg);
-
-    if is_active {
-        ui.painter().rect_stroke(
-            rect,
-            CornerRadius::same(13),
-            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(212, 168, 110, 120)),
-            egui::StrokeKind::Inside,
-        );
-    }
+    let stroke = if is_active {
+        Stroke::new(1.0_f32, palette.primary)
+    } else {
+        Stroke::new(1.0_f32, palette.border_subtle)
+    };
+    ui.painter()
+        .rect(rect, CornerRadius::same(13), bg, stroke, egui::StrokeKind::Inside);
 
     let icon_center = pos2(rect.min.x + padding.x + 6.0, rect.center().y);
     ui.painter().text(
@@ -787,34 +938,44 @@ fn render_rot_tab(
         Align2::CENTER_CENTER,
         icon,
         FontId::proportional(12.0),
-        if is_active { crate::ui::theme::palette().primary } else { crate::ui::theme::palette().text_2 },
+        text_color,
     );
 
     let text_pos = pos2(rect.min.x + padding.x + 16.0, rect.center().y - galley.size().y / 2.0);
-    ui.painter().galley(text_pos, galley, if is_active { Color32::WHITE } else { crate::ui::theme::palette().text_2 });
+    ui.painter().galley(text_pos, galley, text_color);
 
     resp
 }
 
 fn render_shelf_chevron(ui: &mut Ui, icon: &str, enabled: bool) -> Response {
+    let palette = crate::ui::theme::palette();
     let size = vec2(26.0, 26.0);
     let (rect, resp) = ui.allocate_exact_size(
         size,
         if enabled { Sense::click() } else { Sense::hover() },
     );
     let hovered = resp.hovered() && enabled;
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
 
     let bg = if hovered {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 30)
+        palette.surface_hover
     } else {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 12)
+        palette.surface_elevated
     };
-    ui.painter().rect_filled(rect, CornerRadius::same(13), bg);
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(13),
+        bg,
+        Stroke::new(1.0_f32, palette.border_subtle),
+        egui::StrokeKind::Inside,
+    );
 
     let tint = if enabled {
-        if hovered { Color32::WHITE } else { crate::ui::theme::palette().text_2 }
+        if hovered { palette.text_1 } else { palette.text_2 }
     } else {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 40)
+        Color32::from_rgba_unmultiplied(palette.text_3.r(), palette.text_3.g(), palette.text_3.b(), 120)
     };
 
     ui.painter().text(
