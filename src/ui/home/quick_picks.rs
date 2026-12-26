@@ -9,7 +9,7 @@ use lyria_core::db::canonical::FederatedTrack;
 use crate::ui::explore::image_cache::RemoteImageCache;
 use crate::ui::home::icons::HomeIcons;
 use crate::ui::home::state::HomeViewState;
-use crate::ui::theme::{ECHO_PRIMARY, ECHO_TEXT_2};
+
 
 pub fn render_quick_picks(
     ui: &mut Ui,
@@ -50,13 +50,13 @@ pub fn render_quick_picks(
                 Align2::CENTER_CENTER,
                 icons.lightning_fill,
                 FontId::proportional(icon_size),
-                ECHO_PRIMARY,
+                crate::ui::theme::palette().primary,
             );
             ui.label(
                 RichText::new("Quick Picks")
                     .size(20.0)
                     .strong()
-                    .color(Color32::WHITE),
+                    .color(crate::ui::theme::palette().text_1),
             );
         });
 
@@ -98,21 +98,22 @@ pub fn render_quick_picks(
                         ui.allocate_exact_size(vec2(col_w, pill_h), Sense::click());
                     let hovered = resp.hovered();
 
+                    let palette = crate::ui::theme::palette();
                     // Pill background & border styling
                     let bg_color = if is_active {
-                        Color32::from_rgba_unmultiplied(181, 142, 98, 28)
+                        Color32::from_rgba_unmultiplied(palette.primary_dark.r(), palette.primary_dark.g(), palette.primary_dark.b(), 28)
                     } else if hovered {
-                        Color32::from_rgba_unmultiplied(28, 28, 34, 255)
+                        palette.surface_hover
                     } else {
-                        Color32::from_rgba_unmultiplied(20, 20, 22, 230)
+                        palette.surface_elevated
                     };
 
                     let border_color = if is_active {
-                        Color32::from_rgba_unmultiplied(181, 142, 98, 110)
+                        Color32::from_rgba_unmultiplied(palette.primary_dark.r(), palette.primary_dark.g(), palette.primary_dark.b(), 140)
                     } else if hovered {
-                        Color32::from_rgba_unmultiplied(181, 142, 98, 70)
+                        Color32::from_rgba_unmultiplied(palette.primary_dark.r(), palette.primary_dark.g(), palette.primary_dark.b(), 90)
                     } else {
-                        Color32::from_rgba_unmultiplied(255, 255, 255, 14)
+                        palette.border_subtle
                     };
 
                     ui.painter().rect_filled(rect, CornerRadius::same(10), bg_color);
@@ -132,17 +133,18 @@ pub fn render_quick_picks(
                         .and_then(|url| image_cache.get_or_request(&ctx, url));
 
                     if let Some(tex) = art_tex {
-                        ui.painter().image(
-                            tex.id(),
+                        crate::ui::home::paint_rounded_texture(
+                            ui.painter(),
                             art_rect,
-                            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                            tex.id(),
+                            8.0,
                             Color32::WHITE,
                         );
                     } else {
                         ui.painter().rect_filled(
                             art_rect,
                             CornerRadius::same(6),
-                            Color32::from_rgb(26, 26, 32),
+                            crate::ui::theme::palette().surface_elevated,
                         );
                         let icon_size = 22.0;
                         ui.painter().text(
@@ -150,7 +152,7 @@ pub fn render_quick_picks(
                             Align2::CENTER_CENTER,
                             icons.disc,
                             FontId::proportional(icon_size),
-                            Color32::from_rgba_unmultiplied(255, 255, 255, 60),
+                            palette.text_3,
                         );
                     }
 
@@ -175,7 +177,7 @@ pub fn render_quick_picks(
                                 pos2(bx, bottom_y - h),
                                 pos2(bx + bar_w, bottom_y),
                             );
-                            ui.painter().rect_filled(bar_rect, CornerRadius::same(1), ECHO_PRIMARY);
+                            ui.painter().rect_filled(bar_rect, CornerRadius::same(1), crate::ui::theme::palette().primary);
                         }
                     } else if hovered {
                         ui.painter().rect_filled(
@@ -208,11 +210,11 @@ pub fn render_quick_picks(
                         icons.heart_regular
                     };
                     let heart_tint = if song.liked {
-                        ECHO_PRIMARY
+                        palette.primary_dark
                     } else if heart_hovered {
-                        Color32::WHITE
+                        palette.text_1
                     } else {
-                        Color32::from_rgba_unmultiplied(255, 255, 255, 80)
+                        palette.text_3
                     };
 
                     let heart_icon_size = 15.0;
@@ -239,11 +241,9 @@ pub fn render_quick_picks(
                     let text_w = (text_right - text_left).max(20.0);
 
                     let title_color = if is_active {
-                        ECHO_PRIMARY
-                    } else if hovered {
-                        Color32::WHITE
+                        palette.primary_dark
                     } else {
-                        Color32::from_rgb(240, 240, 243)
+                        palette.text_1
                     };
 
                     let title_pos = pos2(text_left, rect.center().y - 14.0);
@@ -262,10 +262,16 @@ pub fn render_quick_picks(
                         .map(format_duration_ms)
                         .unwrap_or_default();
 
+                    let clean_artist = song
+                        .artist
+                        .trim_start_matches("Song • ")
+                        .trim_start_matches("Video • ")
+                        .trim_start_matches("Track • ")
+                        .trim();
                     let sub_text = if !duration_str.is_empty() {
-                        format!("{} • {}", truncate_chars(&song.artist, 16), duration_str)
+                        format!("{} • {}", truncate_chars(clean_artist, 22), duration_str)
                     } else {
-                        truncate_chars(&song.artist, 20)
+                        truncate_chars(clean_artist, 26)
                     };
 
                     ui.painter().text(
@@ -273,7 +279,7 @@ pub fn render_quick_picks(
                         Align2::LEFT_TOP,
                         sub_text,
                         FontId::proportional(11.5),
-                        ECHO_TEXT_2,
+                        crate::ui::theme::palette().text_2,
                     );
 
                     // Card click (if heart wasn't clicked)

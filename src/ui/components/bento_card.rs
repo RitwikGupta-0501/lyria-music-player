@@ -2,7 +2,6 @@ use egui::{
     vec2, Color32, CornerRadius, FontId, Response, Stroke, Ui,
 };
 
-use crate::ui::theme::{ECHO_BORDER, TEXT_MUTED, TEXT_PRIMARY};
 use super::buttons::bento_button;
 
 pub struct BentoCard;
@@ -25,7 +24,7 @@ impl BentoCard {
 
         let frame = egui::Frame::NONE
             .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 5))
-            .stroke(Stroke::new(1.0_f32, ECHO_BORDER))
+            .stroke(Stroke::new(1.0_f32, crate::ui::theme::palette().border))
             .corner_radius(CornerRadius::same(12))
             .inner_margin(16);
 
@@ -45,14 +44,14 @@ impl BentoCard {
                             egui::Align2::CENTER_CENTER,
                             header_icon,
                             FontId::proportional(icon_size),
-                            TEXT_MUTED,
+                            crate::ui::theme::palette().text_2,
                         );
                     }
                     ui.add_space(4.0);
                     ui.label(
                         egui::RichText::new(header_title)
                             .size(13.5)
-                            .color(TEXT_MUTED),
+                            .color(crate::ui::theme::palette().text_2),
                     );
                 });
 
@@ -69,14 +68,14 @@ impl BentoCard {
                             egui::RichText::new(value_text)
                                 .size(11.5)
                                 .monospace()
-                                .color(TEXT_MUTED),
+                                .color(crate::ui::theme::palette().text_2),
                         );
                     });
                 } else {
                     ui.label(
                         egui::RichText::new(value_text)
                             .size(13.0)
-                            .color(TEXT_PRIMARY),
+                            .color(crate::ui::theme::palette().text_1),
                     );
                 }
 

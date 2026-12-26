@@ -5,7 +5,7 @@ use lyria_core::AppState;
 use super::image_cache::RemoteImageCache;
 use super::state::{play_album_item_helper, ExploreIcons, ExploreState};
 use crate::ui::player_bar::paint_icon;
-use crate::ui::theme::{ACCENT_AMBER, TEXT_MUTED, TEXT_PRIMARY};
+
 
 pub fn render_thematic_shelf(
     ui: &mut Ui,
@@ -24,14 +24,14 @@ pub fn render_thematic_shelf(
         pos2(header_rect.left() + 12.0, header_rect.center().y),
         vec2(20.0, 20.0),
     );
-    paint_icon(ui.painter(), icons.disc, icon_rect, ACCENT_AMBER);
+    paint_icon(ui.painter(), icons.disc, icon_rect, crate::ui::theme::palette().primary);
 
     ui.painter().text(
         pos2(header_rect.left() + 28.0, header_rect.center().y),
         Align2::LEFT_CENTER,
         "Trending Albums",
         FontId::proportional(19.0),
-        TEXT_PRIMARY,
+        crate::ui::theme::palette().text_1,
     );
 
     ui.add_space(10.0);
@@ -81,19 +81,20 @@ fn render_shelf_album_card(
     width: f32,
     height: f32,
 ) {
+    let p = crate::ui::theme::palette();
     let (card_rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let is_hovered = resp.hovered();
 
     let bg_color = if is_hovered {
-        Color32::from_rgba_unmultiplied(28, 28, 34, 210)
+        p.surface_hover
     } else {
-        Color32::from_rgba_unmultiplied(18, 18, 22, 150)
+        p.surface_elevated
     };
 
     let stroke = if is_hovered {
-        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(181, 142, 98, 110))
+        Stroke::new(1.0_f32, p.primary_tint(120))
     } else {
-        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 18))
+        Stroke::new(1.0_f32, p.border_subtle)
     };
 
     ui.painter().rect_filled(card_rect, 10.0, bg_color);
@@ -121,19 +122,19 @@ fn render_shelf_album_card(
     }
 
     if !painted_art {
-        ui.painter().rect_filled(art_rect, 6.0, Color32::from_rgb(26, 26, 30));
+        ui.painter().rect_filled(art_rect, 0.0, p.surface);
         paint_icon(
             ui.painter(),
             icons.disc,
             Rect::from_center_size(art_rect.center(), vec2(36.0, 36.0)),
-            Color32::from_rgba_unmultiplied(255, 255, 255, 50),
+            p.text_3,
         );
     }
 
     ui.painter().rect_stroke(
         art_rect,
-        6.0,
-        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 20)),
+        0.0,
+        Stroke::new(1.0_f32, p.border_subtle),
         egui::StrokeKind::Inside,
     );
 
@@ -145,34 +146,45 @@ fn render_shelf_album_card(
     );
 
     if is_hovered {
-        ui.painter().circle_filled(play_btn_rect.center(), play_btn_size / 2.0, ACCENT_AMBER);
+        ui.painter().circle_filled(play_btn_rect.center(), play_btn_size / 2.0, p.primary);
         paint_icon(
             ui.painter(),
             icons.disc,
             Rect::from_center_size(play_btn_rect.center(), vec2(18.0, 18.0)),
-            Color32::BLACK,
+            p.accent_on_primary,
         );
     }
 
-    // Title & Artist
+    // Title & Artist (truncated & clipped cleanly inside card bounds)
     let meta_y = art_rect.bottom() + 10.0;
-    let title_font = FontId::proportional(13.5);
-    let title_galley = ui.painter().layout_no_wrap(
-        album.title.clone(),
-        title_font.clone(),
-        TEXT_PRIMARY,
-    );
-    ui.painter().galley(pos2(card_rect.left() + pad + 2.0, meta_y), title_galley, TEXT_PRIMARY);
+    let meta_clip = Rect::from_min_max(
+        pos2(card_rect.left() + pad, meta_y - 2.0),
+        pos2(card_rect.right() - pad, card_rect.bottom() - 4.0),
+    )
+    .intersect(ui.clip_rect());
+    let text_painter = ui.painter().with_clip_rect(meta_clip);
 
-    let artist_font = FontId::proportional(11.5);
-    let artist_galley = ui.painter().layout_no_wrap(
-        album.artist.clone(),
-        artist_font.clone(),
-        TEXT_MUTED,
-    );
-    ui.painter().galley(pos2(card_rect.left() + pad + 2.0, meta_y + 18.0), artist_galley, TEXT_MUTED);
+    let max_title_chars = ((width - pad * 2.0) / 7.2).floor().max(8.0) as usize;
+    let max_artist_chars = ((width - pad * 2.0) / 6.4).floor().max(8.0) as usize;
+    let title_str = truncate_album_text(&album.title, max_title_chars);
+    let artist_str = truncate_album_text(&album.artist, max_artist_chars);
+
+    let title_galley = text_painter.layout_no_wrap(title_str, FontId::proportional(13.5), p.text_1);
+    text_painter.galley(pos2(card_rect.left() + pad, meta_y), title_galley, p.text_1);
+
+    let artist_galley = text_painter.layout_no_wrap(artist_str, FontId::proportional(11.5), p.text_2);
+    text_painter.galley(pos2(card_rect.left() + pad, meta_y + 18.0), artist_galley, p.text_2);
 
     if resp.clicked() {
         play_album_item_helper(state, album, fallback_provider);
+    }
+}
+
+fn truncate_album_text(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        s.to_string()
+    } else {
+        let cut: String = s.chars().take(max_chars.saturating_sub(1)).collect();
+        format!("{cut}…")
     }
 }

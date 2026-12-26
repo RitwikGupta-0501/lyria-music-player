@@ -1,7 +1,5 @@
 use egui::{vec2, Color32, CornerRadius, FontId, Pos2, Stroke, Ui};
-use crate::ui::theme::{ECHO_BORDER, ECHO_BORDER_MEDIUM, STATUS_SUCCESS, TEXT_MUTED, TEXT_PRIMARY};
 
-pub const SUCCESS_GREEN: Color32 = STATUS_SUCCESS;
 
 pub struct StatusBadge;
 
@@ -31,20 +29,20 @@ impl StatusBadge {
     }
 
     pub fn enabled(ui: &mut Ui, label: &str) {
-        let text_color = SUCCESS_GREEN;
-        let bg_color = Color32::from_rgba_unmultiplied(STATUS_SUCCESS.r(), STATUS_SUCCESS.g(), STATUS_SUCCESS.b(), 25);
+        let text_color = crate::ui::theme::palette().success;
+        let bg_color = Color32::from_rgba_unmultiplied(text_color.r(), text_color.g(), text_color.b(), 25);
         Self::render(ui, label, text_color, bg_color);
     }
 
     pub fn disabled(ui: &mut Ui, label: &str) {
-        let text_color = TEXT_MUTED;
-        let bg_color = ECHO_BORDER;
+        let text_color = crate::ui::theme::palette().text_2;
+        let bg_color = crate::ui::theme::palette().border;
         Self::render(ui, label, text_color, bg_color);
     }
 
     pub fn neutral(ui: &mut Ui, label: &str) {
-        let text_color = TEXT_PRIMARY;
-        let bg_color = ECHO_BORDER_MEDIUM;
+        let text_color = crate::ui::theme::palette().text_1;
+        let bg_color = crate::ui::theme::palette().border_medium;
         Self::render(ui, label, text_color, bg_color);
     }
 }

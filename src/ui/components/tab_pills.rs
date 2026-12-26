@@ -15,7 +15,6 @@
 
 use egui::{vec2, Color32, CornerRadius, FontId, Pos2, Sense, Stroke, Ui};
 
-use crate::ui::theme::{ACCENT_AMBER, ACCENT_AMBER_TINT_10, TEXT_MUTED};
 
 // ── Size variants ─────────────────────────────────────────────────────────────
 
@@ -128,7 +127,7 @@ impl<'a> TabBar<'a> {
 /// Renders a single pill button. Returns `true` if it was clicked this frame.
 fn render_pill(ui: &mut Ui, label: &str, is_active: bool, size: TabBarSize) -> bool {
     let font_id = FontId::proportional(size.font_size());
-    let text_color = if is_active { ACCENT_AMBER } else { TEXT_MUTED };
+    let text_color = if is_active { crate::ui::theme::palette().primary } else { crate::ui::theme::palette().text_2 };
 
     // Measure text first so we can size the button precisely.
     let galley = ui
@@ -157,7 +156,7 @@ fn render_pill(ui: &mut Ui, label: &str, is_active: bool, size: TabBarSize) -> b
 
     let bg_color = if is_active {
         // Amber tint identical to Extensions truth impl
-        ACCENT_AMBER_TINT_10
+        crate::ui::theme::palette().primary_tint(26)
     } else {
         // Lerp from transparent → faint white on hover
         let alpha = (hover_t * 10.0).round() as u8;

@@ -8,7 +8,7 @@ use crate::ui::explore::image_cache::RemoteImageCache;
 use crate::ui::home::icons::HomeIcons;
 use crate::ui::home::state::HomeViewState;
 use crate::ui::sidebar::ActiveTab;
-use crate::ui::theme::{ECHO_PRIMARY, ECHO_TEXT_2};
+
 
 pub fn render_cold_start(
     ui: &mut Ui,
@@ -22,12 +22,10 @@ pub fn render_cold_start(
         ui.spacing_mut().item_spacing = vec2(0.0, 36.0);
 
         // 1. Welcome Hero Card
+        let p = crate::ui::theme::palette();
         egui::Frame::NONE
-            .fill(Color32::from_rgba_unmultiplied(20, 20, 24, 255))
-            .stroke(Stroke::new(
-                1.0_f32,
-                Color32::from_rgba_unmultiplied(255, 255, 255, 18),
-            ))
+            .fill(p.surface_elevated)
+            .stroke(Stroke::new(1.0_f32, p.border_subtle))
             .corner_radius(CornerRadius::same(14))
             .inner_margin(egui::Margin::symmetric(36, 32))
             .show(ui, |ui| {
@@ -36,11 +34,8 @@ pub fn render_cold_start(
 
                     // Badge: LOCAL & FEDERATED AUDIO
                     egui::Frame::NONE
-                        .fill(Color32::from_rgba_unmultiplied(181, 142, 98, 30))
-                        .stroke(Stroke::new(
-                            1.0_f32,
-                            Color32::from_rgba_unmultiplied(181, 142, 98, 80),
-                        ))
+                        .fill(p.primary_tint(28))
+                        .stroke(Stroke::new(1.0_f32, p.primary_tint(90)))
                         .corner_radius(CornerRadius::same(4))
                         .inner_margin(egui::Margin::symmetric(8, 3))
                         .show(ui, |ui| {
@@ -48,7 +43,7 @@ pub fn render_cold_start(
                                 RichText::new("LOCAL & FEDERATED AUDIO")
                                     .size(11.0)
                                     .strong()
-                                    .color(Color32::from_rgb(245, 203, 153)),
+                                    .color(p.primary),
                             );
                         });
 
@@ -56,13 +51,13 @@ pub fn render_cold_start(
                         RichText::new("Welcome to Lyria")
                             .size(26.0)
                             .strong()
-                            .color(Color32::WHITE),
+                            .color(crate::ui::theme::palette().text_1),
                     );
 
                     ui.label(
                         RichText::new("Start playing music from your local library or explore global releases. Lyria learns from your unique listening telemetry and generates dynamic daily mixes automatically.")
                             .size(14.0)
-                            .color(ECHO_TEXT_2),
+                            .color(crate::ui::theme::palette().text_2),
                     );
 
                     ui.add_space(8.0);
@@ -117,13 +112,13 @@ pub fn render_cold_start(
                         Align2::CENTER_CENTER,
                         icons.folder_open,
                         FontId::proportional(icon_size),
-                        ECHO_PRIMARY,
+                        crate::ui::theme::palette().primary,
                     );
                     ui.label(
                         RichText::new("Discover from Your Library")
                             .size(19.0)
                             .strong()
-                            .color(Color32::WHITE),
+                            .color(crate::ui::theme::palette().text_1),
                     );
                 });
 
@@ -164,7 +159,7 @@ pub fn render_cold_start(
                                 ui.painter().rect_filled(
                                     art_rect,
                                     CornerRadius::same(8),
-                                    Color32::from_rgb(26, 26, 32),
+                                    crate::ui::theme::palette().surface_elevated,
                                 );
                                 let icon_size = 36.0;
                                 ui.painter().text(
@@ -184,7 +179,7 @@ pub fn render_cold_start(
                                     Color32::from_rgba_unmultiplied(0, 0, 0, 110),
                                 );
                                 let play_center = art_rect.center();
-                                ui.painter().circle_filled(play_center, 22.0, ECHO_PRIMARY);
+                                ui.painter().circle_filled(play_center, 22.0, crate::ui::theme::palette().primary);
                                 let p_icon_size = 16.0;
                                 ui.painter().text(
                                     play_center,
@@ -211,7 +206,7 @@ pub fn render_cold_start(
                                 Align2::LEFT_TOP,
                                 truncate(&seed.track_title, 20),
                                 FontId::proportional(13.5),
-                                if hovered { ECHO_PRIMARY } else { Color32::WHITE },
+                                if hovered { crate::ui::theme::palette().primary } else { Color32::WHITE },
                             );
 
                             ui.painter().text(
@@ -219,7 +214,7 @@ pub fn render_cold_start(
                                 Align2::LEFT_TOP,
                                 truncate(&seed.artist, 22),
                                 FontId::proportional(12.0),
-                                ECHO_TEXT_2,
+                                crate::ui::theme::palette().text_2,
                             );
 
                             if card_rect.1.clicked() {
@@ -242,15 +237,17 @@ fn render_action_button(
     icon: &str,
     is_primary: bool,
 ) -> Response {
+    let p = crate::ui::theme::palette();
     let padding = vec2(18.0, 10.0);
+    let fg = if is_primary {
+        p.accent_on_primary
+    } else {
+        p.text_1
+    };
     let galley = ui.painter().layout_no_wrap(
         label.to_string(),
         FontId::proportional(13.5),
-        if is_primary {
-            Color32::from_rgb(18, 19, 22)
-        } else {
-            Color32::WHITE
-        },
+        fg,
     );
 
     let content_w = 18.0 + 8.0 + galley.size().x;
@@ -261,24 +258,22 @@ fn render_action_button(
 
     let bg_color = if is_primary {
         if hovered {
-            Color32::from_rgb(250, 215, 170)
+            p.primary_dark
         } else {
-            ECHO_PRIMARY
+            p.primary
         }
+    } else if hovered {
+        p.surface_active
     } else {
-        if hovered {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 25)
-        } else {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 14)
-        }
+        p.surface_hover
     };
 
     let border_color = if is_primary {
         Color32::TRANSPARENT
     } else if hovered {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 50)
+        p.border_strong
     } else {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 25)
+        p.border_subtle
     };
 
     ui.painter().rect_filled(rect, CornerRadius::same(8), bg_color);
@@ -287,31 +282,17 @@ fn render_action_button(
             .rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0_f32, border_color), egui::StrokeKind::Inside);
     }
 
-    let icon_tint = if is_primary {
-        Color32::from_rgb(18, 19, 22)
-    } else {
-        Color32::WHITE
-    };
-
     let icon_center = pos2(rect.min.x + padding.x + 9.0, rect.center().y);
     ui.painter().text(
         icon_center,
         Align2::CENTER_CENTER,
         icon,
         FontId::proportional(18.0),
-        icon_tint,
+        fg,
     );
 
     let text_pos = pos2(rect.min.x + padding.x + 18.0 + 8.0, rect.center().y - galley.size().y / 2.0);
-    ui.painter().galley(
-        text_pos,
-        galley,
-        if is_primary {
-            Color32::from_rgb(18, 19, 22)
-        } else {
-            Color32::WHITE
-        },
-    );
+    ui.painter().galley(text_pos, galley, fg);
 
     resp
 }

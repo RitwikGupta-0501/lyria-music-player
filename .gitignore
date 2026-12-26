@@ -29,3 +29,6 @@ benchmarks/baseline.json
 
 # Rust build artifacts
 /target/
+
+# Packaged standalone executables
+dist/

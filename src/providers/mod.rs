@@ -186,6 +186,8 @@ pub struct CategorizedSearchResult {
 pub struct SearchQueryInput {
     pub query: String,
     pub filter: Option<String>, // "all", "songs", "albums", "artists", "playlists"
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continuation_token: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -635,6 +637,7 @@ impl ProviderManager {
             if let Ok(categorized) = self.search_categorized(&provider_id, &SearchQueryInput {
                 query: query.clone(),
                 filter: None,
+                continuation_token: None,
             }).await {
                 for section in categorized.sections {
                     for item in section.items {
@@ -810,17 +813,27 @@ impl ProviderManager {
 
         let res_bytes = match spawn_blocking(move || {
             let mut plugin = plugin_arc.lock().unwrap();
-            let json_input = serde_json::to_vec(&query_clone).unwrap_or_default();
-            plugin.call::<&[u8], &[u8]>("search_lyrics", &json_input).map(|res| res.to_vec())
+            // Send raw UTF-8 query string (not JSON-quoted) so lyrics plugins don't query literal quotes.
+            plugin
+                .call::<&[u8], &[u8]>("search_lyrics", query_clone.as_bytes())
+                .map(|res| res.to_vec())
         }).await {
             Ok(Ok(res)) => res,
             Ok(Err(e)) => {
-                tracing::warn!("search_lyrics plugin call failed for provider '{}': {}", provider_id, e);
-                return Ok(Vec::new());
+                let msg = e.to_string();
+                tracing::warn!("search_lyrics plugin call failed for provider '{}': {}", provider_id, msg);
+                return Err(SandboxError::ScriptError {
+                    script: provider_id,
+                    message: msg,
+                });
             }
             Err(e) => {
-                tracing::warn!("search_lyrics spawn_blocking failed for provider '{}': {}", provider_id, e);
-                return Ok(Vec::new());
+                let msg = e.to_string();
+                tracing::warn!("search_lyrics spawn_blocking failed for provider '{}': {}", provider_id, msg);
+                return Err(SandboxError::ScriptError {
+                    script: provider_id,
+                    message: msg,
+                });
             }
         };
 

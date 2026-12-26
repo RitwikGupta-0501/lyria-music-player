@@ -7,7 +7,7 @@ use lyria_core::AppState;
 
 use super::icons::DownloadsIcons;
 use super::state::DownloadsViewState;
-use crate::ui::theme::{ECHO_TEXT_1, ECHO_TEXT_2};
+
 
 pub fn render_failed_section(
     ui: &mut Ui,
@@ -176,7 +176,7 @@ fn render_failed_row(
                         egui::Label::new(
                             RichText::new(&item.track_title)
                                 .size(14.0)
-                                .color(ECHO_TEXT_1),
+                                .color(crate::ui::theme::palette().text_1),
                         )
                         .truncate(),
                     );
@@ -184,7 +184,7 @@ fn render_failed_row(
                         egui::Label::new(
                             RichText::new(format!("•  {}", item.artist))
                                 .size(12.0)
-                                .color(ECHO_TEXT_2),
+                                .color(crate::ui::theme::palette().text_2),
                         )
                         .truncate(),
                     );
@@ -273,7 +273,7 @@ fn render_dismiss_btn(ui: &mut Ui, icon: &str) -> Response {
         let tint = if is_h {
             Color32::from_rgb(248, 113, 113)
         } else {
-            ECHO_TEXT_2
+            crate::ui::theme::palette().text_2
         };
         ui.painter().text(
             rect.center(),

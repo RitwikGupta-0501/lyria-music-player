@@ -8,7 +8,7 @@ use lyria_core::providers::recommendations::RadioMixCard;
 use crate::ui::explore::category_grid::parse_hex_color;
 use crate::ui::home::icons::HomeIcons;
 use crate::ui::home::state::HomeViewState;
-use crate::ui::theme::{ECHO_PRIMARY, ECHO_TEXT_2};
+
 
 pub fn render_radio_dock(
     ui: &mut Ui,
@@ -40,13 +40,13 @@ pub fn render_radio_dock(
                 Align2::CENTER_CENTER,
                 icons.broadcast,
                 FontId::proportional(icon_size),
-                ECHO_PRIMARY,
+                crate::ui::theme::palette().primary,
             );
             ui.label(
                 RichText::new("Radios")
                     .size(20.0)
                     .strong()
-                    .color(Color32::WHITE),
+                    .color(crate::ui::theme::palette().text_1),
             );
 
             let total_width =
@@ -75,7 +75,9 @@ pub fn render_radio_dock(
         });
 
         // Horizontal Track Container with Scroll Area
-        egui::ScrollArea::horizontal()
+        let scroll_out = egui::ScrollArea::horizontal()
+            .id_salt("home_radio_dock_scroll")
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .auto_shrink([false, false])
             .horizontal_scroll_offset(home_state.radio_scroll_offset)
             .show(ui, |ui| {
@@ -90,8 +92,8 @@ pub fn render_radio_dock(
                         let start_c = parse_hex_color(&card.gradient_start);
                         let end_c = parse_hex_color(&card.gradient_end);
 
-                        // Paint gradient background
-                        paint_linear_gradient(ui, rect, start_c, end_c, 12.0);
+                        // Paint rounded gradient background
+                        crate::ui::home::paint_rounded_gradient(ui.painter(), rect, start_c, end_c, 12.0);
 
                         // Paint vinyl rings watermark
                         let center_ring = pos2(rect.right() - 25.0, rect.top() + 35.0);
@@ -136,7 +138,7 @@ pub fn render_radio_dock(
                             Align2::CENTER_CENTER,
                             icons.waves,
                             FontId::proportional(12.0),
-                            ECHO_PRIMARY,
+                            crate::ui::theme::palette().primary,
                         );
 
                         ui.painter().text(
@@ -144,7 +146,7 @@ pub fn render_radio_dock(
                             Align2::LEFT_CENTER,
                             "RADIO",
                             FontId::proportional(10.0),
-                            Color32::from_rgb(245, 203, 153),
+                            crate::ui::theme::palette().primary_glow,
                         );
 
                         // Middle: Title and Subtitle
@@ -215,6 +217,7 @@ pub fn render_radio_dock(
                     }
                 });
             });
+        home_state.radio_scroll_offset = scroll_out.state.clamped_offset().x;
 
         if let Some(card) = play_card {
             home_state.play_radio_mix(state, &card);
@@ -222,28 +225,12 @@ pub fn render_radio_dock(
     });
 }
 
-fn paint_linear_gradient(
-    ui: &Ui,
-    rect: Rect,
-    start_c: Color32,
-    end_c: Color32,
-    _rounding: f32,
-) {
-    let mut mesh = egui::Mesh::default();
-    mesh.colored_vertex(rect.left_top(), start_c);
-    mesh.colored_vertex(rect.right_top(), start_c);
-    mesh.colored_vertex(rect.right_bottom(), end_c);
-    mesh.colored_vertex(rect.left_bottom(), end_c);
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(0, 2, 3);
-    ui.painter().add(egui::Shape::mesh(mesh));
-}
-
 fn render_chevron_button(
     ui: &mut Ui,
     icon: &str,
     enabled: bool,
 ) -> Response {
+    let palette = crate::ui::theme::palette();
     let size = vec2(28.0, 28.0);
     let (rect, resp) = ui.allocate_exact_size(
         size,
@@ -254,22 +241,31 @@ fn render_chevron_button(
         },
     );
     let hovered = resp.hovered() && enabled;
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
 
     let bg = if hovered {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 30)
+        palette.surface_hover
     } else {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 14)
+        palette.surface_elevated
     };
-    ui.painter().rect_filled(rect, CornerRadius::same(14), bg);
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(14),
+        bg,
+        Stroke::new(1.0_f32, palette.border_subtle),
+        egui::StrokeKind::Inside,
+    );
 
     let tint = if enabled {
         if hovered {
-            Color32::WHITE
+            palette.text_1
         } else {
-            ECHO_TEXT_2
+            palette.text_2
         }
     } else {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 40)
+        Color32::from_rgba_unmultiplied(palette.text_3.r(), palette.text_3.g(), palette.text_3.b(), 120)
     };
 
     ui.painter().text(

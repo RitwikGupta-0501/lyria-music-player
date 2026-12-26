@@ -1,5 +1,5 @@
 use egui::{vec2, Color32, CornerRadius, Pos2, Response, Sense, Stroke, Ui};
-use crate::ui::theme::{ACCENT_AMBER, ECHO_OVERLAY, ECHO_VOID};
+
 
 pub fn toggle_switch(ui: &mut Ui, checked: &mut bool) -> Response {
     let size = vec2(40.0, 24.0);
@@ -16,8 +16,8 @@ pub fn toggle_switch(ui: &mut Ui, checked: &mut bool) -> Response {
 
     let t = ui.ctx().animate_bool_responsive(resp.id.with("toggle_anim"), *checked);
 
-    let inactive_bg = ECHO_OVERLAY;
-    let active_bg = ACCENT_AMBER;
+    let inactive_bg = crate::ui::theme::palette().overlay;
+    let active_bg = crate::ui::theme::palette().primary;
     let bg_color = Color32::from_rgb(
         (inactive_bg.r() as f32 + (active_bg.r() as f32 - inactive_bg.r() as f32) * t) as u8,
         (inactive_bg.g() as f32 + (active_bg.g() as f32 - inactive_bg.g() as f32) * t) as u8,
@@ -40,7 +40,7 @@ pub fn toggle_switch(ui: &mut Ui, checked: &mut bool) -> Response {
     let knob_center_x = egui::lerp(left_x..=right_x, t);
     let knob_center = Pos2::new(knob_center_x, rect.center().y);
 
-    let knob_color = ECHO_VOID;
+    let knob_color = crate::ui::theme::palette().void;
     painter.circle_filled(knob_center, knob_radius, knob_color);
 
     resp

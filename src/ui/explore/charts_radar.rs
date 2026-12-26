@@ -8,7 +8,7 @@ use super::state::{
 };
 use crate::ui::components::{render_spinner, EmptyState, ErrorState};
 use crate::ui::player_bar::paint_icon;
-use crate::ui::theme::{ACCENT_AMBER, TEXT_MUTED, TEXT_PRIMARY};
+
 
 #[allow(clippy::too_many_arguments)]
 pub fn render_charts_and_radar(
@@ -55,7 +55,9 @@ fn render_top_charts_ledger(
     image_cache: &mut RemoteImageCache,
     width: f32,
 ) {
-    ui.allocate_ui(vec2(width, 0.0), |ui| {
+    let p = crate::ui::theme::palette();
+    ui.vertical(|ui| {
+        ui.set_width(width);
         // Section Header Row
         let header_h = 36.0_f32;
         let (header_rect, _) = ui.allocate_exact_size(vec2(width, header_h), Sense::hover());
@@ -65,14 +67,14 @@ fn render_top_charts_ledger(
             pos2(header_rect.left() + 12.0, header_rect.center().y),
             vec2(20.0, 20.0),
         );
-        paint_icon(ui.painter(), icons.chart, icon_rect, ACCENT_AMBER);
+        paint_icon(ui.painter(), icons.chart, icon_rect, p.primary);
 
         ui.painter().text(
             pos2(header_rect.left() + 28.0, header_rect.center().y),
             Align2::LEFT_CENTER,
             "Top Charts",
             FontId::proportional(19.0),
-            TEXT_PRIMARY,
+            p.text_1,
         );
 
         // Tab Pills on the right of header
@@ -87,7 +89,7 @@ fn render_top_charts_ledger(
         for (tab, label, tab_icon) in tabs.iter().rev() {
             let is_active = explore_state.chart_tab == *tab;
             let pill_font = FontId::proportional(11.0);
-            let text_w = ui.painter().layout_no_wrap(label.to_string(), pill_font.clone(), Color32::WHITE).size().x;
+            let text_w = ui.painter().layout_no_wrap(label.to_string(), pill_font.clone(), p.text_1).size().x;
             let pill_w = text_w + 32.0;
             let pill_h = 28.0_f32;
             tab_x -= pill_w;
@@ -99,37 +101,36 @@ fn render_top_charts_ledger(
             let pill_resp = ui.interact(pill_rect, ui.scope_id().with(label), Sense::click());
 
             let bg_color = if is_active {
-                Color32::from_rgba_unmultiplied(181, 142, 98, 45)
+                p.primary
             } else if pill_resp.hovered() {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 20)
+                p.surface_hover
             } else {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 10)
+                p.surface_elevated
             };
 
             let stroke = if is_active {
-                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(181, 142, 98, 140))
+                Stroke::new(1.0_f32, p.primary)
             } else {
-                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 18))
+                Stroke::new(1.0_f32, p.border_subtle)
             };
 
             ui.painter().rect_filled(pill_rect, 14.0, bg_color);
             ui.painter().rect_stroke(pill_rect, 14.0, stroke, egui::StrokeKind::Inside);
 
-            let icon_col = if is_active { ACCENT_AMBER } else { TEXT_MUTED };
+            let fg_col = if is_active { p.accent_on_primary } else { p.text_2 };
             paint_icon(
                 ui.painter(),
                 tab_icon,
                 Rect::from_center_size(pos2(pill_rect.left() + 13.0, pill_rect.center().y), vec2(13.0, 13.0)),
-                icon_col,
+                fg_col,
             );
 
-            let text_col = if is_active { ACCENT_AMBER } else { TEXT_PRIMARY };
             ui.painter().text(
                 pos2(pill_rect.left() + 24.0, pill_rect.center().y),
                 Align2::LEFT_CENTER,
                 *label,
                 pill_font,
-                text_col,
+                fg_col,
             );
 
             if pill_resp.clicked() {
@@ -148,11 +149,11 @@ fn render_top_charts_ledger(
         let container_h = 440.0_f32;
         let (box_rect, _) = ui.allocate_exact_size(vec2(width, container_h), Sense::hover());
 
-        ui.painter().rect_filled(box_rect, 12.0, Color32::from_rgba_unmultiplied(18, 18, 22, 160));
+        ui.painter().rect_filled(box_rect, 12.0, p.surface_elevated);
         ui.painter().rect_stroke(
             box_rect,
             12.0,
-            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 18)),
+            Stroke::new(1.0_f32, p.border_subtle),
             egui::StrokeKind::Inside,
         );
 
@@ -165,9 +166,9 @@ fn render_top_charts_ledger(
         if explore_state.is_chart_loading {
             child_ui.vertical_centered(|ui| {
                 ui.add_space(150.0);
-                render_spinner(ui, 24.0, ACCENT_AMBER);
+                render_spinner(ui, 24.0, crate::ui::theme::palette().primary);
                 ui.add_space(10.0);
-                ui.label(egui::RichText::new("Loading chart...").size(13.0).color(TEXT_MUTED));
+                ui.label(egui::RichText::new("Loading chart...").size(13.0).color(crate::ui::theme::palette().text_2));
             });
         } else if let Some(err) = explore_state.chart_error.clone() {
             child_ui.add_space(60.0);
@@ -219,9 +220,10 @@ fn render_chart_track_row(
     let row_w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(vec2(row_w, row_h), Sense::click());
 
+    let p = crate::ui::theme::palette();
     let is_hovered = resp.hovered();
     let bg_color = if is_hovered {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 14)
+        p.surface_hover
     } else {
         Color32::TRANSPARENT
     };
@@ -234,9 +236,9 @@ fn render_chart_track_row(
     let rank_w = 34.0_f32;
     let rank_str = format!("{:02}", rank);
     let rank_color = if rank <= 3 {
-        Color32::from_rgb(212, 168, 110) // Glowing warm amber
+        p.primary
     } else {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 90)
+        p.text_3
     };
     let rank_font = if rank <= 3 {
         FontId::proportional(14.0)
@@ -273,19 +275,19 @@ fn render_chart_track_row(
     }
 
     if !painted_art {
-        ui.painter().rect_filled(art_rect, 6.0, Color32::from_rgb(30, 30, 34));
+        ui.painter().rect_filled(art_rect, 6.0, p.surface);
         paint_icon(
             ui.painter(),
             icons.music_notes,
             Rect::from_center_size(art_rect.center(), vec2(18.0, 18.0)),
-            Color32::from_rgba_unmultiplied(255, 255, 255, 60),
+            p.text_3,
         );
     }
 
     ui.painter().rect_stroke(
         art_rect,
         6.0,
-        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 20)),
+        Stroke::new(1.0_f32, p.border_subtle),
         egui::StrokeKind::Inside,
     );
 
@@ -296,7 +298,7 @@ fn render_chart_track_row(
             ui.painter(),
             icons.disc,
             Rect::from_center_size(art_rect.center(), vec2(16.0, 16.0)),
-            ACCENT_AMBER,
+            crate::ui::theme::palette().primary,
         );
     }
 
@@ -311,18 +313,18 @@ fn render_chart_track_row(
     let title_galley = ui.painter().layout_no_wrap(
         track.title.clone(),
         title_font.clone(),
-        TEXT_PRIMARY,
+        crate::ui::theme::palette().text_1,
     );
     let title_pos = pos2(meta_left, rect.center().y - 10.0);
-    ui.painter().galley(title_pos, title_galley, TEXT_PRIMARY);
+    ui.painter().galley(title_pos, title_galley, crate::ui::theme::palette().text_1);
 
     let artist_galley = ui.painter().layout_no_wrap(
         track.artist.clone(),
         artist_font.clone(),
-        TEXT_MUTED,
+        crate::ui::theme::palette().text_2,
     );
     let artist_pos = pos2(meta_left, rect.center().y + 5.0);
-    ui.painter().galley(artist_pos, artist_galley, TEXT_MUTED);
+    ui.painter().galley(artist_pos, artist_galley, crate::ui::theme::palette().text_2);
 
     // Duration on right
     let dur_secs = track.duration_ms.unwrap_or(210_000) / 1000;
@@ -332,7 +334,7 @@ fn render_chart_track_row(
         Align2::RIGHT_CENTER,
         dur_str,
         FontId::monospace(11.5),
-        TEXT_MUTED,
+        crate::ui::theme::palette().text_2,
     );
 
     if resp.clicked() || resp.double_clicked() {
@@ -350,7 +352,9 @@ fn render_new_release_radar(
     image_cache: &mut RemoteImageCache,
     width: f32,
 ) {
-    ui.allocate_ui(vec2(width, 0.0), |ui| {
+    let p = crate::ui::theme::palette();
+    ui.vertical(|ui| {
+        ui.set_width(width);
         // Section Header Row
         let header_h = 36.0_f32;
         let (header_rect, _) = ui.allocate_exact_size(vec2(width, header_h), Sense::hover());
@@ -359,14 +363,14 @@ fn render_new_release_radar(
             pos2(header_rect.left() + 12.0, header_rect.center().y),
             vec2(20.0, 20.0),
         );
-        paint_icon(ui.painter(), icons.disc, icon_rect, ACCENT_AMBER);
+        paint_icon(ui.painter(), icons.disc, icon_rect, p.primary);
 
         ui.painter().text(
             pos2(header_rect.left() + 28.0, header_rect.center().y),
             Align2::LEFT_CENTER,
             "New Releases",
             FontId::proportional(19.0),
-            TEXT_PRIMARY,
+            p.text_1,
         );
 
         let total_albums = explore_state.new_releases.len();
@@ -391,22 +395,23 @@ fn render_new_release_radar(
             let prev_can_click = cur_page > 0;
             let next_can_click = cur_page + 1 < total_pages;
 
+            let p = crate::ui::theme::palette();
             let prev_bg = if prev_resp.hovered() && prev_can_click {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 25)
+                p.surface_active
             } else {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 12)
+                p.surface_elevated
             };
             let next_bg = if next_resp.hovered() && next_can_click {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 25)
+                p.surface_active
             } else {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 12)
+                p.surface_elevated
             };
 
             ui.painter().rect_filled(prev_rect, 6.0, prev_bg);
             ui.painter().rect_filled(next_rect, 6.0, next_bg);
 
-            let prev_col = if prev_can_click { TEXT_PRIMARY } else { Color32::from_rgba_unmultiplied(255, 255, 255, 50) };
-            let next_col = if next_can_click { TEXT_PRIMARY } else { Color32::from_rgba_unmultiplied(255, 255, 255, 50) };
+            let prev_col = if prev_can_click { p.text_1 } else { p.text_3 };
+            let next_col = if next_can_click { p.text_1 } else { p.text_3 };
 
             paint_icon(
                 ui.painter(),
@@ -486,19 +491,20 @@ fn render_radar_album_card(
     width: f32,
     height: f32,
 ) {
+    let p = crate::ui::theme::palette();
     let (card_rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let is_hovered = resp.hovered();
 
     let bg_color = if is_hovered {
-        Color32::from_rgba_unmultiplied(28, 28, 34, 200)
+        p.surface_hover
     } else {
-        Color32::from_rgba_unmultiplied(18, 18, 22, 150)
+        p.surface_elevated
     };
 
     let stroke = if is_hovered {
-        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(181, 142, 98, 110))
+        Stroke::new(1.0_f32, p.primary_tint(120))
     } else {
-        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 18))
+        Stroke::new(1.0_f32, p.border_subtle)
     };
 
     ui.painter().rect_filled(card_rect, 10.0, bg_color);
@@ -506,9 +512,10 @@ fn render_radar_album_card(
 
     // Square Artwork Container
     let pad = 8.0_f32;
-    let art_size = width - pad * 2.0;
+    let art_size = (width - pad * 2.0).min(height - 54.0).max(60.0);
+    let art_x = card_rect.left() + (width - art_size) * 0.5;
     let art_rect = Rect::from_min_size(
-        pos2(card_rect.left() + pad, card_rect.top() + pad),
+        pos2(art_x, card_rect.top() + pad),
         vec2(art_size, art_size),
     );
 
@@ -526,19 +533,19 @@ fn render_radar_album_card(
     }
 
     if !painted_art {
-        ui.painter().rect_filled(art_rect, 6.0, Color32::from_rgb(26, 26, 30));
+        ui.painter().rect_filled(art_rect, 0.0, p.surface);
         paint_icon(
             ui.painter(),
             icons.disc,
             Rect::from_center_size(art_rect.center(), vec2(28.0, 28.0)),
-            Color32::from_rgba_unmultiplied(255, 255, 255, 50),
+            p.text_3,
         );
     }
 
     ui.painter().rect_stroke(
         art_rect,
-        6.0,
-        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 20)),
+        0.0,
+        Stroke::new(1.0_f32, p.border_subtle),
         egui::StrokeKind::Inside,
     );
 
@@ -550,34 +557,45 @@ fn render_radar_album_card(
     );
 
     if is_hovered {
-        ui.painter().circle_filled(play_btn_rect.center(), play_btn_size / 2.0, ACCENT_AMBER);
+        ui.painter().circle_filled(play_btn_rect.center(), play_btn_size / 2.0, p.primary);
         paint_icon(
             ui.painter(),
             icons.disc,
             Rect::from_center_size(play_btn_rect.center(), vec2(16.0, 16.0)),
-            Color32::BLACK,
+            p.accent_on_primary,
         );
     }
 
-    // Title & Artist
+    // Title & Artist (clipped strictly within the card bounds)
     let meta_y = art_rect.bottom() + 8.0;
-    let title_font = FontId::proportional(13.0);
-    let title_galley = ui.painter().layout_no_wrap(
-        album.title.clone(),
-        title_font.clone(),
-        TEXT_PRIMARY,
-    );
-    ui.painter().galley(pos2(card_rect.left() + pad + 2.0, meta_y), title_galley, TEXT_PRIMARY);
+    let meta_clip = Rect::from_min_max(
+        pos2(card_rect.left() + pad, meta_y - 2.0),
+        pos2(card_rect.right() - pad, card_rect.bottom() - 4.0),
+    )
+    .intersect(ui.clip_rect());
+    let text_painter = ui.painter().with_clip_rect(meta_clip);
 
-    let artist_font = FontId::proportional(11.5);
-    let artist_galley = ui.painter().layout_no_wrap(
-        album.artist.clone(),
-        artist_font.clone(),
-        TEXT_MUTED,
-    );
-    ui.painter().galley(pos2(card_rect.left() + pad + 2.0, meta_y + 16.0), artist_galley, TEXT_MUTED);
+    let max_title_chars = ((width - pad * 2.0) / 7.2).floor().max(8.0) as usize;
+    let max_artist_chars = ((width - pad * 2.0) / 6.4).floor().max(8.0) as usize;
+    let title_str = truncate_label(&album.title, max_title_chars);
+    let artist_str = truncate_label(&album.artist, max_artist_chars);
+
+    let title_galley = text_painter.layout_no_wrap(title_str, FontId::proportional(13.0), p.text_1);
+    text_painter.galley(pos2(card_rect.left() + pad, meta_y), title_galley, p.text_1);
+
+    let artist_galley = text_painter.layout_no_wrap(artist_str, FontId::proportional(11.5), p.text_2);
+    text_painter.galley(pos2(card_rect.left() + pad, meta_y + 17.0), artist_galley, p.text_2);
 
     if resp.clicked() {
         play_album_item_helper(state, album, fallback_provider);
+    }
+}
+
+fn truncate_label(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        s.to_string()
+    } else {
+        let cut: String = s.chars().take(max_chars.saturating_sub(1)).collect();
+        format!("{cut}…")
     }
 }

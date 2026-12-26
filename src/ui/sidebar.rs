@@ -9,9 +9,8 @@ pub enum ActiveTab {
     Downloads,
     Extensions,
     Settings,
-    Queue,
     #[allow(dead_code)]
-    Diagnostics,
+    Queue,
 }
 
 impl ActiveTab {
@@ -24,7 +23,6 @@ impl ActiveTab {
             Self::Extensions => "Extensions",
             Self::Settings => "Settings",
             Self::Queue => "Queue",
-            Self::Diagnostics => "Diagnostics",
         }
     }
 }
@@ -99,10 +97,11 @@ pub fn render_sidebar(
             paint_toggle_button(ui.painter(), btn_rect, btn_resp.hovered());
 
             // Icon: Phosphor List (weight: bold, size: 20)
+            let p = crate::ui::theme::palette();
             let icon_color = if btn_resp.hovered() {
-                Color32::WHITE
+                p.text_1
             } else {
-                Color32::from_rgb(228, 228, 231) // #e4e4e7
+                p.text_2
             };
             draw_raw_icon(ui.painter(), icons.list_bold, btn_rect.center(), 20.0, icon_color, false, 0.0);
         }
@@ -121,8 +120,9 @@ pub fn render_sidebar(
 
         // Wordmark: Inter Tight, 18.5px, weight 600, color #f4f4f5 - pure fade in/out
         if expand_anim > 0.02 {
+            let p = crate::ui::theme::palette();
             let wordmark_alpha = (expand_anim * 255.0) as u8;
-            let wordmark_color = Color32::from_rgba_unmultiplied(244, 244, 245, wordmark_alpha);
+            let wordmark_color = Color32::from_rgba_unmultiplied(p.text_1.r(), p.text_1.g(), p.text_1.b(), wordmark_alpha);
             let wordmark_pos = pos2(btn_rect.max.x + 12.0, header_drag_rect.center().y);
 
             ui.painter().text(
@@ -201,9 +201,10 @@ pub fn render_sidebar(
         ui.add_space(available_h - footer_height);
     }
 
-    // Top border separator: 1px solid rgba(255, 255, 255, 0.08)
+    // Top border separator
+    let p = crate::ui::theme::palette();
     let sep_rect = Rect::from_min_size(pos2(nav_origin.x, ui.cursor().min.y), vec2(nav_width, 1.0));
-    ui.painter().rect_filled(sep_rect, 0.0, Color32::from_rgba_unmultiplied(255, 255, 255, 20));
+    ui.painter().rect_filled(sep_rect, 0.0, p.border_subtle);
     ui.add_space(16.0); // 1rem padding-top
 
     // Settings item button
@@ -243,21 +244,22 @@ fn render_nav_button(
     let is_hovered = resp.hovered();
 
     if ui.is_rect_visible(rect) {
-        // Hover Ambient Sheen (Inactive Items): rgba(255, 255, 255, 0.04) fill + 0.05 border
+        let p = crate::ui::theme::palette();
+        // Hover Ambient Sheen (Inactive Items)
         if is_hovered && !is_active {
-            ui.painter().rect_filled(rect, 8.0, Color32::from_rgba_unmultiplied(255, 255, 255, 10));
-            ui.painter().rect_stroke(rect, 8.0, Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 13)), egui::StrokeKind::Inside);
+            ui.painter().rect_filled(rect, 8.0, p.surface_hover);
+            ui.painter().rect_stroke(rect, 8.0, Stroke::new(1.0_f32, p.border_subtle), egui::StrokeKind::Inside);
         }
 
         // Icon position & styling: fixed horizontal position at x = 40px (rect.min.x + 28px)
         let icon_center = pos2(rect.min.x + 28.0, rect.center().y);
 
         let (icon_color, text_color) = if is_active {
-            (Color32::from_rgb(245, 203, 153), Color32::from_rgb(252, 233, 210)) // #f5cb99, #fce9d2
+            (p.primary_glow, p.text_1)
         } else if is_hovered {
-            (Color32::from_rgb(244, 244, 245), Color32::from_rgb(244, 244, 245)) // #f4f4f5
+            (p.text_1, p.text_1)
         } else {
-            (Color32::from_rgb(161, 161, 170), Color32::from_rgb(161, 161, 170)) // #a1a1aa
+            (p.text_2, p.text_2)
         };
 
         // Pick Glyph: fill when active, regular when inactive
@@ -277,19 +279,19 @@ fn render_nav_button(
             if expand_anim < 0.5 {
                 // Collapsed badge dot at top-right of icon
                 let badge_pos = icon_center + vec2(8.0, -8.0);
-                ui.painter().circle_filled(badge_pos, 7.5, Color32::from_rgb(255, 210, 133)); // #ffd285
+                ui.painter().circle_filled(badge_pos, 7.5, p.primary);
                 ui.painter().text(
                     badge_pos,
                     Align2::CENTER_CENTER,
                     count.to_string(),
                     egui::FontId::proportional(9.0),
-                    Color32::from_rgb(18, 18, 18),
+                    p.accent_on_primary,
                 );
             } else {
-                // Expanded badge pill at right flank: background rgba(255, 210, 133, 0.15), color #ffd285
+                // Expanded badge pill at right flank
                 let pill_alpha = (expand_anim * 255.0) as u8;
-                let pill_bg = Color32::from_rgba_unmultiplied(255, 210, 133, (38.0 * expand_anim) as u8);
-                let pill_text_col = Color32::from_rgba_unmultiplied(255, 210, 133, pill_alpha);
+                let pill_bg = p.primary_tint((38.0 * expand_anim) as u8);
+                let pill_text_col = Color32::from_rgba_unmultiplied(p.primary.r(), p.primary.g(), p.primary.b(), pill_alpha);
                 let badge_center = pos2(rect.max.x - 20.0, rect.center().y);
                 let badge_rect = Rect::from_center_size(badge_center, vec2(22.0, 16.0));
                 ui.painter().rect_filled(badge_rect, 9999.0, pill_bg);
@@ -342,20 +344,21 @@ fn render_settings_button(
     let is_hovered = resp.hovered();
 
     if ui.is_rect_visible(rect) {
+        let p = crate::ui::theme::palette();
         if is_hovered && !is_active {
-            ui.painter().rect_filled(rect, 8.0, Color32::from_rgba_unmultiplied(255, 255, 255, 10));
-            ui.painter().rect_stroke(rect, 8.0, Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 13)), egui::StrokeKind::Inside);
+            ui.painter().rect_filled(rect, 8.0, p.surface_hover);
+            ui.painter().rect_stroke(rect, 8.0, Stroke::new(1.0_f32, p.border_subtle), egui::StrokeKind::Inside);
         }
 
         // Fixed horizontal position at x = 40px (rect.min.x + 28px)
         let icon_center = pos2(rect.min.x + 28.0, rect.center().y);
 
         let (icon_color, text_color) = if is_active {
-            (Color32::from_rgb(245, 203, 153), Color32::from_rgb(252, 233, 210))
+            (p.primary_glow, p.text_1)
         } else if is_hovered {
-            (Color32::from_rgb(244, 244, 245), Color32::from_rgb(244, 244, 245))
+            (p.text_1, p.text_1)
         } else {
-            (Color32::from_rgb(161, 161, 170), Color32::from_rgb(161, 161, 170))
+            (p.text_2, p.text_2)
         };
 
         // Smooth 90deg gear rotation on hover: transition 0.5s cubic-bezier(0.16, 1, 0.3, 1)
@@ -396,28 +399,22 @@ fn paint_nav_pill(painter: &egui::Painter, rect: Rect, rounding: f32, opacity: f
     if opacity <= 0.01 {
         return;
     }
+    let p = crate::ui::theme::palette();
 
-    // Flat Amber Fill: rgba(226, 169, 115, 0.12)
-    let fill_color = Color32::from_rgba_unmultiplied(226, 169, 115, (30.0 * opacity) as u8);
+    let fill_color = p.primary_tint((30.0 * opacity) as u8);
     painter.rect_filled(rect, rounding, fill_color);
 
-    // Flat Amber Border Stroke: 1px rgba(226, 169, 115, 0.25)
-    let border_color = Color32::from_rgba_unmultiplied(226, 169, 115, (64.0 * opacity) as u8);
+    let border_color = p.primary_tint((64.0 * opacity) as u8);
     painter.rect_stroke(rect, rounding, Stroke::new(1.0_f32, border_color), egui::StrokeKind::Inside);
 }
 
 fn paint_toggle_button(painter: &egui::Painter, rect: Rect, is_hovered: bool) {
+    let p = crate::ui::theme::palette();
     let rounding = 8.0;
     let (bg, border_col) = if is_hovered {
-        (
-            Color32::from_rgba_unmultiplied(255, 255, 255, 25),
-            Color32::from_rgba_unmultiplied(255, 255, 255, 45),
-        )
+        (p.surface_active, p.border_strong)
     } else {
-        (
-            Color32::from_rgba_unmultiplied(255, 255, 255, 10),
-            Color32::from_rgba_unmultiplied(255, 255, 255, 20),
-        )
+        (p.surface_hover, p.border_subtle)
     };
 
     painter.rect_filled(rect, rounding, bg);
@@ -469,7 +466,6 @@ mod tests {
         assert_eq!(ActiveTab::Extensions.label(), "Extensions");
         assert_eq!(ActiveTab::Settings.label(), "Settings");
         assert_eq!(ActiveTab::Queue.label(), "Queue");
-        assert_eq!(ActiveTab::Diagnostics.label(), "Diagnostics");
     }
 
     #[test]

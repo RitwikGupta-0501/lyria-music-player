@@ -5,7 +5,7 @@ use lyria_core::queue::{QueueTrack, TrackSourceInfo};
 use super::image_cache::RemoteImageCache;
 use super::state::{ExploreIcons, ExploreState};
 use crate::ui::player_bar::{paint_icon, play_queue_track};
-use crate::ui::theme::{ACCENT_AMBER, TEXT_MUTED, TEXT_PRIMARY};
+
 
 pub fn render_spotlight_carousel(
     ui: &mut Ui,
@@ -63,7 +63,7 @@ pub fn render_spotlight_carousel(
     let art_y = card_rect.center().y - art_size / 2.0;
     let art_rect = Rect::from_min_size(pos2(art_x, art_y), vec2(art_size, art_size));
 
-    ui.painter().rect_filled(art_rect, 12.0, Color32::from_rgb(26, 26, 32));
+    ui.painter().rect_filled(art_rect, 12.0, crate::ui::theme::palette().surface_elevated);
     ui.painter().rect_stroke(
         art_rect,
         12.0,
@@ -103,31 +103,32 @@ pub fn render_spotlight_carousel(
 
     let mut cur_y = card_rect.top() + 34.0;
 
-    // 1. Eyebrow: [Disc] FEATURED RELEASE
+    // 1. Eyebrow: [Disc] FEATURED RELEASE (media banner always uses light ink over dark scrim)
+    let p = crate::ui::theme::palette();
     let eyebrow_rect = Rect::from_min_size(pos2(content_left, cur_y), vec2(content_w, 18.0));
     paint_icon(
         ui.painter(),
         icons.disc,
         Rect::from_center_size(pos2(eyebrow_rect.left() + 7.0, eyebrow_rect.center().y), vec2(13.0, 13.0)),
-        Color32::from_rgb(181, 142, 98),
+        p.primary_glow,
     );
     ui.painter().text(
         pos2(eyebrow_rect.left() + 20.0, eyebrow_rect.center().y),
         Align2::LEFT_CENTER,
         "FEATURED RELEASE",
         FontId::proportional(11.0),
-        Color32::from_rgb(181, 142, 98),
+        p.primary_glow,
     );
     cur_y += 30.0;
 
-    // 2. Title: 28px Bold
+    // 2. Title: 28px Bold (explicit white over dark artwork scrim for guaranteed contrast)
     let clipped_title = truncate_str(&spot.title, (content_w / 16.0) as usize);
     ui.painter().text(
         pos2(content_left, cur_y),
         Align2::LEFT_TOP,
         clipped_title,
         FontId::proportional(28.0),
-        TEXT_PRIMARY,
+        Color32::WHITE,
     );
     cur_y += 36.0;
 
@@ -138,11 +139,11 @@ pub fn render_spotlight_carousel(
         Align2::LEFT_TOP,
         clipped_artist,
         FontId::proportional(16.0),
-        Color32::from_rgba_unmultiplied(255, 255, 255, 180),
+        Color32::from_rgba_unmultiplied(255, 255, 255, 210),
     );
     cur_y += 28.0;
 
-    // 4. Description: 13px Muted
+    // 4. Description: 13px Muted (light ink over dark artwork scrim)
     if let Some(desc) = &spot.description {
         let clipped_desc = truncate_str(desc, (content_w / 7.2) as usize * 2);
         ui.painter().text(
@@ -150,7 +151,7 @@ pub fn render_spotlight_carousel(
             Align2::LEFT_TOP,
             clipped_desc,
             FontId::proportional(13.0),
-            TEXT_MUTED,
+            Color32::from_rgba_unmultiplied(255, 255, 255, 175),
         );
         cur_y += 42.0;
     } else {
@@ -164,9 +165,9 @@ pub fn render_spotlight_carousel(
     let play_resp = ui.interact(play_btn_rect, ui.scope_id().with("spot_play_btn"), Sense::click());
 
     let play_bg = if play_resp.hovered() {
-        Color32::from_rgb(250, 215, 175)
+        p.primary_dark
     } else {
-        Color32::from_rgb(245, 203, 153)
+        p.primary
     };
     ui.painter().rect_filled(play_btn_rect, 18.0, play_bg);
 
@@ -175,14 +176,14 @@ pub fn render_spotlight_carousel(
         ui.painter(),
         icons.flame, // Play / primary action
         Rect::from_center_size(pos2(play_btn_rect.left() + 20.0, play_btn_rect.center().y), vec2(14.0, 14.0)),
-        Color32::from_rgb(18, 19, 22),
+        p.accent_on_primary,
     );
     ui.painter().text(
         pos2(play_btn_rect.left() + 34.0, play_btn_rect.center().y),
         Align2::LEFT_CENTER,
         "Play Album",
         FontId::proportional(13.0),
-        Color32::from_rgb(18, 19, 22),
+        p.accent_on_primary,
     );
 
     if play_resp.clicked() {
@@ -258,11 +259,18 @@ pub fn render_spotlight_carousel(
         }
     }
 
-    // Bottom Carousel Controls (Chevron Left / Right & Indicator Dots)
+    // Bottom Carousel Controls (Chevron Left / Right & Indicator Dots or compact counter)
     if explore_state.spotlights.len() > 1 {
-        let controls_w = 130.0_f32;
+        let total_spots = explore_state.spotlights.len();
+        let use_counter = total_spots > 8;
+        let center_w = if use_counter {
+            48.0
+        } else {
+            18.0 + (total_spots.saturating_sub(1) as f32) * 18.0
+        };
+        let controls_w = 24.0 + 10.0 + center_w + 10.0 + 24.0;
         let controls_rect = Rect::from_min_size(
-            pos2(card_rect.right() - controls_w - 24.0, card_rect.bottom() - 36.0),
+            pos2(card_rect.right() - controls_w - 28.0, card_rect.bottom() - 34.0),
             vec2(controls_w, 24.0),
         );
 
@@ -270,32 +278,47 @@ pub fn render_spotlight_carousel(
         let prev_rect = Rect::from_center_size(pos2(controls_rect.left() + 12.0, controls_rect.center().y), vec2(22.0, 22.0));
         let prev_resp = ui.interact(prev_rect, ui.scope_id().with("spot_prev"), Sense::click());
         if prev_resp.clicked() {
-            let n = explore_state.spotlights.len();
-            explore_state.active_spotlight_idx = (explore_state.active_spotlight_idx + n - 1) % n;
+            explore_state.active_spotlight_idx = (explore_state.active_spotlight_idx + total_spots - 1) % total_spots;
             explore_state.last_spotlight_advance = Instant::now();
         }
-        let prev_tint = if prev_resp.hovered() { Color32::WHITE } else { Color32::from_rgba_unmultiplied(255, 255, 255, 140) };
+        let prev_tint = if prev_resp.hovered() { Color32::WHITE } else { Color32::from_rgba_unmultiplied(255, 255, 255, 190) };
         paint_icon(ui.painter(), icons.caret_left, Rect::from_center_size(prev_rect.center(), vec2(14.0, 14.0)), prev_tint);
 
-        // Indicator Pills
-        let mut dot_x = prev_rect.right() + 12.0;
-        for i in 0..explore_state.spotlights.len() {
-            let is_active = i == spot_idx;
-            let dot_w = if is_active { 18.0 } else { 6.0 };
-            let dot_rect = Rect::from_min_size(pos2(dot_x, controls_rect.center().y - 3.0), vec2(dot_w, 6.0));
-            let dot_color = if is_active { ACCENT_AMBER } else { Color32::from_rgba_unmultiplied(255, 255, 255, 40) };
-            ui.painter().rect_filled(dot_rect, 3.0, dot_color);
-            dot_x += dot_w + 6.0;
+        // Counter pill (for > 8 slides) or Indicator Pills
+        let center_start = prev_rect.right() + 10.0;
+        if use_counter {
+            let counter_rect = Rect::from_min_size(
+                pos2(center_start, controls_rect.center().y - 10.0),
+                vec2(center_w, 20.0),
+            );
+            ui.painter().rect_filled(counter_rect, 10.0, Color32::from_rgba_unmultiplied(255, 255, 255, 24));
+            ui.painter().text(
+                counter_rect.center(),
+                Align2::CENTER_CENTER,
+                format!("{} / {}", spot_idx + 1, total_spots),
+                FontId::proportional(11.0),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 220),
+            );
+        } else {
+            let mut dot_x = center_start;
+            for i in 0..total_spots {
+                let is_active = i == spot_idx;
+                let dot_w = if is_active { 18.0 } else { 6.0 };
+                let dot_rect = Rect::from_min_size(pos2(dot_x, controls_rect.center().y - 3.0), vec2(dot_w, 6.0));
+                let dot_color = if is_active { p.primary_glow } else { Color32::from_rgba_unmultiplied(255, 255, 255, 95) };
+                ui.painter().rect_filled(dot_rect, 3.0, dot_color);
+                dot_x += dot_w + 6.0;
+            }
         }
 
         // Next chevron
-        let next_rect = Rect::from_center_size(pos2(dot_x + 6.0, controls_rect.center().y), vec2(22.0, 22.0));
+        let next_rect = Rect::from_center_size(pos2(controls_rect.right() - 12.0, controls_rect.center().y), vec2(22.0, 22.0));
         let next_resp = ui.interact(next_rect, ui.scope_id().with("spot_next"), Sense::click());
         if next_resp.clicked() {
-            explore_state.active_spotlight_idx = (explore_state.active_spotlight_idx + 1) % explore_state.spotlights.len();
+            explore_state.active_spotlight_idx = (explore_state.active_spotlight_idx + 1) % total_spots;
             explore_state.last_spotlight_advance = Instant::now();
         }
-        let next_tint = if next_resp.hovered() { Color32::WHITE } else { Color32::from_rgba_unmultiplied(255, 255, 255, 140) };
+        let next_tint = if next_resp.hovered() { Color32::WHITE } else { Color32::from_rgba_unmultiplied(255, 255, 255, 190) };
         paint_icon(ui.painter(), icons.caret_right, Rect::from_center_size(next_rect.center(), vec2(14.0, 14.0)), next_tint);
     }
 }

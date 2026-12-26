@@ -2,7 +2,6 @@ use egui::{
     vec2, Color32, CornerRadius, Id, Key, Order, Rect, Sense, Stroke,
 };
 
-use crate::ui::theme::{ECHO_BORDER_STRONG, ECHO_OVERLAY, TEXT_MUTED, TEXT_PRIMARY};
 use super::buttons::{danger_button, ghost_button};
 
 pub struct ConfirmationModal;
@@ -56,8 +55,8 @@ impl ConfirmationModal {
                 let center = screen_rect.center();
 
                 let card_frame = egui::Frame::NONE
-                    .fill(ECHO_OVERLAY)
-                    .stroke(Stroke::new(1.0_f32, ECHO_BORDER_STRONG))
+                    .fill(crate::ui::theme::palette().overlay)
+                    .stroke(Stroke::new(1.0_f32, crate::ui::theme::palette().border_strong))
                     .corner_radius(CornerRadius::same(14))
                     .inner_margin(24);
 
@@ -71,7 +70,7 @@ impl ConfirmationModal {
                                 egui::RichText::new(title)
                                     .size(19.0)
                                     .strong()
-                                    .color(TEXT_PRIMARY),
+                                    .color(crate::ui::theme::palette().text_1),
                             );
                             ui.add_space(8.0);
 
@@ -79,7 +78,7 @@ impl ConfirmationModal {
                             ui.label(
                                 egui::RichText::new(message)
                                     .size(14.0)
-                                    .color(TEXT_MUTED),
+                                    .color(crate::ui::theme::palette().text_2),
                             );
                             ui.add_space(20.0);
 

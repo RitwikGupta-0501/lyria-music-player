@@ -2,7 +2,7 @@ use egui::{vec2, ScrollArea, Ui};
 use serde::Deserialize;
 
 use lyria_core::{AppState, ProviderInfo};
-use crate::ui::theme::{STATUS_ERROR, TEXT_MUTED, TEXT_PRIMARY};
+
 use crate::ui::components::{primary_button, toggle_switch, EmptyState};
 use super::icons::ExtensionsIcons;
 use super::state::ExtensionsViewState;
@@ -66,14 +66,14 @@ pub fn render_configure_tab(
                             egui::RichText::new(&field.label)
                                 .size(14.0)
                                 .strong()
-                                .color(TEXT_PRIMARY),
+                                .color(crate::ui::theme::palette().text_1),
                         );
                         if field.required {
                             ui.label(
                                 egui::RichText::new("*")
                                     .size(14.0)
                                     .strong()
-                                    .color(STATUS_ERROR),
+                                    .color(crate::ui::theme::palette().error),
                             );
                         }
                     });
@@ -84,7 +84,7 @@ pub fn render_configure_tab(
                         ui.label(
                             egui::RichText::new(desc)
                                 .size(12.5)
-                                .color(TEXT_MUTED),
+                                .color(crate::ui::theme::palette().text_2),
                         );
                     }
 

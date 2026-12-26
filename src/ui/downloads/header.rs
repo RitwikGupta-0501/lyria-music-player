@@ -6,7 +6,7 @@ use lyria_core::AppState;
 
 use super::icons::DownloadsIcons;
 use super::state::{DownloadsTab, DownloadsViewState};
-use crate::ui::theme::{ECHO_PRIMARY, ECHO_TEXT_1, ECHO_TEXT_2};
+
 
 pub fn render_downloads_header(
     ui: &mut Ui,
@@ -42,7 +42,7 @@ pub fn render_downloads_header(
                             RichText::new("Downloads")
                                 .size(32.0)
                                 .strong()
-                                .color(ECHO_TEXT_1),
+                                .color(crate::ui::theme::palette().text_1),
                         );
 
                         if let Some(dir) = &view_state.downloads_dir {
@@ -51,7 +51,7 @@ pub fn render_downloads_header(
                                 ui.label(
                                     RichText::new("Storage:")
                                         .size(13.0)
-                                        .color(ECHO_TEXT_2),
+                                        .color(crate::ui::theme::palette().text_2),
                                 );
 
                                 let dir_str = dir.to_string_lossy().to_string();
@@ -71,7 +71,7 @@ pub fn render_downloads_header(
                                     ui.label(
                                         RichText::new(&display_str)
                                             .font(FontId::monospace(11.5))
-                                            .color(ECHO_TEXT_1),
+                                            .color(crate::ui::theme::palette().text_1),
                                     )
                                     .on_hover_text(&dir_str);
                                 });
@@ -167,7 +167,7 @@ pub fn render_downloads_header(
 
 fn render_header_action_btn(ui: &mut Ui, icon: &str, label: &str) -> Response {
     let font_id = FontId::proportional(12.5);
-    let galley = ui.painter().layout_no_wrap(label.to_string(), font_id, ECHO_TEXT_1);
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font_id, crate::ui::theme::palette().text_1);
     let icon_size = 15.0;
     let pad_x = 12.0;
     let pad_y = 7.0;
@@ -203,7 +203,7 @@ fn render_header_action_btn(ui: &mut Ui, icon: &str, label: &str) -> Response {
             pos2(rect.min.x + pad_x, rect.center().y - icon_size * 0.5),
             vec2(icon_size, icon_size),
         );
-        let icon_tint = if is_hover { ECHO_TEXT_1 } else { ECHO_TEXT_2 };
+        let icon_tint = if is_hover { crate::ui::theme::palette().text_1 } else { crate::ui::theme::palette().text_2 };
         ui.painter().text(
             icon_rect.center(),
             Align2::CENTER_CENTER,
@@ -216,7 +216,7 @@ fn render_header_action_btn(ui: &mut Ui, icon: &str, label: &str) -> Response {
             icon_rect.max.x + gap,
             rect.center().y - galley.size().y * 0.5,
         );
-        let text_color = if is_hover { ECHO_TEXT_1 } else { ECHO_TEXT_2 };
+        let text_color = if is_hover { crate::ui::theme::palette().text_1 } else { crate::ui::theme::palette().text_2 };
         ui.painter().galley(text_pos, galley, text_color);
     }
 
@@ -232,12 +232,12 @@ fn render_pill_tab(
     is_error: bool,
 ) -> Response {
     let font_id = FontId::proportional(12.0);
-    let title_galley = ui.painter().layout_no_wrap(title.to_string(), font_id, ECHO_TEXT_1);
+    let title_galley = ui.painter().layout_no_wrap(title.to_string(), font_id, crate::ui::theme::palette().text_1);
 
     let count_galley = count.map(|c| {
         let c_str = c.to_string();
         let c_font = FontId::proportional(10.5);
-        ui.painter().layout_no_wrap(c_str, c_font, ECHO_TEXT_1)
+        ui.painter().layout_no_wrap(c_str, c_font, crate::ui::theme::palette().text_1)
     });
 
     let pad_x = 13.0;
@@ -262,12 +262,12 @@ fn render_pill_tab(
             if is_error {
                 (Color32::from_rgba_unmultiplied(248, 113, 113, 30), Color32::from_rgb(248, 113, 113))
             } else {
-                (Color32::from_rgba_unmultiplied(226, 169, 115, 26), ECHO_PRIMARY)
+                (Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary.r(), crate::ui::theme::palette().primary.g(), crate::ui::theme::palette().primary.b(), 26), crate::ui::theme::palette().primary)
             }
         } else if is_hover {
-            (Color32::from_rgba_unmultiplied(255, 255, 255, 10), ECHO_TEXT_1)
+            (Color32::from_rgba_unmultiplied(255, 255, 255, 10), crate::ui::theme::palette().text_1)
         } else {
-            (Color32::TRANSPARENT, ECHO_TEXT_2)
+            (Color32::TRANSPARENT, crate::ui::theme::palette().text_2)
         };
 
         if bg != Color32::TRANSPARENT {
@@ -288,12 +288,12 @@ fn render_pill_tab(
                 let badge_bg = if is_error {
                     Color32::from_rgba_unmultiplied(248, 113, 113, 50)
                 } else {
-                    Color32::from_rgba_unmultiplied(226, 169, 115, 55)
+                    Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary.r(), crate::ui::theme::palette().primary.g(), crate::ui::theme::palette().primary.b(), 55)
                 };
                 let badge_fg = if is_error {
                     Color32::from_rgb(248, 113, 113)
                 } else {
-                    ECHO_PRIMARY
+                    crate::ui::theme::palette().primary
                 };
                 ui.painter().rect_filled(badge_rect, CornerRadius::same(255), badge_bg);
                 let c_pos = pos2(

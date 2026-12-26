@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui::{vec2, Align, Align2, Color32, Layout, RichText, ScrollArea, TextEdit, Ui};
@@ -6,11 +7,24 @@ use lyria_core::logger::{
     LOG_BUFFER,
 };
 
-use super::sidebar::ActiveTab;
-use super::theme::{
-    ACCENT_AMBER, BORDER_SUBTLE, PLAYING_CORAL, SURFACE_ACTIVE, SURFACE_ELEVATED, TEXT_MUTED,
-    TEXT_PRIMARY,
-};
+use super::theme;
+
+pub fn diagnostics_viewport_id() -> egui::ViewportId {
+    egui::ViewportId::from_hash_of("lyria_diagnostics_window")
+}
+
+pub fn diagnostics_viewport_builder(icon: Option<Arc<egui::IconData>>) -> egui::ViewportBuilder {
+    let mut builder = egui::ViewportBuilder::default()
+        .with_title("Lyria — Diagnostics & Logs")
+        .with_inner_size([920.0, 560.0])
+        .with_min_inner_size([620.0, 360.0])
+        .with_decorations(true)
+        .with_transparent(false);
+    if let Some(icon) = icon {
+        builder = builder.with_icon(icon);
+    }
+    builder
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CategoryFilter {
@@ -149,7 +163,7 @@ impl DiagnosticsView {
         }
     }
 
-    pub fn render(&mut self, ui: &mut Ui, active_tab: &mut ActiveTab) {
+    pub fn render(&mut self, ui: &mut Ui) {
         self.refresh_snapshot_if_needed(ui.ctx());
 
         let copied_recently = self
@@ -160,25 +174,25 @@ impl DiagnosticsView {
             ui.ctx().request_repaint_after(Duration::from_millis(250));
         }
 
+        let p = theme::palette();
+        let info_color = if p.is_dark {
+            Color32::from_rgb(136, 192, 208)
+        } else {
+            Color32::from_rgb(38, 108, 140)
+        };
+
         ui.vertical(|ui| {
-            // Top Bar: Back, Title, Action Buttons
+            // Top Bar: Title, Action Buttons
             ui.horizontal(|ui| {
-                ui.add_space(8.0);
-                if ui
-                    .button(RichText::new("← Back").size(11.5).color(TEXT_PRIMARY))
-                    .clicked()
-                {
-                    *active_tab = ActiveTab::Settings;
-                }
                 ui.add_space(8.0);
                 ui.label(
                     RichText::new(format!("Diagnostics & Logs ({} events)", self.snapshot.len()))
                         .size(14.0)
                         .strong()
-                        .color(TEXT_PRIMARY),
+                        .color(p.text_1),
                 );
                 if self.paused {
-                    ui.label(RichText::new("PAUSED").size(10.5).strong().color(ACCENT_AMBER));
+                    ui.label(RichText::new("PAUSED").size(10.5).strong().color(p.primary));
                 }
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -186,7 +200,7 @@ impl DiagnosticsView {
                     ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
 
                     if ui
-                        .button(RichText::new("Clear Logs").size(11.0).color(TEXT_MUTED))
+                        .button(RichText::new("Clear Logs").size(11.0).color(p.text_2))
                         .clicked()
                     {
                         clear_debug_logs();
@@ -197,15 +211,19 @@ impl DiagnosticsView {
                     }
 
                     if ui
-                        .button(RichText::new("Open Folder").size(11.0).color(TEXT_PRIMARY))
+                        .button(RichText::new("Open Folder").size(11.0).color(p.text_1))
                         .clicked()
                     {
                         open_log_directory();
                     }
 
-                    let copy_label = if copied_recently { "✓ Copied" } else { "Copy Logs" };
+                    let copy_label = if copied_recently {
+                        format!("{} Copied", egui_phosphor::regular::CHECK)
+                    } else {
+                        "Copy Logs".to_string()
+                    };
                     if ui
-                        .button(RichText::new(copy_label).size(11.0).color(TEXT_PRIMARY))
+                        .button(RichText::new(copy_label).size(11.0).color(p.text_1))
                         .clicked()
                     {
                         ui.ctx().copy_text(copy_debug_log_to_clipboard());
@@ -213,13 +231,13 @@ impl DiagnosticsView {
                     }
 
                     let pause_label = if self.paused { "Resume" } else { "Pause" };
-                    if toggle_chip(ui, &mut self.paused, pause_label, ACCENT_AMBER) && !self.paused {
+                    if toggle_chip(ui, &mut self.paused, pause_label, p.primary) && !self.paused {
                         self.last_seen_revision = 0;
                     }
 
                     ui.checkbox(
                         &mut self.auto_scroll,
-                        RichText::new("Auto-Scroll").size(11.0).color(TEXT_MUTED),
+                        RichText::new("Auto-Scroll").size(11.0).color(p.text_2),
                     );
                 });
             });
@@ -238,10 +256,10 @@ impl DiagnosticsView {
                 );
 
                 ui.add_space(6.0);
-                toggle_chip(ui, &mut self.show_error, "Error", PLAYING_CORAL);
-                toggle_chip(ui, &mut self.show_warn, "Warn", ACCENT_AMBER);
-                toggle_chip(ui, &mut self.show_info, "Info", Color32::from_rgb(136, 192, 208));
-                toggle_chip(ui, &mut self.show_debug, "Debug", TEXT_MUTED);
+                toggle_chip(ui, &mut self.show_error, "Error", p.playing_coral);
+                toggle_chip(ui, &mut self.show_warn, "Warn", p.warning);
+                toggle_chip(ui, &mut self.show_info, "Info", info_color);
+                toggle_chip(ui, &mut self.show_debug, "Debug", p.text_2);
             });
 
             ui.add_space(4.0);
@@ -271,7 +289,7 @@ impl DiagnosticsView {
                     ui.label(
                         RichText::new("No matching log events.")
                             .size(13.0)
-                            .color(TEXT_MUTED),
+                            .color(p.text_2),
                     );
                 });
                 return;
@@ -290,17 +308,17 @@ impl DiagnosticsView {
 
                         if ui.is_rect_visible(rect) {
                             let bg_color = if row_idx % 2 == 1 {
-                                SURFACE_ELEVATED
+                                p.surface_elevated
                             } else {
                                 Color32::TRANSPARENT
                             };
                             ui.painter().rect_filled(rect, 2.0, bg_color);
 
                             let level_color = match entry.level.to_lowercase().as_str() {
-                                "error" => PLAYING_CORAL,
-                                "warn" | "warning" => ACCENT_AMBER,
-                                "info" => Color32::from_rgb(136, 192, 208),
-                                _ => TEXT_MUTED,
+                                "error" => p.playing_coral,
+                                "warn" | "warning" => p.warning,
+                                "info" => info_color,
+                                _ => p.text_2,
                             };
 
                             let mut x = rect.left() + 8.0;
@@ -312,7 +330,7 @@ impl DiagnosticsView {
                                 Align2::LEFT_CENTER,
                                 format_timestamp_ms(entry.timestamp),
                                 egui::FontId::monospace(10.0),
-                                TEXT_MUTED,
+                                p.text_2,
                             );
                             x += 92.0;
 
@@ -327,7 +345,7 @@ impl DiagnosticsView {
                                 Align2::LEFT_CENTER,
                                 format!("[{}]", entry.category),
                                 egui::FontId::monospace(10.0),
-                                ACCENT_AMBER,
+                                p.primary,
                             );
                             x += 102.0;
 
@@ -353,7 +371,7 @@ impl DiagnosticsView {
                                 Align2::LEFT_CENTER,
                                 &entry.message,
                                 egui::FontId::monospace(11.0),
-                                TEXT_PRIMARY,
+                                p.text_1,
                             );
                         }
                     }
@@ -363,18 +381,19 @@ impl DiagnosticsView {
 }
 
 fn toggle_chip(ui: &mut Ui, value: &mut bool, label: &str, accent: Color32) -> bool {
+    let p = theme::palette();
     let is_active = *value;
     let bg = if is_active {
-        SURFACE_ACTIVE
+        p.surface_active
     } else {
-        SURFACE_ELEVATED
+        p.surface_elevated
     };
-    let fg = if is_active { accent } else { TEXT_MUTED };
+    let fg = if is_active { accent } else { p.text_2 };
     let btn = egui::Button::new(RichText::new(label).size(11.0).color(fg))
         .fill(bg)
         .stroke(egui::Stroke::new(
             1.0_f32,
-            if is_active { accent } else { BORDER_SUBTLE },
+            if is_active { accent } else { p.border_subtle },
         ))
         .corner_radius(egui::CornerRadius::same(3));
 
@@ -387,21 +406,22 @@ fn toggle_chip(ui: &mut Ui, value: &mut bool, label: &str, accent: Color32) -> b
 }
 
 fn category_chip(ui: &mut Ui, current: &mut CategoryFilter, target: CategoryFilter) {
+    let p = theme::palette();
     let is_active = *current == target;
     let bg = if is_active {
-        SURFACE_ACTIVE
+        p.surface_active
     } else {
-        SURFACE_ELEVATED
+        p.surface_elevated
     };
-    let fg = if is_active { ACCENT_AMBER } else { TEXT_MUTED };
+    let fg = if is_active { p.primary } else { p.text_2 };
     let btn = egui::Button::new(RichText::new(target.label()).size(10.5).color(fg))
         .fill(bg)
         .stroke(egui::Stroke::new(
             1.0_f32,
             if is_active {
-                ACCENT_AMBER
+                p.primary
             } else {
-                BORDER_SUBTLE
+                p.border_subtle
             },
         ))
         .corner_radius(egui::CornerRadius::same(3));

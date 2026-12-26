@@ -1,7 +1,7 @@
 use egui::{vec2, Color32, CornerRadius, FontId, Margin, Sense, Stroke, Ui};
 
 use crate::ui::components::buttons::ghost_button;
-use crate::ui::theme::{BORDER_SUBTLE, ECHO_SURFACE, STATUS_ERROR, TEXT_MUTED, TEXT_PRIMARY};
+
 
 pub struct ErrorState;
 
@@ -15,14 +15,14 @@ impl ErrorState {
         retry_label: Option<&str>,
     ) -> bool {
         let err_border = Color32::from_rgba_unmultiplied(
-            STATUS_ERROR.r(),
-            STATUS_ERROR.g(),
-            STATUS_ERROR.b(),
+            crate::ui::theme::palette().error.r(),
+            crate::ui::theme::palette().error.g(),
+            crate::ui::theme::palette().error.b(),
             95,
         );
         let mut retry_clicked = false;
         egui::Frame::NONE
-            .fill(ECHO_SURFACE)
+            .fill(crate::ui::theme::palette().surface)
             .stroke(Stroke::new(1.0, err_border))
             .corner_radius(CornerRadius::same(10))
             .inner_margin(Margin::symmetric(18, 16))
@@ -47,8 +47,8 @@ impl ErrorState {
             ui.add_space(48.0);
             ui.allocate_ui(vec2(card_max_w, 0.0), |ui| {
                 egui::Frame::NONE
-                    .fill(ECHO_SURFACE)
-                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                    .fill(crate::ui::theme::palette().surface)
+                    .stroke(Stroke::new(1.0, crate::ui::theme::palette().border_subtle))
                     .corner_radius(CornerRadius::same(14))
                     .inner_margin(Margin::symmetric(28, 28))
                     .show(ui, |ui| {
@@ -92,7 +92,7 @@ impl ErrorState {
                     egui::Align2::CENTER_CENTER,
                     egui_phosphor::regular::WARNING_CIRCLE,
                     FontId::proportional(icon_size),
-                    STATUS_ERROR,
+                    crate::ui::theme::palette().error,
                 );
             }
 
@@ -102,7 +102,7 @@ impl ErrorState {
                     egui::RichText::new(title)
                         .size(title_size)
                         .strong()
-                        .color(TEXT_PRIMARY),
+                        .color(crate::ui::theme::palette().text_1),
                 );
             }
 
@@ -111,7 +111,7 @@ impl ErrorState {
                 ui.label(
                     egui::RichText::new(message)
                         .size(msg_size)
-                        .color(TEXT_MUTED),
+                        .color(crate::ui::theme::palette().text_2),
                 );
             }
 

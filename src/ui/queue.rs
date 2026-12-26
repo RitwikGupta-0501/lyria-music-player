@@ -1,10 +1,7 @@
 use egui::{pos2, vec2, Align2, Color32, DragAndDrop, Id, Layout, RichText, ScrollArea, Sense, Ui};
 use lyria_core::AppState;
 use lyria_core::queue::QueueTrack;
-use super::theme::{
-    ACCENT_AMBER, BORDER_SUBTLE, PLAYING_CORAL, SURFACE_ELEVATED, SURFACE_HOVER,
-    TEXT_MUTED, TEXT_PRIMARY,
-};
+
 
 pub fn render_queue_view(ui: &mut Ui, state: &AppState) {
     let (tracks, current_instance_id) = {
@@ -25,21 +22,21 @@ pub fn render_queue_view(ui: &mut Ui, state: &AppState) {
                 RichText::new(format!("Play Queue ({} tracks)", tracks.len()))
                     .size(14.0)
                     .strong()
-                    .color(TEXT_PRIMARY),
+                    .color(crate::ui::theme::palette().text_1),
             );
 
             ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(8.0);
 
                 // Clear Queue Button
-                if ui.button(RichText::new("Clear Queue").size(11.0).color(TEXT_MUTED)).clicked() {
+                if ui.button(RichText::new("Clear Queue").size(11.0).color(crate::ui::theme::palette().text_2)).clicked() {
                     if let Ok(mut q) = state.queue.lock() {
                         let _ = q.clear();
                     }
                 }
 
                 // Reshuffle Button
-                if ui.button(RichText::new("Reshuffle").size(11.0).color(TEXT_MUTED)).clicked() {
+                if ui.button(RichText::new("Reshuffle").size(11.0).color(crate::ui::theme::palette().text_2)).clicked() {
                     if let Ok(mut q) = state.queue.lock() {
                         let _ = q.regenerate_shuffle_order();
                     }
@@ -53,8 +50,8 @@ pub fn render_queue_view(ui: &mut Ui, state: &AppState) {
         if tracks.is_empty() {
             ui.add_space(40.0);
             ui.vertical_centered(|ui| {
-                ui.label(RichText::new("Queue is empty.").size(14.0).color(TEXT_MUTED));
-                ui.label(RichText::new("Add songs from your library to start playback.").size(12.0).color(TEXT_MUTED));
+                ui.label(RichText::new("Queue is empty.").size(14.0).color(crate::ui::theme::palette().text_2));
+                ui.label(RichText::new("Add songs from your library to start playback.").size(12.0).color(crate::ui::theme::palette().text_2));
             });
             return;
         }
@@ -94,7 +91,7 @@ pub fn render_queue_view(ui: &mut Ui, state: &AppState) {
                                 let line_y = if is_upper_half { rect.top() } else { rect.bottom() };
                                 let line_start = pos2(rect.left() + 8.0, line_y);
                                 let line_end = pos2(rect.right() - 8.0, line_y);
-                                ui.painter().line_segment([line_start, line_end], egui::Stroke::new(2.0_f32, ACCENT_AMBER));
+                                ui.painter().line_segment([line_start, line_end], egui::Stroke::new(2.0_f32, crate::ui::theme::palette().primary));
 
                                 if ui.input(|i| i.pointer.any_released()) {
                                     reorder_action = Some((src_idx, drop_target_idx));
@@ -109,15 +106,15 @@ pub fn render_queue_view(ui: &mut Ui, state: &AppState) {
                         let bg_color = if is_current {
                             Color32::from_rgba_premultiplied(226, 169, 115, 20)
                         } else if is_hovered {
-                            SURFACE_HOVER
+                            crate::ui::theme::palette().surface_hover
                         } else {
-                            SURFACE_ELEVATED
+                            crate::ui::theme::palette().surface_elevated
                         };
 
                         let border_stroke = if is_current {
-                            egui::Stroke::new(1.0_f32, ACCENT_AMBER)
+                            egui::Stroke::new(1.0_f32, crate::ui::theme::palette().primary)
                         } else {
-                            egui::Stroke::new(1.0_f32, BORDER_SUBTLE)
+                            egui::Stroke::new(1.0_f32, crate::ui::theme::palette().border_subtle)
                         };
 
                         let inner_rect = rect.shrink2(vec2(6.0, 2.0));
@@ -129,7 +126,7 @@ pub fn render_queue_view(ui: &mut Ui, state: &AppState) {
                             Align2::CENTER_CENTER,
                             "⋮⋮",
                             egui::FontId::proportional(12.0),
-                            TEXT_MUTED,
+                            crate::ui::theme::palette().text_2,
                         );
 
                         // Playing Indicator or Row Number
@@ -138,9 +135,9 @@ pub fn render_queue_view(ui: &mut Ui, state: &AppState) {
                             ui.painter().text(
                                 pos2(status_x, inner_rect.center().y),
                                 Align2::CENTER_CENTER,
-                                "▶",
+                                egui_phosphor::regular::PLAY,
                                 egui::FontId::proportional(11.0),
-                                PLAYING_CORAL,
+                                crate::ui::theme::palette().playing_coral,
                             );
                         } else {
                             ui.painter().text(
@@ -148,14 +145,14 @@ pub fn render_queue_view(ui: &mut Ui, state: &AppState) {
                                 Align2::CENTER_CENTER,
                                 format!("{}", row_idx + 1),
                                 egui::FontId::proportional(10.0),
-                                TEXT_MUTED,
+                                crate::ui::theme::palette().text_2,
                             );
                         }
 
                         // Track Title & Artist
                         let text_x = inner_rect.left() + 45.0;
                         let text_y = inner_rect.center().y;
-                        let title_color = if is_current { ACCENT_AMBER } else { TEXT_PRIMARY };
+                        let title_color = if is_current { crate::ui::theme::palette().primary } else { crate::ui::theme::palette().text_1 };
                         let display_title = truncate_str(&track.title, 36);
 
                         ui.painter().text(
@@ -172,7 +169,7 @@ pub fn render_queue_view(ui: &mut Ui, state: &AppState) {
                             Align2::LEFT_CENTER,
                             truncate_str(artist_str, 30),
                             egui::FontId::proportional(10.0),
-                            TEXT_MUTED,
+                            crate::ui::theme::palette().text_2,
                         );
 
                         // Action Buttons: Play and Remove
@@ -183,10 +180,25 @@ pub fn render_queue_view(ui: &mut Ui, state: &AppState) {
                         ui.scope_builder(egui::UiBuilder::new().max_rect(action_rect), |ui| {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
-                                if !is_current && ui.small_button(RichText::new("▶").size(10.0).color(ACCENT_AMBER)).clicked() {
+                                if !is_current
+                                    && ui
+                                        .small_button(
+                                            RichText::new(egui_phosphor::regular::PLAY)
+                                                .size(10.0)
+                                                .color(crate::ui::theme::palette().primary),
+                                        )
+                                        .clicked()
+                                {
                                     track_to_play = Some(track.clone());
                                 }
-                                if ui.small_button(RichText::new("✕").size(10.0).color(TEXT_MUTED)).clicked() {
+                                if ui
+                                    .small_button(
+                                        RichText::new(egui_phosphor::regular::X)
+                                            .size(10.0)
+                                            .color(crate::ui::theme::palette().text_2),
+                                    )
+                                    .clicked()
+                                {
                                     track_to_remove = Some(track.instance_id.clone());
                                 }
                             });

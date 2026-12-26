@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 use egui::Context;
 use lyria_core::providers::{
@@ -84,7 +84,7 @@ impl ChartTab {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum SearchFilter {
     #[default]
     All,
@@ -95,6 +95,16 @@ pub enum SearchFilter {
 }
 
 impl SearchFilter {
+    pub fn provider_filter_key(self) -> Option<&'static str> {
+        match self {
+            Self::All => None,
+            Self::Songs => Some("songs"),
+            Self::Albums => Some("albums"),
+            Self::Artists => Some("artists"),
+            Self::Playlists => Some("playlists"),
+        }
+    }
+
     #[allow(dead_code)]
     pub fn label(&self) -> &'static str {
         match self {
@@ -129,6 +139,7 @@ impl SearchResultsFeedData {
             && self.local_tracks.is_empty()
     }
 
+    #[cfg(test)]
     pub fn total_count(&self) -> usize {
         (if self.top_result.is_some() { 1 } else { 0 })
             + self.songs.len()
@@ -169,6 +180,11 @@ pub struct CategoryHubPayload {
 }
 
 type SearchFetchReceiver = oneshot::Receiver<(u64, Result<SearchResultsFeedData, String>)>;
+type SearchCategoryFetchReceiver = oneshot::Receiver<(
+    u64,
+    SearchFilter,
+    Result<(SearchResultsFeedData, Option<String>), String>,
+)>;
 type ChartFetchReceiver = oneshot::Receiver<(ChartTab, u64, Result<Vec<TrackResult>, String>)>;
 type CategoryFetchReceiver = oneshot::Receiver<(u64, Result<CategoryHubPayload, String>)>;
 type FeedFetchReceiver = oneshot::Receiver<(u64, Result<ExploreFeedPayload, String>)>;
@@ -259,6 +275,12 @@ pub struct ExploreState {
     pub search_results: Option<SearchResultsFeedData>,
     pub search_error: Option<String>,
     pub pending_search_rx: Option<SearchFetchReceiver>,
+    pub pending_search_category_rx: Option<SearchCategoryFetchReceiver>,
+    pub loaded_search_categories: HashSet<SearchFilter>,
+    pub loading_search_category: Option<SearchFilter>,
+    pub category_continuation_tokens: HashMap<SearchFilter, String>,
+    pub requested_search_category: Option<SearchFilter>,
+    pub search_pagination_infinite: bool,
     pub search_generation: u64,
 
     // Spotlight Carousel
@@ -306,6 +328,12 @@ pub struct ExploreState {
     pub feed_error: Option<String>,
     pending_feed_rx: Option<FeedFetchReceiver>,
     feed_generation: u64,
+
+    // Saved Library State (for Album/Playlist heart badges)
+    pub saved_album_ids: HashSet<String>,
+    pub saved_playlist_ids: HashSet<String>,
+    saved_state_loaded: bool,
+    pending_saved_rx: Option<oneshot::Receiver<(HashSet<String>, HashSet<String>)>>,
 }
 
 impl Default for ExploreState {
@@ -325,6 +353,12 @@ impl Default for ExploreState {
             search_results: None,
             search_error: None,
             pending_search_rx: None,
+            pending_search_category_rx: None,
+            loaded_search_categories: HashSet::new(),
+            loading_search_category: None,
+            category_continuation_tokens: HashMap::new(),
+            requested_search_category: None,
+            search_pagination_infinite: false,
             search_generation: 0,
 
             spotlights: Vec::new(),
@@ -365,11 +399,96 @@ impl Default for ExploreState {
             feed_error: None,
             pending_feed_rx: None,
             feed_generation: 0,
+
+            saved_album_ids: HashSet::new(),
+            saved_playlist_ids: HashSet::new(),
+            saved_state_loaded: false,
+            pending_saved_rx: None,
         }
     }
 }
 
 impl ExploreState {
+    pub fn ensure_saved_loaded(&mut self, state: &AppState) {
+        if self.saved_state_loaded || self.pending_saved_rx.is_some() {
+            return;
+        }
+        let (tx, rx) = oneshot::channel();
+        self.pending_saved_rx = Some(rx);
+        let state_clone = state.clone();
+        state.tokio_handle.spawn(async move {
+            let album_ids = lyria_core::get_saved_albums(&state_clone)
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .map(|a| a.id)
+                .collect();
+            let playlist_ids = lyria_core::get_saved_playlists(&state_clone)
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .map(|p| p.id)
+                .collect();
+            let _ = tx.send((album_ids, playlist_ids));
+            state_clone.wake_ui();
+        });
+    }
+
+    pub fn toggle_save_album(&mut self, state: &AppState, album: &AlbumItem) {
+        if self.saved_album_ids.contains(&album.id) {
+            self.saved_album_ids.remove(&album.id);
+        } else {
+            self.saved_album_ids.insert(album.id.clone());
+        }
+        let id = album.id.clone();
+        let title = album.title.clone();
+        let artist = if album.artist.trim().is_empty() {
+            None
+        } else {
+            Some(album.artist.clone())
+        };
+        let cover_art_url = album.cover_art_url.clone();
+        let provider_id = album.provider_id.clone();
+        let state_clone = state.clone();
+        state.tokio_handle.spawn(async move {
+            let _ = lyria_core::toggle_save_album(
+                id,
+                title,
+                artist,
+                cover_art_url,
+                provider_id,
+                &state_clone,
+            )
+            .await;
+            state_clone.wake_ui();
+        });
+    }
+
+    pub fn toggle_save_playlist(&mut self, state: &AppState, pl: &PlaylistItem) {
+        if self.saved_playlist_ids.contains(&pl.id) {
+            self.saved_playlist_ids.remove(&pl.id);
+        } else {
+            self.saved_playlist_ids.insert(pl.id.clone());
+        }
+        let id = pl.id.clone();
+        let title = pl.title.clone();
+        let author = pl.author.clone();
+        let cover_art_url = pl.cover_art_url.clone();
+        let provider_id = pl.provider_id.clone();
+        let state_clone = state.clone();
+        state.tokio_handle.spawn(async move {
+            let _ = lyria_core::toggle_save_playlist(
+                id,
+                title,
+                author,
+                cover_art_url,
+                provider_id,
+                &state_clone,
+            )
+            .await;
+            state_clone.wake_ui();
+        });
+    }
     pub fn current_chart_tracks(&self) -> &[TrackResult] {
         match self.chart_tab {
             ChartTab::Global => &self.global_charts,
@@ -669,11 +788,33 @@ impl ExploreState {
             }
         }
 
+        if let Some(mut rx) = self.pending_saved_rx.take() {
+            match rx.try_recv() {
+                Ok((albums, playlists)) => {
+                    self.saved_album_ids = albums;
+                    self.saved_playlist_ids = playlists;
+                    self.saved_state_loaded = true;
+                    ctx.request_repaint();
+                }
+                Err(oneshot::error::TryRecvError::Empty) => {
+                    self.pending_saved_rx = Some(rx);
+                }
+                Err(oneshot::error::TryRecvError::Closed) => {
+                    self.saved_state_loaded = true;
+                }
+            }
+        }
+
         if let Some(mut rx) = self.pending_search_rx.take() {
             match rx.try_recv() {
                 Ok((gen, result)) => {
                     if gen == self.search_generation {
                         self.is_searching = false;
+                        self.loaded_search_categories.clear();
+                        self.loading_search_category = None;
+                        self.category_continuation_tokens.clear();
+                        self.requested_search_category = None;
+                        self.pending_search_category_rx = None;
                         match result {
                             Ok(data) => {
                                 self.search_error = None;
@@ -697,6 +838,105 @@ impl ExploreState {
                 }
             }
         }
+
+        if let Some(mut rx) = self.pending_search_category_rx.take() {
+            match rx.try_recv() {
+                Ok((gen, filter, result)) => {
+                    if gen == self.search_generation {
+                        self.loading_search_category = None;
+                        self.loaded_search_categories.insert(filter);
+                        if let (Ok((incoming, next_token)), Some(existing)) =
+                            (result, self.search_results.as_mut())
+                        {
+                            merge_search_category_results(existing, filter, incoming);
+                            apply_category_continuation_token(
+                                &mut self.category_continuation_tokens,
+                                filter,
+                                next_token,
+                            );
+                        } else {
+                            self.category_continuation_tokens.remove(&filter);
+                        }
+                        ctx.request_repaint();
+                    }
+                }
+                Err(oneshot::error::TryRecvError::Empty) => {
+                    self.pending_search_category_rx = Some(rx);
+                }
+                Err(oneshot::error::TryRecvError::Closed) => {
+                    self.loading_search_category = None;
+                    ctx.request_repaint();
+                }
+            }
+        }
+    }
+}
+
+/// Updates the continuation token map for `filter`, removing the token when empty
+/// or identical to the previous token to prevent infinite pagination loops.
+pub fn apply_category_continuation_token(
+    tokens: &mut HashMap<SearchFilter, String>,
+    filter: SearchFilter,
+    next_token: Option<String>,
+) {
+    let trimmed = next_token
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty());
+    match trimmed {
+        Some(tok) => {
+            if tokens.get(&filter).map(String::as_str) == Some(tok.as_str()) {
+                tokens.remove(&filter);
+            } else {
+                tokens.insert(filter, tok);
+            }
+        }
+        None => {
+            tokens.remove(&filter);
+        }
+    }
+}
+
+pub fn merge_search_category_results(
+    existing: &mut SearchResultsFeedData,
+    filter: SearchFilter,
+    incoming: SearchResultsFeedData,
+) {
+    match filter {
+        SearchFilter::Songs => {
+            let mut seen: HashSet<String> = existing.songs.iter().map(|t| t.id.clone()).collect();
+            for track in incoming.songs {
+                if seen.insert(track.id.clone()) {
+                    existing.songs.push(track);
+                }
+            }
+        }
+        SearchFilter::Albums => {
+            let mut seen: HashSet<String> = existing.albums.iter().map(|a| a.id.clone()).collect();
+            for album in incoming.albums {
+                if seen.insert(album.id.clone()) {
+                    existing.albums.push(album);
+                }
+            }
+        }
+        SearchFilter::Artists => {
+            let mut seen: HashSet<String> =
+                existing.artists.iter().map(|a| a.id.clone()).collect();
+            for artist in incoming.artists {
+                if seen.insert(artist.id.clone()) {
+                    existing.artists.push(artist);
+                }
+            }
+        }
+        SearchFilter::Playlists => {
+            let mut seen: HashSet<String> =
+                existing.playlists.iter().map(|p| p.id.clone()).collect();
+            for pl in incoming.playlists {
+                if seen.insert(pl.id.clone()) {
+                    existing.playlists.push(pl);
+                }
+            }
+        }
+        SearchFilter::All => {}
     }
 }
 
@@ -936,7 +1176,6 @@ fn default_category_color(title: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::Color32;
     use lyria_core::providers::{ModuleLayout, ProviderModule};
     use crate::ui::explore::category_grid::parse_hex_color;
 
@@ -1198,6 +1437,90 @@ mod tests {
 
         // Fallback for invalid hex
         let fallback = parse_hex_color("invalid");
-        assert_eq!(fallback, Color32::from_rgb(181, 142, 98));
+        assert_eq!(fallback, crate::ui::theme::palette().primary_dark);
+    }
+
+    #[test]
+    fn test_search_filter_provider_keys() {
+        assert_eq!(SearchFilter::All.provider_filter_key(), None);
+        assert_eq!(SearchFilter::Songs.provider_filter_key(), Some("songs"));
+        assert_eq!(SearchFilter::Albums.provider_filter_key(), Some("albums"));
+        assert_eq!(SearchFilter::Artists.provider_filter_key(), Some("artists"));
+        assert_eq!(SearchFilter::Playlists.provider_filter_key(), Some("playlists"));
+    }
+
+    #[test]
+    fn test_merge_search_category_results_dedups() {
+        let mut existing = SearchResultsFeedData::default();
+        existing.songs.push(TrackResult {
+            id: "s1".to_string(),
+            title: "Song 1".to_string(),
+            artist: "Artist".to_string(),
+            album: None,
+            cover_art_url: None,
+            stream_url: None,
+            quality_hint: None,
+            duration_ms: None,
+            isrc: None,
+            plays: None,
+            provider_id: None,
+        });
+
+        let mut incoming = SearchResultsFeedData::default();
+        incoming.songs.push(existing.songs[0].clone());
+        incoming.songs.push(TrackResult {
+            id: "s2".to_string(),
+            title: "Song 2".to_string(),
+            artist: "Artist".to_string(),
+            album: None,
+            cover_art_url: None,
+            stream_url: None,
+            quality_hint: None,
+            duration_ms: None,
+            isrc: None,
+            plays: None,
+            provider_id: None,
+        });
+
+        merge_search_category_results(&mut existing, SearchFilter::Songs, incoming);
+        assert_eq!(existing.songs.len(), 2);
+        assert_eq!(existing.songs[0].id, "s1");
+        assert_eq!(existing.songs[1].id, "s2");
+    }
+
+    #[test]
+    fn test_search_query_input_serde_backwards_compat() {
+        let old_json = r#"{"query":"radio bershy","filter":"songs"}"#;
+        let parsed: lyria_core::providers::SearchQueryInput =
+            serde_json::from_str(old_json).unwrap();
+        assert_eq!(parsed.continuation_token, None);
+
+        let with_token = lyria_core::providers::SearchQueryInput {
+            query: "radio bershy".to_string(),
+            filter: Some("songs".to_string()),
+            continuation_token: Some("page2".to_string()),
+        };
+        let encoded = serde_json::to_string(&with_token).unwrap();
+        assert!(encoded.contains("continuation_token"));
+        let decoded: lyria_core::providers::SearchQueryInput =
+            serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, with_token);
+    }
+
+    #[test]
+    fn test_continuation_token_loop_guard() {
+        let mut tokens = HashMap::new();
+        apply_category_continuation_token(&mut tokens, SearchFilter::Songs, Some("tok1".to_string()));
+        assert_eq!(tokens.get(&SearchFilter::Songs).map(String::as_str), Some("tok1"));
+
+        // Repeating the exact same token clears it to prevent infinite loops
+        apply_category_continuation_token(&mut tokens, SearchFilter::Songs, Some("tok1".to_string()));
+        assert!(!tokens.contains_key(&SearchFilter::Songs));
+
+        // New token is accepted; empty/None clears
+        apply_category_continuation_token(&mut tokens, SearchFilter::Songs, Some("tok2".to_string()));
+        assert_eq!(tokens.get(&SearchFilter::Songs).map(String::as_str), Some("tok2"));
+        apply_category_continuation_token(&mut tokens, SearchFilter::Songs, Some("   ".to_string()));
+        assert!(!tokens.contains_key(&SearchFilter::Songs));
     }
 }

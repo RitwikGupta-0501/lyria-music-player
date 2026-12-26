@@ -6,6 +6,7 @@ pub mod seekbar;
 pub mod player_bar;
 pub mod track_table;
 pub mod queue;
+pub mod right_drawer;
 pub mod diagnostics;
 pub mod views;
 pub mod settings;
@@ -17,6 +18,8 @@ pub mod home;
 
 pub mod components;
 pub mod extensions;
+pub mod launch_animation;
+pub mod onboarding;
 
 pub use sidebar::{ActiveTab, SidebarIcons, render_sidebar};
 pub use chrome::render_window_chrome;
@@ -56,3 +59,6 @@ pub use home::{
 };
 #[allow(unused_imports)]
 pub use views::render_settings_view;
+pub use launch_animation::{LaunchAnimationPreset, LaunchAnimationState};
+pub use onboarding::{OnboardingCompletion, OnboardingState};
+pub use right_drawer::{render_right_drawer, RightDrawerState};

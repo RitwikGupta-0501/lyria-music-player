@@ -1,5 +1,5 @@
 use egui::{pos2, vec2, Rect, Sense, Ui, WidgetInfo};
-use super::theme::{ACCENT_AMBER, RAIL_GROOVE, TEXT_PRIMARY};
+
 
 #[derive(Debug, Clone, Default)]
 pub struct SeekbarState {
@@ -109,17 +109,17 @@ pub fn audio_seekbar(
 
         let rail_h = if response.hovered() || state.is_scrubbing { 5.0 } else { 3.5 };
         let rail_rect = Rect::from_center_size(rect.center(), vec2(rect.width(), rail_h));
-        ui.painter().rect_filled(rail_rect, 2.0, RAIL_GROOVE);
+        ui.painter().rect_filled(rail_rect, 2.0, crate::ui::theme::palette().rail_groove);
 
         let mut fill_rect = rail_rect;
         fill_rect.set_width(rail_rect.width() * progress);
-        ui.painter().rect_filled(fill_rect, 2.0, ACCENT_AMBER);
+        ui.painter().rect_filled(fill_rect, 2.0, crate::ui::theme::palette().primary);
 
         let is_active = response.hovered() || state.is_scrubbing || response.has_focus();
         if is_active {
             let thumb_center = pos2(fill_rect.right(), rect.center().y);
             let thumb_radius = if state.is_scrubbing { 6.0 } else { 5.0 };
-            ui.painter().circle_filled(thumb_center, thumb_radius, TEXT_PRIMARY);
+            ui.painter().circle_filled(thumb_center, thumb_radius, crate::ui::theme::palette().text_1);
 
             // Hover tooltip showing target timestamp under cursor
             if let Some(hover_pos) = response.hover_pos() {

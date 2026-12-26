@@ -12,11 +12,7 @@ use lyria_core::queue::{QueueMode, QueueTrack, RepeatMode, TrackSourceInfo};
 use super::glass::{paint_glass_surface, GlassStyle};
 use super::seekbar::{format_timestamp, SeekbarState};
 use super::sidebar::ActiveTab;
-use super::theme::{
-    ACCENT_AMBER_MUTED, PLAYER_PLAY_BTN_IDLE_BOTTOM, PLAYER_PLAY_BTN_IDLE_TOP,
-    PLAYER_PLAY_BTN_PAUSED_BOTTOM, PLAYER_PLAY_BTN_PAUSED_TOP, PLAYER_PLAY_BTN_PLAYING_BOTTOM,
-    PLAYER_PLAY_BTN_PLAYING_TOP, PLAYER_SEEK_PAUSED, PLAYER_SEEK_PLAYING, TEXT_MUTED, TEXT_PRIMARY,
-};
+
 
 #[inline]
 pub fn format_playback_time(cur_secs: f64, dur_secs: f64) -> String {
@@ -161,7 +157,6 @@ impl ArtworkCache {
 
 pub struct PlayerBarState {
     pub fullscreen_open: bool,
-    pub lyrics_open: bool,
     pub liked_keys: HashSet<String>,
     pub pending_likes_rx: Option<tokio::sync::oneshot::Receiver<Result<Vec<lyria_core::db::queries::CanonicalSong>, String>>>,
     pub volume_scrubbing: bool,
@@ -181,7 +176,6 @@ impl PlayerBarState {
 
         Self {
             fullscreen_open: false,
-            lyrics_open: false,
             liked_keys: HashSet::new(),
             pending_likes_rx: Some(rx),
             volume_scrubbing: false,
@@ -232,6 +226,7 @@ pub struct PlayerBar<'a> {
     pub is_lyrics_active: bool,
     pub is_fullscreen_active: bool,
     pub sidebar_width: f32,
+    pub right_drawer_width: f32,
     pub is_glassy: Option<bool>,
 }
 
@@ -272,6 +267,7 @@ impl<'a> PlayerBar<'a> {
             is_lyrics_active: false,
             is_fullscreen_active: false,
             sidebar_width: 200.0,
+            right_drawer_width: 0.0,
             is_glassy: None,
         }
     }
@@ -348,6 +344,11 @@ impl<'a> PlayerBar<'a> {
         self
     }
 
+    pub fn right_drawer_width(mut self, width: f32) -> Self {
+        self.right_drawer_width = width;
+        self
+    }
+
     #[allow(dead_code)]
     pub fn glassy(mut self, is_glassy: bool) -> Self {
         self.is_glassy = Some(is_glassy);
@@ -382,7 +383,7 @@ impl<'a> PlayerBar<'a> {
         );
 
         let screen_rect = ctx.viewport_rect();
-        let available_w = screen_rect.width() - self.sidebar_width;
+        let available_w = (screen_rect.width() - self.sidebar_width - self.right_drawer_width).max(200.0);
         let center_x = self.sidebar_width + available_w / 2.0;
         let bottom_y = screen_rect.bottom() - 32.0; // 32px (2rem) above window bottom
         let pill_h = 72.0_f32;
@@ -478,9 +479,9 @@ impl<'a> PlayerBar<'a> {
                     let fill_w = seek_w * progress;
                     let fill_rect = Rect::from_min_max(rail_rect.min, pos2(rail_rect.left() + fill_w, rail_rect.bottom()));
                     let (seek_fill_color, has_seek_glow) = if is_playing {
-                        (PLAYER_SEEK_PLAYING, true) // SvelteKit --pill-accent-bg playing (#f5cb99)
+                        (crate::ui::theme::palette().seek_playing, true) // SvelteKit --pill-accent-bg playing (#f5cb99)
                     } else {
-                        (PLAYER_SEEK_PAUSED, false) // SvelteKit --pill-accent-bg paused (#a88258)
+                        (crate::ui::theme::palette().seek_paused, false) // SvelteKit --pill-accent-bg paused (#a88258)
                     };
 
                     if has_seek_glow && fill_w > 1.0 {
@@ -488,7 +489,7 @@ impl<'a> PlayerBar<'a> {
                         painter.rect_filled(
                             fill_glow_rect,
                             rail_h,
-                            Color32::from_rgba_unmultiplied(245, 203, 153, 55),
+                            Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary_glow.r(), crate::ui::theme::palette().primary_glow.g(), crate::ui::theme::palette().primary_glow.b(), 55),
                         );
                     }
                     painter.rect_filled(fill_rect, rail_h / 2.0, seek_fill_color);
@@ -498,7 +499,7 @@ impl<'a> PlayerBar<'a> {
                     if thumb_radius > 0.5 {
                         let thumb_center = pos2(rail_rect.left() + fill_w, rail_rect.center().y);
                         let halo_color = if is_playing {
-                            Color32::from_rgba_unmultiplied(245, 203, 153, (seek_hover_anim * 110.0) as u8)
+                            Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary_glow.r(), crate::ui::theme::palette().primary_glow.g(), crate::ui::theme::palette().primary_glow.b(), (seek_hover_anim * 110.0) as u8)
                         } else {
                             Color32::from_rgba_unmultiplied(200, 150, 95, (seek_hover_anim * 80.0) as u8)
                         };
@@ -553,7 +554,7 @@ impl<'a> PlayerBar<'a> {
                         tip_painter.rect_stroke(
                             tip_rect,
                             CornerRadius::same(6),
-                            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(245, 203, 153, 180)),
+                            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary_glow.r(), crate::ui::theme::palette().primary_glow.g(), crate::ui::theme::palette().primary_glow.b(), 180)),
                             egui::StrokeKind::Inside,
                         );
 
@@ -564,7 +565,7 @@ impl<'a> PlayerBar<'a> {
                         let notch_right = pos2(notch_x + 3.5, tip_rect.top());
                         tip_painter.add(egui::Shape::convex_polygon(
                             vec![notch_top, notch_right, notch_left],
-                            Color32::from_rgba_unmultiplied(245, 203, 153, 200),
+                            Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary_glow.r(), crate::ui::theme::palette().primary_glow.g(), crate::ui::theme::palette().primary_glow.b(), 200),
                             Stroke::NONE,
                         ));
 
@@ -638,11 +639,11 @@ impl<'a> PlayerBar<'a> {
                             bar_state.cached_title_trunc.as_ref().unwrap().2.as_str()
                         };
 
-                        // SvelteKit: --text-main (#eae8e3) when playing vs --echo-text-3 (#6e6c7a) when paused
+                        let palette = crate::ui::theme::palette();
                         let title_color = if is_playing {
-                            Color32::from_rgba_unmultiplied(234, 232, 227, flank_alpha)
+                            Color32::from_rgba_unmultiplied(palette.text_1.r(), palette.text_1.g(), palette.text_1.b(), flank_alpha)
                         } else {
-                            Color32::from_rgba_unmultiplied(110, 108, 122, flank_alpha)
+                            Color32::from_rgba_unmultiplied(palette.text_3.r(), palette.text_3.g(), palette.text_3.b(), flank_alpha)
                         };
 
                         painter.text(
@@ -665,7 +666,7 @@ impl<'a> PlayerBar<'a> {
                         let (like_tex, like_color, like_size, is_like_fill) = if self.is_liked {
                             (
                                 icons.heart_fill,
-                                Color32::from_rgba_unmultiplied(255, 210, 133, flank_alpha),
+                                Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary_glow.r(), crate::ui::theme::palette().primary_glow.g(), crate::ui::theme::palette().primary_glow.b(), flank_alpha),
                                 vec2(18.0, 18.0),
                                 true,
                             )
@@ -725,7 +726,7 @@ impl<'a> PlayerBar<'a> {
                                 Stroke::new(
                                     1.0_f32,
                                     if dl_resp.hovered() {
-                                        Color32::from_rgba_unmultiplied(255, 210, 133, 115)
+                                        Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary_glow.r(), crate::ui::theme::palette().primary_glow.g(), crate::ui::theme::palette().primary_glow.b(), 115)
                                     } else {
                                         Color32::from_rgba_unmultiplied(255, 255, 255, 20)
                                     },
@@ -772,15 +773,16 @@ impl<'a> PlayerBar<'a> {
                 }
                 paint_ctrl_btn(&painter, shuffle_rect, shuffle_resp.hovered());
                 let shuffle_tint = if self.shuffle_enabled {
-                    Color32::from_rgb(245, 203, 153)
+                    crate::ui::theme::palette().primary_glow
                 } else if shuffle_resp.hovered() {
-                    Color32::WHITE
+                    crate::ui::theme::palette().text_1
                 } else {
-                    Color32::from_rgba_unmultiplied(255, 255, 255, ctrl_alpha)
+                    let t = crate::ui::theme::palette().text_1;
+                    Color32::from_rgba_unmultiplied(t.r(), t.g(), t.b(), ctrl_alpha)
                 };
                 paint_icon(&painter, icons.shuffle, Rect::from_center_size(shuffle_rect.center(), vec2(17.5, 17.5)), shuffle_tint);
                 if self.shuffle_enabled {
-                    painter.circle_filled(pos2(shuffle_rect.center().x, shuffle_rect.bottom() - 4.0), 2.0, Color32::from_rgb(245, 203, 153));
+                    painter.circle_filled(pos2(shuffle_rect.center().x, shuffle_rect.bottom() - 4.0), 2.0, crate::ui::theme::palette().primary_glow);
                 }
 
                 // Button 2: Skip Previous
@@ -791,9 +793,10 @@ impl<'a> PlayerBar<'a> {
                 }
                 paint_ctrl_btn(&painter, prev_rect, prev_resp.hovered());
                 let prev_tint = if prev_resp.hovered() {
-                    Color32::WHITE
+                    crate::ui::theme::palette().text_1
                 } else {
-                    Color32::from_rgba_unmultiplied(255, 255, 255, ctrl_alpha)
+                    let t = crate::ui::theme::palette().text_1;
+                    Color32::from_rgba_unmultiplied(t.r(), t.g(), t.b(), ctrl_alpha)
                 };
                 paint_icon(&painter, icons.skip_back, Rect::from_center_size(prev_rect.center(), vec2(21.0, 21.0)), prev_tint);
 
@@ -831,13 +834,13 @@ impl<'a> PlayerBar<'a> {
                 let icon_dim = 21.5_f32 * total_scale;
 
                 let (play_top_color, play_bottom_color, play_icon_tex) = if !has_track {
-                    (PLAYER_PLAY_BTN_IDLE_TOP, PLAYER_PLAY_BTN_IDLE_BOTTOM, icons.play)
+                    (crate::ui::theme::palette().play_btn_idle_top, crate::ui::theme::palette().play_btn_idle_bottom, icons.play)
                 } else if is_playing {
                     // SvelteKit pill-accent-bg playing: linear-gradient(180deg, #f5cb99 0%, #b58e62 100%)
-                    (PLAYER_PLAY_BTN_PLAYING_TOP, PLAYER_PLAY_BTN_PLAYING_BOTTOM, icons.pause)
+                    (crate::ui::theme::palette().play_btn_playing_top, crate::ui::theme::palette().play_btn_playing_bottom, icons.pause)
                 } else {
                     // SvelteKit pill-accent-bg paused: linear-gradient(180deg, #a88258 0%, #6e5232 100%)
-                    (PLAYER_PLAY_BTN_PAUSED_TOP, PLAYER_PLAY_BTN_PAUSED_BOTTOM, icons.play)
+                    (crate::ui::theme::palette().play_btn_paused_top, crate::ui::theme::palette().play_btn_paused_bottom, icons.play)
                 };
 
                 // Expanding ripple wave on click
@@ -850,7 +853,7 @@ impl<'a> PlayerBar<'a> {
                         painter.circle_stroke(
                             play_btn_rect.center(),
                             ring_radius,
-                            Stroke::new(1.5_f32, Color32::from_rgba_unmultiplied(245, 203, 153, ring_alpha)),
+                            Stroke::new(1.5_f32, Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary_glow.r(), crate::ui::theme::palette().primary_glow.g(), crate::ui::theme::palette().primary_glow.b(), ring_alpha)),
                         );
                     }
                 }
@@ -868,7 +871,7 @@ impl<'a> PlayerBar<'a> {
                     &painter,
                     play_icon_tex,
                     Rect::from_center_size(play_btn_rect.center(), vec2(icon_dim, icon_dim)),
-                    Color32::from_rgb(18, 19, 22),
+                    crate::ui::theme::palette().accent_on_primary,
                 );
 
                 // Button 4: Skip Next
@@ -879,9 +882,10 @@ impl<'a> PlayerBar<'a> {
                 }
                 paint_ctrl_btn(&painter, next_rect, next_resp.hovered());
                 let next_tint = if next_resp.hovered() {
-                    Color32::WHITE
+                    crate::ui::theme::palette().text_1
                 } else {
-                    Color32::from_rgba_unmultiplied(255, 255, 255, ctrl_alpha)
+                    let t = crate::ui::theme::palette().text_1;
+                    Color32::from_rgba_unmultiplied(t.r(), t.g(), t.b(), ctrl_alpha)
                 };
                 paint_icon(&painter, icons.skip_forward, Rect::from_center_size(next_rect.center(), vec2(21.0, 21.0)), next_tint);
 
@@ -895,16 +899,17 @@ impl<'a> PlayerBar<'a> {
 
                 let is_repeat_active = self.repeat_mode != RepeatMode::Off;
                 let repeat_tint = if is_repeat_active {
-                    Color32::from_rgb(245, 203, 153)
+                    crate::ui::theme::palette().primary_glow
                 } else if repeat_resp.hovered() {
-                    Color32::WHITE
+                    crate::ui::theme::palette().text_1
                 } else {
-                    Color32::from_rgba_unmultiplied(255, 255, 255, ctrl_alpha)
+                    let t = crate::ui::theme::palette().text_1;
+                    Color32::from_rgba_unmultiplied(t.r(), t.g(), t.b(), ctrl_alpha)
                 };
                 let repeat_tex = if self.repeat_mode == RepeatMode::One { icons.repeat_once } else { icons.repeat };
                 paint_icon(&painter, repeat_tex, Rect::from_center_size(repeat_rect.center(), vec2(17.5, 17.5)), repeat_tint);
                 if is_repeat_active {
-                    painter.circle_filled(pos2(repeat_rect.center().x, repeat_rect.bottom() - 4.0), 2.0, Color32::from_rgb(245, 203, 153));
+                    painter.circle_filled(pos2(repeat_rect.center().x, repeat_rect.bottom() - 4.0), 2.0, crate::ui::theme::palette().primary_glow);
                 }
 
                 // 8. Right Flank: Fullscreen, Lyrics, Queue, Volume Slider
@@ -931,7 +936,7 @@ impl<'a> PlayerBar<'a> {
                         let vol_icon_tint = if mute_resp.hovered() {
                             Color32::WHITE
                         } else {
-                            Color32::from_rgba_unmultiplied(255, 255, 255, (flank_alpha as f32 * (ctrl_alpha as f32 / 255.0)) as u8)
+                            Color32::from_rgba_unmultiplied(crate::ui::theme::palette().text_1.r(), crate::ui::theme::palette().text_1.g(), crate::ui::theme::palette().text_1.b(), (flank_alpha as f32 * (ctrl_alpha as f32 / 255.0)) as u8)
                         };
                         let vol_tex = if self.is_muted || self.volume <= 0.001 { icons.speaker_x } else { icons.speaker_high };
                         paint_icon(&painter, vol_tex, Rect::from_center_size(vol_icon_rect.center(), vec2(16.0, 16.0)), vol_icon_tint);
@@ -947,14 +952,14 @@ impl<'a> PlayerBar<'a> {
                         let is_vol_hovered = vol_resp.hovered() || vol_resp.dragged();
 
                         // Track background
-                        painter.rect_filled(rail_rect, 1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 22));
+                        painter.rect_filled(rail_rect, 1.0, crate::ui::theme::palette().border_subtle);
 
                         // Track filled
                         let cur_vol = if self.is_muted { 0.0 } else { self.volume };
                         let fill_w = vol_slider_w * cur_vol;
                         let fill_rect = Rect::from_min_size(rail_rect.min, vec2(fill_w, 2.0));
                         let vol_fill_color = if is_playing {
-                            Color32::from_rgba_unmultiplied(245, 203, 153, flank_alpha)
+                            Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary_glow.r(), crate::ui::theme::palette().primary_glow.g(), crate::ui::theme::palette().primary_glow.b(), flank_alpha)
                         } else {
                             Color32::from_rgba_unmultiplied(200, 149, 92, flank_alpha)
                         };
@@ -968,7 +973,7 @@ impl<'a> PlayerBar<'a> {
                             painter.circle_filled(
                                 thumb_center,
                                 4.0 * vol_thumb_anim,
-                                Color32::from_rgba_unmultiplied(245, 203, 153, (vol_thumb_anim * 255.0) as u8),
+                                Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary_glow.r(), crate::ui::theme::palette().primary_glow.g(), crate::ui::theme::palette().primary_glow.b(), (vol_thumb_anim * 255.0) as u8),
                             );
                         }
 
@@ -994,11 +999,11 @@ impl<'a> PlayerBar<'a> {
                         }
                         paint_ctrl_btn(&painter, queue_rect, queue_resp.hovered());
                         let queue_tint = if is_queue_active {
-                            Color32::from_rgb(245, 203, 153)
+                            crate::ui::theme::palette().primary_glow
                         } else if queue_resp.hovered() {
-                            Color32::WHITE
+                            crate::ui::theme::palette().text_1
                         } else {
-                            Color32::from_rgba_unmultiplied(255, 255, 255, (flank_alpha as f32 * (ctrl_alpha as f32 / 255.0)) as u8)
+                            Color32::from_rgba_unmultiplied(crate::ui::theme::palette().text_1.r(), crate::ui::theme::palette().text_1.g(), crate::ui::theme::palette().text_1.b(), (flank_alpha as f32 * (ctrl_alpha as f32 / 255.0)) as u8)
                         };
                         paint_icon(&painter, icons.list_numbers, Rect::from_center_size(queue_rect.center(), vec2(17.5, 17.5)), queue_tint);
                         if self.queue_len > 0 && !is_queue_active {
@@ -1007,7 +1012,7 @@ impl<'a> PlayerBar<'a> {
                                 Align2::CENTER_CENTER,
                                 format!("{}", self.queue_len),
                                 FontId::proportional(9.0),
-                                ACCENT_AMBER_MUTED,
+                                crate::ui::theme::palette().primary_dark,
                             );
                         }
 
@@ -1019,11 +1024,11 @@ impl<'a> PlayerBar<'a> {
                         }
                         paint_ctrl_btn(&painter, lyrics_rect, lyrics_resp.hovered());
                         let lyrics_tint = if self.is_lyrics_active {
-                            Color32::from_rgb(245, 203, 153)
+                            crate::ui::theme::palette().primary_glow
                         } else if lyrics_resp.hovered() {
-                            Color32::WHITE
+                            crate::ui::theme::palette().text_1
                         } else {
-                            Color32::from_rgba_unmultiplied(255, 255, 255, (flank_alpha as f32 * (ctrl_alpha as f32 / 255.0)) as u8)
+                            Color32::from_rgba_unmultiplied(crate::ui::theme::palette().text_1.r(), crate::ui::theme::palette().text_1.g(), crate::ui::theme::palette().text_1.b(), (flank_alpha as f32 * (ctrl_alpha as f32 / 255.0)) as u8)
                         };
                         let (lyrics_tex, is_lyrics_fill) = if self.is_lyrics_active { (icons.microphone_fill, true) } else { (icons.microphone_bold, false) };
                         if is_lyrics_fill {
@@ -1042,7 +1047,7 @@ impl<'a> PlayerBar<'a> {
                         let fs_tint = if fs_resp.hovered() {
                             Color32::WHITE
                         } else {
-                            Color32::from_rgba_unmultiplied(255, 255, 255, (flank_alpha as f32 * (ctrl_alpha as f32 / 255.0)) as u8)
+                            Color32::from_rgba_unmultiplied(crate::ui::theme::palette().text_1.r(), crate::ui::theme::palette().text_1.g(), crate::ui::theme::palette().text_1.b(), (flank_alpha as f32 * (ctrl_alpha as f32 / 255.0)) as u8)
                         };
                         paint_icon(&painter, icons.corners_out, Rect::from_center_size(fs_rect.center(), vec2(17.5, 17.5)), fs_tint);
                     }
@@ -1132,7 +1137,7 @@ impl<'a> FullscreenOverlay<'a> {
                 // Center Artwork (240x240)
                 let center_x = screen.center().x;
                 let art_rect = Rect::from_center_size(pos2(center_x, screen.center().y - 80.0), vec2(240.0, 240.0));
-                painter.rect_filled(art_rect, 20.0, Color32::from_rgb(26, 26, 32));
+                painter.rect_filled(art_rect, 20.0, crate::ui::theme::palette().surface_elevated);
                 painter.rect_stroke(art_rect, 20.0, Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 30)), egui::StrokeKind::Inside);
 
                 if let Some(tex) = self.cover_texture {
@@ -1153,14 +1158,14 @@ impl<'a> FullscreenOverlay<'a> {
                     Align2::CENTER_CENTER,
                     title,
                     FontId::proportional(26.0),
-                    TEXT_PRIMARY,
+                    crate::ui::theme::palette().text_1,
                 );
                 painter.text(
                     pos2(center_x, art_rect.bottom() + 60.0),
                     Align2::CENTER_CENTER,
                     artist,
                     FontId::proportional(15.0),
-                    TEXT_MUTED,
+                    crate::ui::theme::palette().text_2,
                 );
 
                 // Overlay Transport Row
@@ -1182,15 +1187,15 @@ impl<'a> FullscreenOverlay<'a> {
                     response.play_pause_clicked = true;
                 }
                 let (fs_play_top, fs_play_bottom) = if self.is_playing {
-                    painter.circle_filled(play_rect.center(), 38.0, Color32::from_rgba_unmultiplied(245, 203, 153, 30));
-                    painter.circle_filled(play_rect.center(), 32.0, Color32::from_rgba_unmultiplied(245, 203, 153, 70));
-                    (Color32::from_rgb(245, 203, 153), Color32::from_rgb(181, 142, 98))
+                    painter.circle_filled(play_rect.center(), 38.0, Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary_glow.r(), crate::ui::theme::palette().primary_glow.g(), crate::ui::theme::palette().primary_glow.b(), 30));
+                    painter.circle_filled(play_rect.center(), 32.0, Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary_glow.r(), crate::ui::theme::palette().primary_glow.g(), crate::ui::theme::palette().primary_glow.b(), 70));
+                    (crate::ui::theme::palette().primary_glow, crate::ui::theme::palette().primary_dark)
                 } else {
                     (Color32::from_rgb(168, 130, 88), Color32::from_rgb(110, 82, 50))
                 };
                 paint_gradient_circle(&painter, play_rect.center(), 28.0, fs_play_top, fs_play_bottom);
                 let play_tex = if self.is_playing { self.icons.pause } else { self.icons.play };
-                paint_icon(&painter, play_tex, Rect::from_center_size(play_rect.center(), vec2(26.0, 26.0)), Color32::from_rgb(18, 19, 22));
+                paint_icon(&painter, play_tex, Rect::from_center_size(play_rect.center(), vec2(26.0, 26.0)), crate::ui::theme::palette().accent_on_primary);
 
                 // Next
                 let next_rect = Rect::from_center_size(pos2(center_x + 60.0, controls_y), vec2(40.0, 40.0));
@@ -1208,7 +1213,7 @@ impl<'a> FullscreenOverlay<'a> {
                     Align2::CENTER_CENTER,
                     time_str,
                     FontId::proportional(12.0),
-                    TEXT_MUTED,
+                    crate::ui::theme::palette().text_2,
                 );
             });
 
@@ -1218,19 +1223,29 @@ impl<'a> FullscreenOverlay<'a> {
 
 // ── Floating Player Bar Coordinator ──
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PlayerBarDrawerActions {
+    pub queue_clicked: bool,
+    pub lyrics_toggled: bool,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn render_floating_player_bar(
     ctx: &egui::Context,
     state: &AppState,
     icons: &PlayerBarIcons,
     artwork_cache: &mut ArtworkCache,
+    remote_image_cache: &mut crate::ui::RemoteImageCache,
     bar_state: &mut PlayerBarState,
     seekbar_state: &mut SeekbarState,
     volume: &mut f32,
     is_muted: &mut bool,
-    active_tab: &mut ActiveTab,
+    _active_tab: &mut ActiveTab,
     sidebar_width: f32,
-) {
+    right_drawer_width: f32,
+    is_queue_active: bool,
+    is_lyrics_active: bool,
+) -> PlayerBarDrawerActions {
     bar_state.poll_likes();
 
     let is_playing = state.shared_audio.is_playing.load(std::sync::atomic::Ordering::Relaxed);
@@ -1257,6 +1272,19 @@ pub fn render_floating_player_bar(
 
     let track_ref = current_track.as_ref();
     artwork_cache.update(ctx, track_ref);
+    let remote_cover_url = track_ref.and_then(|t| match &t.source {
+        TrackSourceInfo::Remote { cover_art_url, .. } => {
+            cover_art_url.as_deref().filter(|u| !u.trim().is_empty())
+        }
+        TrackSourceInfo::Local { .. } => None,
+    });
+    let cover_texture = if let Some(url) = remote_cover_url {
+        remote_image_cache
+            .get_or_request(ctx, url)
+            .or(artwork_cache.texture.as_ref())
+    } else {
+        artwork_cache.texture.as_ref()
+    };
 
     let is_liked = bar_state
         .cached_canonical_key
@@ -1268,7 +1296,7 @@ pub fn render_floating_player_bar(
     if bar_state.fullscreen_open {
         let fs_resp = FullscreenOverlay::new(icons)
             .track(track_ref)
-            .cover_texture(artwork_cache.texture.as_ref())
+            .cover_texture(cover_texture)
             .playing(is_playing)
             .progress(current_secs, duration_secs)
             .show(ctx);
@@ -1296,7 +1324,7 @@ pub fn render_floating_player_bar(
     // Floating Capsule Component
     let bar_resp = PlayerBar::new(icons)
         .track(track_ref)
-        .cover_texture(artwork_cache.texture.as_ref())
+        .cover_texture(cover_texture)
         .playing(is_playing)
         .progress(current_secs, duration_secs)
         .volume(*volume, *is_muted)
@@ -1305,10 +1333,11 @@ pub fn render_floating_player_bar(
         .queue_len(queue_len)
         .liked(is_liked)
         .downloaded(is_downloaded)
-        .queue_active(*active_tab == ActiveTab::Queue)
-        .lyrics_active(bar_state.lyrics_open)
+        .queue_active(is_queue_active)
+        .lyrics_active(is_lyrics_active)
         .fullscreen_active(bar_state.fullscreen_open)
         .sidebar_width(sidebar_width)
+        .right_drawer_width(right_drawer_width)
         .show(ctx, bar_state, seekbar_state);
 
     if bar_resp.play_pause_clicked {
@@ -1429,20 +1458,13 @@ pub fn render_floating_player_bar(
         }
     }
 
-    if bar_resp.queue_clicked {
-        if *active_tab == ActiveTab::Queue {
-            *active_tab = ActiveTab::Library;
-        } else {
-            *active_tab = ActiveTab::Queue;
-        }
-    }
-
-    if bar_resp.lyrics_toggled {
-        bar_state.lyrics_open = !bar_state.lyrics_open;
-    }
-
     if bar_resp.fullscreen_toggled {
         bar_state.fullscreen_open = true;
+    }
+
+    PlayerBarDrawerActions {
+        queue_clicked: bar_resp.queue_clicked,
+        lyrics_toggled: bar_resp.lyrics_toggled,
     }
 }
 
@@ -1521,8 +1543,9 @@ pub const UNIT_CIRCLE_64: [(f32, f32); 65] = [
 
 fn paint_ctrl_btn(painter: &egui::Painter, rect: Rect, hovered: bool) {
     if hovered {
-        painter.circle_filled(rect.center(), rect.width() / 2.0, Color32::from_rgba_unmultiplied(255, 255, 255, 28));
-        painter.circle_stroke(rect.center(), rect.width() / 2.0, Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 42)));
+        let p = crate::ui::theme::palette();
+        painter.circle_filled(rect.center(), rect.width() / 2.0, p.surface_hover);
+        painter.circle_stroke(rect.center(), rect.width() / 2.0, Stroke::new(1.0_f32, p.border_subtle));
     }
 }
 

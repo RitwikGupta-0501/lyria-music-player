@@ -1,6 +1,7 @@
 #[cfg(target_os = "windows")]
 use raw_window_handle::HasWindowHandle;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use egui::{CentralPanel, Panel};
 use lyria_core::AppState;
@@ -11,12 +12,20 @@ use crate::ui::queue::render_queue_view;
 use crate::ui::theme;
 use crate::ui::{
     render_downloads_view, render_explore_view, render_extensions_view, render_home_view,
-    render_sidebar, render_window_chrome, ActiveTab, ArtworkCache,
+    render_right_drawer, render_sidebar, render_window_chrome, ActiveTab, ArtworkCache,
     DiagnosticsView, DownloadsIcons, DownloadsViewState, ExploreIcons, ExploreState,
-    ExtensionsIcons, ExtensionsViewState, HomeIcons, HomeViewState, LibraryViewState,
-    PlayerBarIcons, PlayerBarState, RemoteImageCache, SeekbarState, SettingsViewState,
-    SidebarIcons, VirtualizedTrackTable, render_floating_player_bar,
+    ExtensionsIcons, ExtensionsViewState, HomeIcons, HomeViewState, LaunchAnimationPreset,
+    LaunchAnimationState, LibraryViewState, OnboardingCompletion, OnboardingState,
+    PlayerBarIcons, PlayerBarState, RemoteImageCache, RightDrawerState, SeekbarState,
+    SettingsViewState, SidebarIcons, VirtualizedTrackTable, render_floating_player_bar,
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppMode {
+    Onboarding,
+    Launching,
+    Ready,
+}
 
 pub struct LyriaApp {
     pub state: AppState,
@@ -29,7 +38,10 @@ pub struct LyriaApp {
     pub seekbar_state: SeekbarState,
     pub track_table: VirtualizedTrackTable,
     pub library_state: LibraryViewState,
-    pub diagnostics: DiagnosticsView,
+    pub right_drawer_state: RightDrawerState,
+    diagnostics_open: Arc<AtomicBool>,
+    diagnostics_view: Arc<Mutex<DiagnosticsView>>,
+    diagnostics_icon: Option<Arc<egui::IconData>>,
     pub settings_state: SettingsViewState,
     pub home_icons: HomeIcons,
     pub home_state: HomeViewState,
@@ -46,6 +58,11 @@ pub struct LyriaApp {
     library_generation: u64,
     playback_toast: Option<(String, std::time::Instant, bool)>,
     resolving_track_id: Option<String>,
+    pub app_mode: AppMode,
+    app_icon_texture: Option<egui::TextureHandle>,
+    launch_animation: Option<LaunchAnimationState>,
+    onboarding_state: Option<OnboardingState>,
+    pending_onboarding_scan_rx: Option<tokio::sync::oneshot::Receiver<Result<usize, String>>>,
 }
 
 fn sanitize_toast_text(raw: &str, max_chars: usize) -> String {
@@ -67,7 +84,11 @@ fn sanitize_toast_text(raw: &str, max_chars: usize) -> String {
 
 impl LyriaApp {
     pub fn new(cc: &eframe::CreationContext<'_>, state: AppState) -> Self {
-        theme::apply_theme(&cc.egui_ctx);
+        theme::init_fonts(&cc.egui_ctx);
+        theme::apply_theme(
+            &cc.egui_ctx,
+            theme::ThemeId::from_key(&state.startup_config.app_theme),
+        );
         let sidebar_icons = SidebarIcons::new(&cc.egui_ctx);
         let player_icons = PlayerBarIcons::new(&cc.egui_ctx);
         let artwork_cache = ArtworkCache::default();
@@ -135,9 +156,49 @@ impl LyriaApp {
             .ok()
             .and_then(|g| g.clone());
 
+        let icon_img = image::load_from_memory(include_bytes!("../assets/icons/icon.png")).ok();
+        let diagnostics_icon = icon_img.as_ref().map(|img| {
+            let rgba = img.to_rgba8();
+            let (width, height) = rgba.dimensions();
+            Arc::new(egui::IconData {
+                rgba: rgba.into_raw(),
+                width,
+                height,
+            })
+        });
+        let app_icon_texture = icon_img.as_ref().map(|img| {
+            let rgba = img.to_rgba8();
+            let size = [rgba.width() as usize, rgba.height() as usize];
+            let color_image = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+            cc.egui_ctx.load_texture("lyria_app_icon", color_image, egui::TextureOptions::LINEAR)
+        });
+
+        let active_tab = match state.startup_config.default_start_tab.as_str() {
+            "home" => ActiveTab::Home,
+            "explore" => ActiveTab::Explore,
+            _ => ActiveTab::Library,
+        };
+
+        let anim_preset = LaunchAnimationPreset::from_key(&state.startup_config.launch_animation);
+        let (app_mode, launch_animation, onboarding_state) = if !state.startup_config.onboarding_completed {
+            (
+                AppMode::Onboarding,
+                None,
+                Some(OnboardingState::new(&state, &settings_state.settings_cache, false)),
+            )
+        } else if anim_preset != LaunchAnimationPreset::None {
+            (
+                AppMode::Launching,
+                Some(LaunchAnimationState::new(anim_preset)),
+                None,
+            )
+        } else {
+            (AppMode::Ready, None, None)
+        };
+
         Self {
             state,
-            active_tab: ActiveTab::Library,
+            active_tab,
             sidebar_expanded: false,
             sidebar_icons,
             player_icons,
@@ -146,7 +207,10 @@ impl LyriaApp {
             seekbar_state: SeekbarState::default(),
             track_table: VirtualizedTrackTable::default(),
             library_state,
-            diagnostics: DiagnosticsView::default(),
+            right_drawer_state: RightDrawerState::new(),
+            diagnostics_open: Arc::new(AtomicBool::new(false)),
+            diagnostics_view: Arc::new(Mutex::new(DiagnosticsView::default())),
+            diagnostics_icon,
             settings_state,
             home_icons,
             home_state,
@@ -163,6 +227,11 @@ impl LyriaApp {
             library_generation: 1,
             playback_toast: None,
             resolving_track_id,
+            app_mode,
+            app_icon_texture,
+            launch_animation,
+            onboarding_state,
+            pending_onboarding_scan_rx: None,
         }
     }
 
@@ -226,12 +295,46 @@ impl eframe::App for LyriaApp {
         // Poll downloads & settings async events & telemetry
         self.downloads_state.poll(&self.state, &ctx);
         self.settings_state.poll_pending();
+        if let Some(mut rx) = self.pending_onboarding_scan_rx.take() {
+            match rx.try_recv() {
+                Ok(Ok(count)) => {
+                    self.library_state.refresh(&self.state);
+                    self.refresh_library();
+                    self.playback_toast = Some((
+                        format!("Indexed {count} local track(s)"),
+                        std::time::Instant::now(),
+                        false,
+                    ));
+                    ctx.request_repaint();
+                }
+                Ok(Err(e)) => {
+                    self.playback_toast = Some((
+                        sanitize_toast_text(&format!("Folder scan failed: {e}"), 120),
+                        std::time::Instant::now(),
+                        true,
+                    ));
+                    ctx.request_repaint();
+                }
+                Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {
+                    self.pending_onboarding_scan_rx = Some(rx);
+                }
+                Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {}
+            }
+        }
         if !self.settings_state.completed_purges.is_empty() {
             let purges = std::mem::take(&mut self.settings_state.completed_purges);
             for cats in purges {
                 self.apply_purged_categories(&cats);
             }
             ctx.request_repaint();
+        }
+
+        if self.settings_state.loaded {
+            let pagination_mode = self.settings_state.get_setting(
+                lyria_core::SETTING_SEARCH_PAGINATION_MODE,
+                lyria_core::DEFAULT_SEARCH_PAGINATION_MODE,
+            );
+            self.explore_state.search_pagination_infinite = pagination_mode == "infinite";
         }
 
         if self.settings_state.loaded
@@ -248,10 +351,64 @@ impl eframe::App for LyriaApp {
 
         let active_dl_count = self.state.download_manager.active_downloads_count();
 
-        // Register ambient glass setting for this frame
+        // Register ambient glass setting & sync active theme for this frame
         let is_glassy = self.settings_state.get_bool_setting("glassy_ui", false)
             || self.settings_state.get_bool_setting("glassy_player_bar", false);
         crate::ui::glass::set_ambient_glass_enabled(&ctx, is_glassy);
+
+        if self.settings_state.loaded && self.app_mode != AppMode::Onboarding {
+            let desired_theme = theme::ThemeId::from_key(
+                &self.settings_state.get_setting(
+                    lyria_core::SETTING_APP_THEME,
+                    lyria_core::DEFAULT_APP_THEME,
+                ),
+            );
+            if desired_theme != theme::active_theme_id() {
+                theme::apply_theme(&ctx, desired_theme);
+            }
+        }
+        if let Some(preset) = self.settings_state.preview_launch_animation.take() {
+            self.launch_animation = Some(LaunchAnimationState::preview(preset));
+            ctx.request_repaint();
+        }
+        if self.settings_state.reopen_onboarding_requested {
+            self.settings_state.reopen_onboarding_requested = false;
+            self.onboarding_state = Some(OnboardingState::new(
+                &self.state,
+                &self.settings_state.settings_cache,
+                true,
+            ));
+            self.app_mode = AppMode::Onboarding;
+            ctx.request_repaint();
+        }
+        let palette = theme::palette();
+
+        // Top Window Chrome always renders so frameless CSD drag/close stay usable in every mode
+        Panel::top("window_chrome")
+            .exact_size(34.0)
+            .frame(
+                egui::Frame::NONE
+                    .fill(palette.bg_app)
+                    .stroke(egui::Stroke::new(1.0_f32, palette.border_subtle)),
+            )
+            .show(ui, |ui| {
+                render_window_chrome(ui, self.active_tab);
+            });
+
+        if self.app_mode == AppMode::Onboarding {
+            let mut finished_onboarding: Option<OnboardingCompletion> = None;
+            CentralPanel::default()
+                .frame(egui::Frame::NONE.fill(palette.bg_app))
+                .show(ui, |ui| {
+                    if let Some(ref mut ob) = self.onboarding_state {
+                        finished_onboarding = ob.render(ui, &self.state, self.app_icon_texture.as_ref());
+                    }
+                });
+            if let Some(completion) = finished_onboarding {
+                self.finish_onboarding(completion);
+            }
+            return;
+        }
 
         // 2. Navigation Sidebar (Full Height 100vh Left Rail with Cubic Bezier Ease-In-Ease-Out)
         let expand_anim = ctx.animate_bool_with_time_and_easing(
@@ -267,8 +424,8 @@ impl eframe::App for LyriaApp {
             .resizable(false)
             .frame(
                 egui::Frame::NONE
-                    .fill(egui::Color32::from_rgb(13, 14, 17))
-                    .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 18))),
+                    .fill(palette.base)
+                    .stroke(egui::Stroke::new(1.0_f32, palette.border_subtle)),
             )
             .show(ui, |ui| {
                 render_sidebar(
@@ -281,22 +438,22 @@ impl eframe::App for LyriaApp {
                 );
             });
 
-        // 3. Top Window Chrome (CSD Titlebar, Drag handle, Controls)
-        Panel::top("window_chrome")
-            .exact_size(34.0)
-            .frame(
-                egui::Frame::NONE
-                    .fill(theme::BG_APP)
-                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE)),
-            )
-            .show(ui, |ui| {
-                render_window_chrome(ui, self.active_tab);
-            });
+        // 3. Poll & Render Right Drawer (400px Queue / Lyrics / Collection Detail) before CentralPanel
+        self.right_drawer_state
+            .poll(&ctx, &self.state, &mut self.library_state);
+        render_right_drawer(
+            ui,
+            &self.state,
+            &mut self.right_drawer_state,
+            &mut self.library_state,
+        );
 
         // 4. Central Content Panel (Tab Routing)
+        let mut open_diagnostics_requested = false;
         CentralPanel::default().show(ui, |ui| {
             match self.active_tab {
                 ActiveTab::Home => {
+                    self.home_state.ensure_initialized(&self.state);
                     render_home_view(
                         ui,
                         &self.state,
@@ -341,28 +498,88 @@ impl eframe::App for LyriaApp {
                         &self.extensions_icons,
                     );
                 }
-                ActiveTab::Diagnostics => {
-                    self.diagnostics.render(ui, &mut self.active_tab);
-                }
                 ActiveTab::Settings => {
-                    self.settings_state.render(ui, &self.state, &mut self.active_tab);
+                    self.settings_state
+                        .render(ui, &self.state, &mut open_diagnostics_requested);
                 }
             }
         });
 
+        if open_diagnostics_requested {
+            let was_open = self.diagnostics_open.swap(true, Ordering::AcqRel);
+            if was_open {
+                ctx.send_viewport_cmd_to(
+                    crate::ui::diagnostics::diagnostics_viewport_id(),
+                    egui::ViewportCommand::Focus,
+                );
+            }
+            ctx.request_repaint();
+        }
+
+        if self.diagnostics_open.load(Ordering::Acquire) {
+            let open_flag = Arc::clone(&self.diagnostics_open);
+            let view = Arc::clone(&self.diagnostics_view);
+            let builder = crate::ui::diagnostics::diagnostics_viewport_builder(
+                self.diagnostics_icon.clone(),
+            );
+
+            ctx.show_viewport_deferred(
+                crate::ui::diagnostics::diagnostics_viewport_id(),
+                builder,
+                move |ui, class| {
+                    if ui.ctx().input(|i| i.viewport().close_requested()) {
+                        open_flag.store(false, Ordering::Release);
+                        ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+                        return;
+                    }
+
+                    let render_body = |ui: &mut egui::Ui| {
+                        if let Ok(mut guard) = view.lock() {
+                            guard.render(ui);
+                        }
+                    };
+
+                    if class == egui::ViewportClass::EmbeddedWindow {
+                        render_body(ui);
+                    } else {
+                        CentralPanel::default()
+                            .frame(
+                                egui::Frame::NONE
+                                    .fill(theme::palette().bg_app)
+                                    .inner_margin(egui::Margin::same(8)),
+                            )
+                            .show(ui, render_body);
+                    }
+                },
+            );
+        }
+
         // 5. Floating Capsule Player Bar (SvelteKit 1:1 Port)
-        render_floating_player_bar(
+        let has_collection = self.library_state.active_collection.is_some();
+        let drawer_actions = render_floating_player_bar(
             &ctx,
             &self.state,
             &self.player_icons,
             &mut self.artwork_cache,
+            &mut self.explore_image_cache,
             &mut self.player_bar_state,
             &mut self.seekbar_state,
             &mut self.volume,
             &mut self.is_muted,
             &mut self.active_tab,
             sidebar_width,
+            self.right_drawer_state.current_animated_width,
+            self.right_drawer_state.is_queue_active(has_collection),
+            self.right_drawer_state.is_lyrics_active(has_collection),
         );
+        if drawer_actions.queue_clicked {
+            self.right_drawer_state.toggle_queue(&mut self.library_state);
+            ctx.request_repaint();
+        }
+        if drawer_actions.lyrics_toggled {
+            self.right_drawer_state.toggle_lyrics(&mut self.library_state);
+            ctx.request_repaint();
+        }
 
         if self.resolving_track_id.is_some() {
             let screen_rect = ctx.viewport_rect();
@@ -376,9 +593,9 @@ impl eframe::App for LyriaApp {
                 .pivot(egui::Align2::CENTER_BOTTOM)
                 .show(&ctx, |ui| {
                     egui::Frame::NONE
-                        .fill(theme::ECHO_OVERLAY)
+                        .fill(palette.overlay)
                         .corner_radius(egui::CornerRadius::same(12))
-                        .stroke(egui::Stroke::new(1.0_f32, theme::ACCENT_AMBER))
+                        .stroke(egui::Stroke::new(1.0_f32, palette.primary))
                         .inner_margin(egui::Margin::symmetric(12, 6))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
@@ -391,13 +608,13 @@ impl eframe::App for LyriaApp {
                                     ui.painter(),
                                     spinner_rect.center(),
                                     14.0,
-                                    theme::ACCENT_AMBER,
+                                    palette.primary,
                                     ui.input(|i| i.time),
                                 );
                                 ui.label(
                                     egui::RichText::new("Resolving stream...")
                                         .size(12.0)
-                                        .color(theme::TEXT_PRIMARY),
+                                        .color(palette.text_1),
                                 );
                             });
                         });
@@ -405,6 +622,19 @@ impl eframe::App for LyriaApp {
         }
 
         crate::ui::components::ToastContainer::render(&ctx, &mut self.playback_toast);
+
+        // Foreground Launch Animation Overlay (boot or Settings preview)
+        let app_ready = self.pending_library_rx.is_none()
+            && (self.active_tab != ActiveTab::Home || self.home_state.phase1_loaded);
+        if let Some(ref mut anim) = self.launch_animation {
+            anim.render(&ctx, self.app_icon_texture.as_ref(), app_ready);
+            if anim.finished {
+                self.launch_animation = None;
+                if self.app_mode == AppMode::Launching {
+                    self.app_mode = AppMode::Ready;
+                }
+            }
+        }
 
         // 6. Adaptive Repaint Scheduling
         let is_playing = self.state.shared_audio.is_playing.load(Ordering::Relaxed);
@@ -417,8 +647,10 @@ impl eframe::App for LyriaApp {
             || self.settings_state.has_in_flight()
             || self.library_state.has_in_flight()
             || self.explore_state.has_in_flight()
+            || self.extensions_state.has_in_flight()
             || self.home_state.has_in_flight()
             || self.resolving_track_id.is_some()
+            || self.right_drawer_state.needs_repaint(is_playing, self.library_state.active_collection.is_some())
         {
             ctx.request_repaint_after(Duration::from_millis(50)); // Repaint when async DB or stream resolution is in flight
         } else if is_playing {
@@ -428,11 +660,63 @@ impl eframe::App for LyriaApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.diagnostics_open.store(false, Ordering::Release);
         self.state.shutdown();
     }
 }
 
 impl LyriaApp {
+    fn finish_onboarding(&mut self, completion: OnboardingCompletion) {
+        self.onboarding_state = None;
+        self.app_mode = AppMode::Ready;
+
+        if completion.skipped && completion.is_rerun {
+            return;
+        }
+
+        // Single settings write path updates local cache, SQLite, and runtime state together
+        for (key, value) in &completion.settings_to_save {
+            self.settings_state.set_setting(&self.state, key, value);
+        }
+
+        if completion.skipped {
+            return;
+        }
+
+        let target_cache_dir = completion
+            .cache_dir
+            .as_deref()
+            .map(std::path::PathBuf::from)
+            .or_else(|| lyria_core::default_cache_dir().ok());
+        if let Some(dir) = target_cache_dir {
+            lyria_core::set_active_cache_dir(dir);
+        }
+
+        self.active_tab = completion.start_tab;
+        if self.active_tab == ActiveTab::Home {
+            self.home_state.ensure_initialized(&self.state);
+        }
+
+        let state_clone = self.state.clone();
+        let music_folder = completion.music_folder;
+        let scan_tx = if music_folder.is_some() {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            self.pending_onboarding_scan_rx = Some(rx);
+            Some(tx)
+        } else {
+            None
+        };
+
+        self.state.tokio_handle.spawn(async move {
+            lyria_core::warmup_all_eligible_providers(&state_clone).await;
+
+            if let (Some(folder), Some(tx)) = (music_folder, scan_tx) {
+                let res = lyria_core::scan_local_directory(&state_clone, folder).await;
+                let _ = tx.send(res);
+            }
+        });
+    }
+
     fn apply_purged_categories(&mut self, cats: &[lyria_core::db::queries::DataCategory]) {
         use lyria_core::db::queries::DataCategory;
 

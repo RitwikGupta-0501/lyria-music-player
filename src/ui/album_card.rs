@@ -5,7 +5,7 @@ use egui::{
 };
 
 use super::glass::is_ambient_glass_enabled;
-use super::theme::{ACCENT_AMBER, ACCENT_AMBER_MUTED, TEXT_MUTED, TEXT_PRIMARY};
+
 
 // ── AlbumCardIcons ────────────────────────────────────────────────────────────
 
@@ -22,7 +22,7 @@ impl Default for AlbumCardIcons {
         Self {
             play_fill: egui_phosphor::regular::PLAY,
             heart_bold: egui_phosphor::regular::HEART,
-            heart_fill: egui_phosphor::regular::HEART,
+            heart_fill: egui_phosphor::fill::HEART,
             disc_regular: egui_phosphor::regular::DISC,
         }
     }
@@ -179,7 +179,7 @@ impl<'a> AlbumCard<'a> {
             painter.rect_filled(
                 art_rect,
                 CornerRadius::same(12),
-                Color32::from_rgb(20, 20, 22),
+                crate::ui::theme::palette().surface_elevated,
             );
 
             // ── 3. Image Artwork or SvelteKit Radial Gradient Placeholder ──
@@ -214,11 +214,11 @@ impl<'a> AlbumCard<'a> {
 
             // ── 4. Outer Container Border Stroke ──
             let border_stroke = if self.selected {
-                Stroke::new(2.0_f32, ACCENT_AMBER)
+                Stroke::new(2.0_f32, crate::ui::theme::palette().primary)
             } else if hover_anim > 0.0_f32 {
                 // SvelteKit: border-color: rgba(181, 142, 98, 0.35);
                 let alpha = (90.0_f32 * hover_anim) as u8;
-                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(181, 142, 98, alpha))
+                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary_dark.r(), crate::ui::theme::palette().primary_dark.g(), crate::ui::theme::palette().primary_dark.b(), alpha))
             } else {
                 // SvelteKit: border: 1px solid rgba(255, 255, 255, 0.08);
                 Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 20))
@@ -293,7 +293,7 @@ impl<'a> AlbumCard<'a> {
                 let btn_fill = if play_btn_hovered {
                     Color32::from_rgb(243, 194, 146)
                 } else {
-                    Color32::from_rgb(181, 142, 98)
+                    crate::ui::theme::palette().primary_dark
                 };
 
                 painter.circle_filled(play_btn_center, r, btn_fill);
@@ -350,7 +350,7 @@ impl<'a> AlbumCard<'a> {
                 } else if like_btn_hovered {
                     (
                         Color32::from_rgba_unmultiplied(30, 32, 40, 242),
-                        Stroke::new(1.0_f32, ACCENT_AMBER_MUTED),
+                        Stroke::new(1.0_f32, crate::ui::theme::palette().primary_dark),
                     )
                 } else {
                     (
@@ -371,7 +371,7 @@ impl<'a> AlbumCard<'a> {
 
                 // Genuine Phosphor Heart Icon: filled #ffd285 when liked, bold white when unliked
                 let (heart_glyph, heart_fill) = if self.is_saved { (icons.heart_fill, true) } else { (icons.heart_bold, false) };
-                let heart_tint = if self.is_saved { Color32::from_rgb(255, 210, 133) } else { Color32::WHITE };
+                let heart_tint = if self.is_saved { crate::ui::theme::palette().primary_glow } else { Color32::WHITE };
                 paint_icon(
                     painter,
                     heart_glyph,
@@ -396,7 +396,7 @@ impl<'a> AlbumCard<'a> {
                 Align2::LEFT_TOP,
                 title_trunc,
                 FontId::proportional(14.0_f32),
-                TEXT_PRIMARY,
+                crate::ui::theme::palette().text_1,
             );
 
             // Artist: font-size: 0.78rem (~12.5px), color: rgba(255, 255, 255, 0.55), gap: 3.5px
@@ -406,7 +406,7 @@ impl<'a> AlbumCard<'a> {
                 Align2::LEFT_TOP,
                 artist_trunc,
                 FontId::proportional(12.5_f32),
-                TEXT_MUTED,
+                crate::ui::theme::palette().text_2,
             );
         }
 

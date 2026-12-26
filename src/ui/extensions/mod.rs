@@ -11,7 +11,6 @@ pub use state::{ExtensionTab, ExtensionsViewState};
 use egui::{vec2, Color32, CornerRadius, Pos2, ScrollArea, Stroke, Ui};
 use lyria_core::AppState;
 
-use crate::ui::theme::{BORDER_SUBTLE, TEXT_MUTED, TEXT_PRIMARY};
 use crate::ui::components::{ghost_button, ConfirmationModal, EmptyState, StatusBadge, TabBar, TabBarSize, ToastContainer};
 
 use self::configure::render_configure_tab;
@@ -56,13 +55,13 @@ pub fn render_extensions_view(
                             egui::RichText::new("Extensions")
                                 .size(36.0)
                                 .strong()
-                                .color(TEXT_PRIMARY),
+                                .color(crate::ui::theme::palette().text_1),
                         );
                         ui.add_space(4.0);
                         ui.label(
                             egui::RichText::new("Manage and test your network provider plugins.")
                                 .size(14.8)
-                                .color(TEXT_MUTED),
+                                .color(crate::ui::theme::palette().text_2),
                         );
                     });
 
@@ -141,7 +140,7 @@ fn render_right_column(
 ) {
     let panel_frame = egui::Frame::NONE
         .fill(Color32::TRANSPARENT)
-        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+        .stroke(Stroke::new(1.0_f32, crate::ui::theme::palette().border_subtle))
         .corner_radius(CornerRadius::same(12))
         .inner_margin(24);
 
@@ -161,7 +160,7 @@ fn render_right_column(
                         egui::RichText::new("Extension Details")
                             .size(20.0)
                             .strong()
-                            .color(TEXT_PRIMARY),
+                            .color(crate::ui::theme::palette().text_1),
                     );
                     ui.add_space(120.0);
                     EmptyState::render(
@@ -219,7 +218,7 @@ fn render_right_column(
                     let (sep_rect, _) = ui.allocate_exact_size(vec2(sep_w, 1.0), egui::Sense::hover());
                     ui.painter().line_segment(
                         [sep_rect.min, Pos2::new(sep_rect.max.x, sep_rect.min.y)],
-                        Stroke::new(1.0_f32, BORDER_SUBTLE),
+                        Stroke::new(1.0_f32, crate::ui::theme::palette().border_subtle),
                     );
 
                     ui.add_space(16.0);

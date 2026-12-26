@@ -16,10 +16,7 @@ use super::album_card::AlbumCard;
 use super::sidebar::ActiveTab;
 use crate::ui::components::{TabBar, TabBarSize};
 use crate::ui::RemoteImageCache;
-use super::theme::{
-    ACCENT_AMBER, ACCENT_AMBER_MUTED, PLAYING_CORAL, SURFACE_ELEVATED, SURFACE_HOVER,
-    TEXT_MUTED, TEXT_PRIMARY,
-};
+
 
 pub const BORDER_MEDIUM: Color32 = Color32::from_rgb(44, 44, 52);
 
@@ -500,13 +497,8 @@ impl LibraryViewState {
     ) {
         self.drain_in_flight(state);
 
-        // If a collection is open, render its full-page detail view
-        if let Some(coll) = self.active_collection.clone() {
-            self.render_collection_detail(ui, state, coll);
-            return;
-        }
-
-        // Otherwise render standard Library with sticky Header and Sub-tabs
+        // Note: collection details now open in the 400px RightDrawer alongside Library.
+        // Render standard Library with sticky Header and Sub-tabs.
         ui.vertical(|ui| {
             let header_rect = self.render_header(ui, state);
 
@@ -588,7 +580,7 @@ impl LibraryViewState {
                     RichText::new("Your Library")
                         .size(26.0)
                         .strong()
-                        .color(TEXT_PRIMARY),
+                        .color(crate::ui::theme::palette().text_1),
                 );
 
                 ui.add_space(10.0_f32);
@@ -623,10 +615,10 @@ impl LibraryViewState {
                             egui::Button::new(
                                 RichText::new(format!("{}  Scan Folder", egui_phosphor::regular::FOLDER))
                                     .size(12.5)
-                                    .color(TEXT_PRIMARY),
+                                    .color(crate::ui::theme::palette().text_1),
                             )
                             .corner_radius(CornerRadius::same(8))
-                            .fill(Color32::from_rgb(22, 22, 24))
+                            .fill(crate::ui::theme::palette().surface)
                             .stroke(Stroke::new(1.0_f32, BORDER_MEDIUM))
                             .min_size(vec2(116.0_f32, 32.0_f32)),
                         );
@@ -637,10 +629,20 @@ impl LibraryViewState {
 
                         if self.is_scanning {
                             ui.add_space(12.0_f32);
+                            let (spinner_rect, _) =
+                                ui.allocate_exact_size(vec2(14.0_f32, 14.0_f32), Sense::hover());
+                            let time = ui.input(|i| i.time);
+                            crate::ui::components::paint_spinner(
+                                ui.painter(),
+                                spinner_rect.center(),
+                                6.0_f32,
+                                crate::ui::theme::palette().primary,
+                                time,
+                            );
                             ui.label(
-                                RichText::new("⏳ Scanning...")
+                                RichText::new("Scanning...")
                                     .size(12.0)
-                                    .color(ACCENT_AMBER),
+                                    .color(crate::ui::theme::palette().primary),
                             );
                         }
 
@@ -649,7 +651,7 @@ impl LibraryViewState {
                         ui.label(
                             RichText::new(format!("{total_albums} Albums"))
                                 .size(12.0)
-                                .color(TEXT_MUTED),
+                                .color(crate::ui::theme::palette().text_2),
                         );
                     }
                     LibrarySubTab::Playlists => {
@@ -658,10 +660,10 @@ impl LibraryViewState {
                             egui::Button::new(
                                 RichText::new(format!("{}  New Playlist", egui_phosphor::regular::PLUS))
                                     .size(12.5)
-                                    .color(TEXT_PRIMARY),
+                                    .color(crate::ui::theme::palette().text_1),
                             )
                             .corner_radius(CornerRadius::same(8))
-                            .fill(Color32::from_rgb(22, 22, 24))
+                            .fill(crate::ui::theme::palette().surface)
                             .stroke(Stroke::new(1.0_f32, BORDER_MEDIUM))
                             .min_size(vec2(120.0_f32, 32.0_f32)),
                         );
@@ -676,7 +678,7 @@ impl LibraryViewState {
                         ui.label(
                             RichText::new(format!("{total_playlists} Playlists"))
                                 .size(12.0)
-                                .color(TEXT_MUTED),
+                                .color(crate::ui::theme::palette().text_2),
                         );
                     }
                 }
@@ -1022,6 +1024,7 @@ impl LibraryViewState {
 
     // ── Collection Detail Drill-Down View (1:1 CollectionDetail.svelte) ───────
 
+    #[allow(dead_code)]
     fn render_collection_detail(
         &mut self,
         ui: &mut Ui,
@@ -1038,9 +1041,12 @@ impl LibraryViewState {
                     ui.add_space(32.0_f32);
                     let back_btn = ui.add(
                         egui::Button::new(
-                            RichText::new("←  Back to Library")
+                            RichText::new(format!(
+                                "{}  Back to Library",
+                                egui_phosphor::regular::ARROW_LEFT
+                            ))
                                 .size(12.5)
-                                .color(ACCENT_AMBER),
+                                .color(crate::ui::theme::palette().primary),
                         )
                         .fill(Color32::TRANSPARENT)
                         .stroke(Stroke::NONE),
@@ -1069,7 +1075,7 @@ impl LibraryViewState {
                             RichText::new(coll.category_badge())
                                 .size(10.5)
                                 .strong()
-                                .color(ACCENT_AMBER),
+                                .color(crate::ui::theme::palette().primary),
                         );
 
                         ui.add_space(4.0_f32);
@@ -1078,11 +1084,11 @@ impl LibraryViewState {
                             RichText::new(coll.title())
                                 .size(28.0)
                                 .strong()
-                                .color(TEXT_PRIMARY),
+                                .color(crate::ui::theme::palette().text_1),
                         );
 
                         if let Some(sub) = coll.subtitle() {
-                            ui.label(RichText::new(sub).size(13.5).color(TEXT_MUTED));
+                            ui.label(RichText::new(sub).size(13.5).color(crate::ui::theme::palette().text_2));
                         }
 
                         ui.add_space(6.0_f32);
@@ -1098,7 +1104,7 @@ impl LibraryViewState {
                         ui.label(
                             RichText::new(format!("{track_count} tracks  •  {dur_text}"))
                                 .size(12.0)
-                                .color(TEXT_MUTED),
+                                .color(crate::ui::theme::palette().text_2),
                         );
 
                         ui.add_space(14.0_f32);
@@ -1107,12 +1113,15 @@ impl LibraryViewState {
                         ui.horizontal(|ui| {
                             let play_btn = ui.add(
                                 egui::Button::new(
-                                    RichText::new("▶  Play All")
+                                    RichText::new(format!(
+                                        "{}  Play All",
+                                        egui_phosphor::regular::PLAY
+                                    ))
                                         .size(12.5)
                                         .strong()
                                         .color(Color32::from_rgb(18, 18, 20)),
                                 )
-                                .fill(ACCENT_AMBER)
+                                .fill(crate::ui::theme::palette().primary)
                                 .corner_radius(CornerRadius::same(20))
                                 .min_size(vec2(100.0_f32, 32.0_f32)),
                             );
@@ -1125,11 +1134,14 @@ impl LibraryViewState {
 
                             let shuffle_btn = ui.add(
                                 egui::Button::new(
-                                    RichText::new("🔀  Shuffle")
+                                    RichText::new(format!(
+                                        "{}  Shuffle",
+                                        egui_phosphor::regular::SHUFFLE
+                                    ))
                                         .size(12.5)
-                                        .color(TEXT_PRIMARY),
+                                        .color(crate::ui::theme::palette().text_1),
                                 )
-                                .fill(Color32::from_rgb(26, 26, 30))
+                                .fill(crate::ui::theme::palette().surface_hover)
                                 .stroke(Stroke::new(1.0_f32, BORDER_MEDIUM))
                                 .corner_radius(CornerRadius::same(20))
                                 .min_size(vec2(96.0_f32, 32.0_f32)),
@@ -1168,7 +1180,7 @@ impl LibraryViewState {
                         Align2::CENTER_CENTER,
                         "#",
                         FontId::proportional(11.0),
-                        TEXT_MUTED,
+                        crate::ui::theme::palette().text_2,
                     );
                     x += col_idx_w;
 
@@ -1177,7 +1189,7 @@ impl LibraryViewState {
                         Align2::LEFT_CENTER,
                         "Title",
                         FontId::proportional(11.0),
-                        TEXT_MUTED,
+                        crate::ui::theme::palette().text_2,
                     );
                     x += col_title_w;
 
@@ -1186,7 +1198,7 @@ impl LibraryViewState {
                         Align2::LEFT_CENTER,
                         "Artist",
                         FontId::proportional(11.0),
-                        TEXT_MUTED,
+                        crate::ui::theme::palette().text_2,
                     );
                     x += col_art_w;
 
@@ -1195,7 +1207,7 @@ impl LibraryViewState {
                         Align2::CENTER_CENTER,
                         "Duration",
                         FontId::proportional(11.0),
-                        TEXT_MUTED,
+                        crate::ui::theme::palette().text_2,
                     );
                 });
 
@@ -1206,12 +1218,12 @@ impl LibraryViewState {
                 if self.collection_tracks_loading {
                     ui.add_space(30.0_f32);
                     ui.vertical_centered(|ui| {
-                        ui.label(RichText::new("Loading tracks...").size(13.0).color(ACCENT_AMBER));
+                        ui.label(RichText::new("Loading tracks...").size(13.0).color(crate::ui::theme::palette().primary));
                     });
                 } else if self.collection_tracks.is_empty() {
                     ui.add_space(30.0_f32);
                     ui.vertical_centered(|ui| {
-                        ui.label(RichText::new("No tracks found in this collection.").size(13.0).color(TEXT_MUTED));
+                        ui.label(RichText::new("No tracks found in this collection.").size(13.0).color(crate::ui::theme::palette().text_2));
                     });
                 } else {
                     let mut double_clicked_idx = None;
@@ -1244,9 +1256,9 @@ impl LibraryViewState {
                             let bg_color = if is_active {
                                 Color32::from_rgba_premultiplied(226, 169, 115, 25)
                             } else if row_resp.hovered() {
-                                SURFACE_HOVER
+                                crate::ui::theme::palette().surface_hover
                             } else if idx % 2 == 1 {
-                                SURFACE_ELEVATED
+                                crate::ui::theme::palette().surface_elevated
                             } else {
                                 Color32::TRANSPARENT
                             };
@@ -1263,8 +1275,12 @@ impl LibraryViewState {
                             let y = row_rect.center().y;
 
                             // # Column
-                            let idx_text = if is_active { "▶" } else { &format!("{}", idx + 1) };
-                            let idx_color = if is_active { PLAYING_CORAL } else { TEXT_MUTED };
+                            let idx_text = if is_active {
+                                egui_phosphor::regular::PLAY.to_string()
+                            } else {
+                                format!("{}", idx + 1)
+                            };
+                            let idx_color = if is_active { crate::ui::theme::palette().playing_coral } else { crate::ui::theme::palette().text_2 };
                             painter.text(
                                 pos2(x + col_idx_w * 0.5_f32, y),
                                 Align2::CENTER_CENTER,
@@ -1275,7 +1291,7 @@ impl LibraryViewState {
                             x += col_idx_w;
 
                             // Title Column
-                            let title_color = if is_active { ACCENT_AMBER } else { TEXT_PRIMARY };
+                            let title_color = if is_active { crate::ui::theme::palette().primary } else { crate::ui::theme::palette().text_1 };
                             painter.text(
                                 pos2(x + 8.0_f32, y),
                                 Align2::LEFT_CENTER,
@@ -1291,7 +1307,7 @@ impl LibraryViewState {
                                 Align2::LEFT_CENTER,
                                 truncate_str(track.artist.as_deref().unwrap_or("—"), 26),
                                 FontId::proportional(11.5),
-                                TEXT_MUTED,
+                                crate::ui::theme::palette().text_2,
                             );
                             x += col_art_w;
 
@@ -1302,7 +1318,7 @@ impl LibraryViewState {
                                 Align2::CENTER_CENTER,
                                 &dur_label,
                                 FontId::proportional(11.0),
-                                TEXT_MUTED,
+                                crate::ui::theme::palette().text_2,
                             );
                         }
                     }
@@ -1332,7 +1348,7 @@ impl LibraryViewState {
                 RichText::new("Your library is empty")
                     .size(24.0)
                     .strong()
-                    .color(TEXT_PRIMARY),
+                    .color(crate::ui::theme::palette().text_1),
             );
 
             ui.add_space(8.0_f32);
@@ -1340,7 +1356,7 @@ impl LibraryViewState {
             ui.label(
                 RichText::new("Add a music folder to start your collection.")
                     .size(13.5)
-                    .color(TEXT_MUTED),
+                    .color(crate::ui::theme::palette().text_2),
             );
 
             ui.add_space(24.0_f32);
@@ -1352,7 +1368,7 @@ impl LibraryViewState {
                         .strong()
                         .color(Color32::from_rgb(18, 18, 20)),
                 )
-                .fill(ACCENT_AMBER)
+                .fill(crate::ui::theme::palette().primary)
                 .corner_radius(CornerRadius::same(8))
                 .min_size(vec2(160.0_f32, 36.0_f32)),
             );
@@ -1381,7 +1397,7 @@ impl LibraryViewState {
         painter.rect_filled(
             modal_rect,
             CornerRadius::same(12),
-            Color32::from_rgb(22, 22, 24),
+            crate::ui::theme::palette().surface,
         );
         painter.rect_stroke(
             modal_rect,
@@ -1395,7 +1411,7 @@ impl LibraryViewState {
                 RichText::new("New Playlist")
                     .size(16.0)
                     .strong()
-                    .color(TEXT_PRIMARY),
+                    .color(crate::ui::theme::palette().text_1),
             );
 
             modal_ui.add_space(14.0_f32);
@@ -1425,10 +1441,10 @@ impl LibraryViewState {
                                 .color(if create_enabled {
                                     Color32::from_rgb(18, 18, 20)
                                 } else {
-                                    TEXT_MUTED
+                                    crate::ui::theme::palette().text_2
                                 }),
                         )
-                        .fill(if create_enabled { ACCENT_AMBER } else { Color32::from_rgb(32, 32, 36) })
+                        .fill(if create_enabled { crate::ui::theme::palette().primary } else { Color32::from_rgb(32, 32, 36) })
                         .corner_radius(CornerRadius::same(6))
                         .min_size(vec2(80.0_f32, 30.0_f32)),
                     );
@@ -1442,7 +1458,7 @@ impl LibraryViewState {
                     ui.add_space(10.0_f32);
 
                     let cancel_btn = ui.add(
-                        egui::Button::new(RichText::new("Cancel").size(12.5).color(TEXT_MUTED))
+                        egui::Button::new(RichText::new("Cancel").size(12.5).color(crate::ui::theme::palette().text_2))
                             .fill(Color32::TRANSPARENT)
                             .stroke(Stroke::NONE),
                     );
@@ -1476,7 +1492,7 @@ impl LibraryViewState {
             let stroke_color = if *is_error {
                 Color32::from_rgb(180, 50, 50)
             } else {
-                ACCENT_AMBER
+                crate::ui::theme::palette().primary
             };
 
             painter.rect_filled(toast_rect, CornerRadius::same(8), fill);
@@ -1581,7 +1597,7 @@ impl LibraryViewState {
         }
     }
 
-    fn play_collection_now(&mut self, coll: ActiveCollection, state: &AppState) {
+    pub(crate) fn play_collection_now(&mut self, coll: ActiveCollection, state: &AppState) {
         match coll {
             ActiveCollection::Album { id, .. } => self.play_album_now(id, state),
             ActiveCollection::Playlist { id, .. } => {
@@ -1650,13 +1666,14 @@ impl LibraryViewState {
         }
     }
 
-    fn shuffle_collection_now(&mut self, coll: ActiveCollection, state: &AppState) {
+    pub(crate) fn shuffle_collection_now(&mut self, coll: ActiveCollection, state: &AppState) {
         self.play_collection_now(coll, state);
         if let Ok(mut q) = state.queue.lock() {
             let _ = q.set_shuffle(true);
         }
     }
 
+    #[allow(dead_code)]
     fn play_tracks_at(&mut self, start_idx: usize, state: &AppState) {
         if self.collection_tracks.is_empty() || start_idx >= self.collection_tracks.len() {
             return;
@@ -1719,6 +1736,7 @@ fn set_queue_and_play(state: &AppState, queue_tracks: Vec<QueueTrack>, start_idx
     }
 }
 
+#[allow(dead_code)]
 fn is_same_track_source(a: &TrackSourceInfo, b: &TrackSourceInfo) -> bool {
     match (a, b) {
         (
@@ -1741,7 +1759,7 @@ fn is_same_track_source(a: &TrackSourceInfo, b: &TrackSourceInfo) -> bool {
     }
 }
 
-fn track_source_duration_secs(source: &TrackSourceInfo) -> Option<i64> {
+pub(crate) fn track_source_duration_secs(source: &TrackSourceInfo) -> Option<i64> {
     match source {
         TrackSourceInfo::Remote {
             duration_ms: Some(ms),
@@ -1751,6 +1769,7 @@ fn track_source_duration_secs(source: &TrackSourceInfo) -> Option<i64> {
     }
 }
 
+#[allow(dead_code)]
 fn format_track_duration(source: &TrackSourceInfo) -> String {
     match track_source_duration_secs(source) {
         Some(secs) => format!("{}:{:02}", secs / 60, secs % 60),
@@ -1801,7 +1820,7 @@ fn render_favorites_card(
             play_radius,
             Color32::from_rgba_premultiplied(18, 20, 26, 220),
         );
-        paint_play_triangle(&painter, play_center, 9.0_f32, ACCENT_AMBER);
+        paint_play_triangle(&painter, play_center, 9.0_f32, crate::ui::theme::palette().primary);
 
         if ui.rect_contains_pointer(play_circle) && ui.input(|i| i.pointer.primary_clicked()) {
             played = true;
@@ -1815,7 +1834,7 @@ fn render_favorites_card(
         Align2::LEFT_TOP,
         "Liked Songs",
         FontId::proportional(13.0),
-        TEXT_PRIMARY,
+        crate::ui::theme::palette().text_1,
     );
 
     painter.text(
@@ -1823,7 +1842,7 @@ fn render_favorites_card(
         Align2::LEFT_TOP,
         format!("{count} tracks"),
         FontId::proportional(11.5),
-        TEXT_MUTED,
+        crate::ui::theme::palette().text_2,
     );
 
     played
@@ -1870,7 +1889,7 @@ fn render_downloaded_card(
             play_radius,
             Color32::from_rgba_premultiplied(18, 20, 26, 220),
         );
-        paint_play_triangle(&painter, play_center, 9.0_f32, ACCENT_AMBER);
+        paint_play_triangle(&painter, play_center, 9.0_f32, crate::ui::theme::palette().primary);
 
         if ui.rect_contains_pointer(play_circle) && ui.input(|i| i.pointer.primary_clicked()) {
             played = true;
@@ -1884,7 +1903,7 @@ fn render_downloaded_card(
         Align2::LEFT_TOP,
         "Downloaded",
         FontId::proportional(13.0),
-        TEXT_PRIMARY,
+        crate::ui::theme::palette().text_1,
     );
 
     painter.text(
@@ -1892,7 +1911,7 @@ fn render_downloaded_card(
         Align2::LEFT_TOP,
         format!("{count} tracks"),
         FontId::proportional(11.5),
-        TEXT_MUTED,
+        crate::ui::theme::palette().text_2,
     );
 
     played
@@ -1912,9 +1931,9 @@ fn render_playlist_card(
     let hovered = card_resp.hovered();
 
     let bg_color = if hovered {
-        Color32::from_rgb(28, 28, 34)
+        crate::ui::theme::palette().surface_hover
     } else {
-        Color32::from_rgb(20, 20, 24)
+        crate::ui::theme::palette().surface_elevated
     };
 
     painter.rect_filled(art_rect, CornerRadius::same(12), bg_color);
@@ -1949,7 +1968,7 @@ fn render_playlist_card(
             play_radius,
             Color32::from_rgba_premultiplied(18, 20, 26, 220),
         );
-        paint_play_triangle(&painter, play_center, 9.0_f32, ACCENT_AMBER);
+        paint_play_triangle(&painter, play_center, 9.0_f32, crate::ui::theme::palette().primary);
 
         if ui.rect_contains_pointer(play_circle) && ui.input(|i| i.pointer.primary_clicked()) {
             played = true;
@@ -1963,7 +1982,7 @@ fn render_playlist_card(
         Align2::LEFT_TOP,
         truncate_str(name, 22),
         FontId::proportional(13.0),
-        TEXT_PRIMARY,
+        crate::ui::theme::palette().text_1,
     );
 
     painter.text(
@@ -1971,7 +1990,7 @@ fn render_playlist_card(
         Align2::LEFT_TOP,
         truncate_str(sub, 24),
         FontId::proportional(11.5),
-        TEXT_MUTED,
+        crate::ui::theme::palette().text_2,
     );
 
     played
@@ -2005,11 +2024,11 @@ fn paint_disc_placeholder(painter: &egui::Painter, rect: Rect) {
     painter.circle_stroke(
         center,
         hub_radius,
-        Stroke::new(1.0_f32, ACCENT_AMBER_MUTED),
+        Stroke::new(1.0_f32, crate::ui::theme::palette().primary_dark),
     );
 
     // Spindle center hole
-    painter.circle_filled(center, max_radius * 0.08_f32, Color32::from_rgb(5, 5, 7));
+    painter.circle_filled(center, max_radius * 0.08_f32, crate::ui::theme::palette().void);
 }
 
 fn paint_play_triangle(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
@@ -2078,7 +2097,7 @@ fn paint_large_folder_icon(painter: &egui::Painter, rect: Rect) {
     );
 }
 
-fn paint_collection_hero_art(ui: &mut Ui, rect: Rect, coll: &ActiveCollection) {
+pub(crate) fn paint_collection_hero_art(ui: &mut Ui, rect: Rect, coll: &ActiveCollection) {
     let painter = ui.painter_at(rect);
 
     match coll {
@@ -2091,7 +2110,7 @@ fn paint_collection_hero_art(ui: &mut Ui, rect: Rect, coll: &ActiveCollection) {
             paint_download_icon(&painter, rect.center(), 48.0_f32, Color32::from_rgb(100, 200, 240));
         }
         _ => {
-            painter.rect_filled(rect, CornerRadius::same(12), Color32::from_rgb(20, 20, 22));
+            painter.rect_filled(rect, CornerRadius::same(12), crate::ui::theme::palette().surface_elevated);
             painter.rect_stroke(
                 rect,
                 CornerRadius::same(12),
@@ -2114,7 +2133,7 @@ fn truncate_str(s: &str, max_chars: usize) -> String {
     }
 }
 
-fn format_duration_hm(total_secs: i64) -> String {
+pub(crate) fn format_duration_hm(total_secs: i64) -> String {
     let hours = total_secs / 3600;
     let mins = (total_secs % 3600) / 60;
     if hours > 0 {
