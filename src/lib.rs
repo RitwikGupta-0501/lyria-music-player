@@ -659,6 +659,128 @@ pub async fn sync_providers(state: &AppState) -> Result<(), String> {
     Ok(())
 }
 
+/// Sanitizes an extension ID for use as a directory name inside `extensions/`.
+pub(crate) fn sanitize_extension_dir_name(raw_id: &str) -> String {
+    let trimmed = raw_id.trim();
+    let without_wasm = trimmed.strip_suffix(".wasm").unwrap_or(trimmed);
+    let sanitized: String = without_wasm
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let cleaned = sanitized.trim_matches(|c| c == '.' || c == '-');
+    if cleaned.is_empty() {
+        "extension".to_string()
+    } else {
+        cleaned.to_string()
+    }
+}
+
+fn find_manifest_in_dir(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    for candidate in ["manifest.json", "extension.json"] {
+        let p = dir.join(candidate);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.filter_map(|e| e.ok()) {
+            let p = entry.path();
+            if p.is_file()
+                && p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+            {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+fn read_manifest_id_and_main(
+    manifest_path: &std::path::Path,
+) -> Option<(String, Option<String>)> {
+    let content = std::fs::read_to_string(manifest_path).ok()?;
+    let json: serde_json::Value = serde_json::from_str(&content).ok()?;
+    let fallback_id = manifest_path.file_stem()?.to_string_lossy().into_owned();
+    let id = json["id"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&fallback_id)
+        .to_string();
+    let main_file = json["main"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    Some((id, main_file))
+}
+
+fn write_extension_checksum_sidecar(dir: &std::path::Path) {
+    let Some(manifest_path) = find_manifest_in_dir(dir) else {
+        return;
+    };
+    let main_file = read_manifest_id_and_main(&manifest_path)
+        .and_then(|(_, main)| main)
+        .unwrap_or_default();
+    let target_wasm = if !main_file.is_empty() {
+        dir.join(&main_file)
+    } else if dir.join("main.wasm").exists() {
+        dir.join("main.wasm")
+    } else if dir.join("plugin.wasm").exists() {
+        dir.join("plugin.wasm")
+    } else {
+        return;
+    };
+    if let Ok(bytes) = std::fs::read(&target_wasm) {
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        hasher.update(&bytes);
+        let hex: String = hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{:02x}", b))
+            .collect();
+        let file_name = target_wasm
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "plugin.wasm".to_string());
+        let _ = std::fs::write(dir.join("checksum.sha256"), format!("{hex}  {file_name}\n"));
+    }
+}
+
+fn normalize_imported_extension_dir(
+    extensions_dir: &std::path::Path,
+    staged_dir: &std::path::Path,
+) -> Result<std::path::PathBuf, String> {
+    let manifest_path = find_manifest_in_dir(staged_dir)
+        .ok_or_else(|| "Imported extension is missing a manifest (.json) file.".to_string())?;
+    let (raw_id, _) = read_manifest_id_and_main(&manifest_path)
+        .ok_or_else(|| "Failed to parse extension manifest JSON.".to_string())?;
+    let target_dir = extensions_dir.join(sanitize_extension_dir_name(&raw_id));
+
+    if staged_dir != target_dir {
+        if target_dir.exists() {
+            std::fs::remove_dir_all(&target_dir)
+                .map_err(|e| format!("Failed to replace existing extension folder: {}", e))?;
+        }
+        if std::fs::rename(staged_dir, &target_dir).is_err() {
+            copy_dir_all(staged_dir, &target_dir)?;
+            let _ = std::fs::remove_dir_all(staged_dir);
+        }
+    }
+
+    write_extension_checksum_sidecar(&target_dir);
+    Ok(target_dir)
+}
+
 pub async fn import_extension(state: &AppState, path: String) -> Result<ProviderInfo, String> {
     let source_path = std::path::PathBuf::from(&path);
     if !source_path.exists() {
@@ -669,35 +791,26 @@ pub async fn import_extension(state: &AppState, path: String) -> Result<Provider
 
     let target_prefix = tokio::task::spawn_blocking(move || -> Result<std::path::PathBuf, String> {
         if source_path.is_dir() {
-            let has_manifest = std::fs::read_dir(&source_path)
-                .map(|entries| {
-                    entries.filter_map(|e| e.ok()).any(|e| {
-                        let path = e.path();
-                        path.is_file()
-                            && path
-                                .extension()
-                                .and_then(|ext| ext.to_str())
-                                .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
-                    })
-                })
-                .unwrap_or(false);
-
-            if !has_manifest {
-                return Err(
-                    "Selected folder is missing a manifest (.json) file at the folder root."
-                        .to_string(),
-                );
+            let manifest_path = find_manifest_in_dir(&source_path).ok_or_else(|| {
+                "Selected folder is missing a manifest (.json) file at the folder root.".to_string()
+            })?;
+            let (raw_id, _) = read_manifest_id_and_main(&manifest_path)
+                .ok_or_else(|| "Failed to parse extension manifest JSON.".to_string())?;
+            let target_dir = extensions_dir.join(sanitize_extension_dir_name(&raw_id));
+            if source_path != target_dir {
+                if target_dir.exists() {
+                    std::fs::remove_dir_all(&target_dir)
+                        .map_err(|e| format!("Failed to replace existing extension folder: {}", e))?;
+                }
+                copy_dir_all(&source_path, &target_dir)?;
             }
-
-            let dir_name = source_path.file_name()
-                .ok_or_else(|| "Invalid directory name".to_string())?;
-            let target_dir = extensions_dir.join(dir_name);
-            copy_dir_all(&source_path, &target_dir)?;
+            write_extension_checksum_sidecar(&target_dir);
             Ok(target_dir)
         } else {
             let ext = source_path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
             if ext == "zip" {
-                extract_zip_extension(&source_path, &extensions_dir)
+                let extracted_dir = extract_zip_extension(&source_path, &extensions_dir)?;
+                normalize_imported_extension_dir(&extensions_dir, &extracted_dir)
             } else if ext == "wasm" {
                 let matching_json = source_path.with_extension("json");
                 if !matching_json.exists() {
@@ -707,16 +820,28 @@ pub async fn import_extension(state: &AppState, path: String) -> Result<Provider
                     );
                 }
 
+                let (raw_id, _) = read_manifest_id_and_main(&matching_json)
+                    .ok_or_else(|| "Failed to parse companion .json manifest.".to_string())?;
+                let target_dir = extensions_dir.join(sanitize_extension_dir_name(&raw_id));
+                if target_dir.exists() {
+                    std::fs::remove_dir_all(&target_dir)
+                        .map_err(|e| format!("Failed to replace existing extension folder: {}", e))?;
+                }
+                std::fs::create_dir_all(&target_dir)
+                    .map_err(|e| format!("Failed to create extension directory: {}", e))?;
+
                 let file_name = source_path.file_name()
                     .ok_or_else(|| "Invalid file name".to_string())?;
-                let target_file = extensions_dir.join(file_name);
-                std::fs::copy(&source_path, &target_file)
+                let target_wasm = target_dir.join(file_name);
+                std::fs::copy(&source_path, &target_wasm)
                     .map_err(|e| format!("Failed to copy file: {}", e))?;
 
-                let target_json = target_file.with_extension("json");
+                let target_json = target_dir.join("manifest.json");
                 std::fs::copy(&matching_json, &target_json)
                     .map_err(|e| format!("Failed to copy manifest: {}", e))?;
-                Ok(target_file)
+
+                write_extension_checksum_sidecar(&target_dir);
+                Ok(target_dir)
             } else {
                 Err("Unsupported format. Please select a .zip, .wasm, or extension directory.".to_string())
             }
@@ -2490,6 +2615,29 @@ mod tests {
             find_imported_provider(&providers, &existing_dir).map(|p| p.id.as_str()),
             Some("foo")
         );
+    }
+
+    #[test]
+    fn test_sanitize_extension_dir_name_and_checksum_sidecar() {
+        assert_eq!(sanitize_extension_dir_name("lrclib-wasm.wasm"), "lrclib-wasm");
+        assert_eq!(sanitize_extension_dir_name("  netease-wasm  "), "netease-wasm");
+        assert_eq!(sanitize_extension_dir_name("my/evil id!"), "my-evil-id");
+        assert_eq!(sanitize_extension_dir_name("..."), "extension");
+
+        let temp_dir = tempfile::tempdir().unwrap();
+        let ext_dir = temp_dir.path().join("sample-ext");
+        std::fs::create_dir_all(&ext_dir).unwrap();
+        std::fs::write(
+            ext_dir.join("manifest.json"),
+            r#"{"id":"sample-ext","main":"plugin.wasm"}"#,
+        )
+        .unwrap();
+        std::fs::write(ext_dir.join("plugin.wasm"), b"fake-wasm-bytes").unwrap();
+
+        write_extension_checksum_sidecar(&ext_dir);
+        let sidecar = std::fs::read_to_string(ext_dir.join("checksum.sha256")).unwrap();
+        assert!(sidecar.ends_with("  plugin.wasm\n"));
+        assert_eq!(sidecar.split_whitespace().next().unwrap().len(), 64);
     }
 }
 
