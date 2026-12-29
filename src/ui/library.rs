@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::time::Instant;
 
 use egui::{
     pos2, vec2, Align, Align2, Color32, CornerRadius, FontId, Layout, Pos2, Rect, RichText,
@@ -109,22 +108,15 @@ pub struct LibraryViewState {
     pub downloaded_tracks: Vec<LocalTrack>,
     pub initial_loaded: bool,
 
-    // In-flight async DB response receivers
-    pending_albums_rx: Option<oneshot::Receiver<Result<Vec<Album>, String>>>,
-    pending_saved_albums_rx: Option<oneshot::Receiver<Result<Vec<SavedAlbum>, String>>>,
-    pending_playlists_rx: Option<oneshot::Receiver<Result<Vec<Playlist>, String>>>,
-    pending_saved_playlists_rx: Option<oneshot::Receiver<Result<Vec<SavedPlaylist>, String>>>,
-    pending_liked_rx: Option<oneshot::Receiver<Result<Vec<CanonicalSong>, String>>>,
-    pending_downloaded_rx: Option<oneshot::Receiver<Result<Vec<LocalTrack>, String>>>,
-    pending_collection_tracks_rx: Option<oneshot::Receiver<Result<Vec<LocalTrack>, String>>>,
-    pending_scan_rx: Option<oneshot::Receiver<Result<usize, String>>>,
+    // In-flight async DB state & event bus
+    refresh_in_flight_count: usize,
+    ui_events: Option<crate::ui::events::UiEventSender>,
 
     // Status, scanning & dialogs
     pub is_scanning: bool,
     pub scan_result_count: Option<usize>,
     pub show_new_playlist_modal: bool,
     pub new_playlist_name: String,
-    pub toast: Option<(String, Instant, bool)>,
 
     // Artwork texture cache (maps path/key -> TextureHandle)
     texture_cache: HashMap<String, TextureHandle>,
@@ -132,7 +124,7 @@ pub struct LibraryViewState {
 }
 
 impl LibraryViewState {
-    pub fn new(state: &AppState) -> Self {
+    pub fn new(state: &AppState, ui_events: &crate::ui::events::UiEventSender) -> Self {
         let mut inst = Self {
             active_sub_tab: LibrarySubTab::Albums,
             active_collection: None,
@@ -145,19 +137,12 @@ impl LibraryViewState {
             liked_songs: Vec::new(),
             downloaded_tracks: Vec::new(),
             initial_loaded: false,
-            pending_albums_rx: None,
-            pending_saved_albums_rx: None,
-            pending_playlists_rx: None,
-            pending_saved_playlists_rx: None,
-            pending_liked_rx: None,
-            pending_downloaded_rx: None,
-            pending_collection_tracks_rx: None,
-            pending_scan_rx: None,
+            refresh_in_flight_count: 0,
+            ui_events: Some(ui_events.clone()),
             is_scanning: false,
             scan_result_count: None,
             show_new_playlist_modal: false,
             new_playlist_name: String::new(),
-            toast: None,
             texture_cache: HashMap::new(),
             remote_image_cache: RemoteImageCache::new(),
         };
@@ -172,77 +157,110 @@ impl LibraryViewState {
     }
 
     pub fn refresh(&mut self, state: &AppState) {
-        // 1. Fetch Local Albums
-        let (tx, rx) = oneshot::channel();
-        if state
-            .db_tx
-            .send(DbRequest::GetAlbums {
-                limit: 500,
-                offset: 0,
-                resp: tx,
-            })
-            .is_ok()
-        {
-            self.pending_albums_rx = Some(rx);
-        }
+        let Some(ev_tx) = self.ui_events.clone() else {
+            return;
+        };
+        self.refresh_in_flight_count = 6;
 
-        // 2. Fetch Saved Remote Albums
-        let (tx, rx) = oneshot::channel();
-        if state
-            .db_tx
-            .send(DbRequest::GetSavedAlbums { resp: tx })
-            .is_ok()
+        // 1. Fetch Local Albums (WAL read pool)
         {
-            self.pending_saved_albums_rx = Some(rx);
+            let sc = state.clone();
+            let ev = ev_tx.clone();
+            state.tokio_handle.spawn(async move {
+                let res = sc
+                    .db_client
+                    .read(
+                        |c| lyria_core::db::queries::get_albums(c, 500, 0),
+                        |resp| DbRequest::GetAlbums { limit: 500, offset: 0, resp },
+                    )
+                    .await;
+                ev.send(crate::ui::events::UiEvent::LibraryAlbumsLoaded(res));
+            });
         }
-
-        // 3. Fetch Local Playlists
-        let (tx, rx) = oneshot::channel();
-        if state
-            .db_tx
-            .send(DbRequest::GetPlaylists {
-                limit: 500,
-                offset: 0,
-                resp: tx,
-            })
-            .is_ok()
+        // 2. Fetch Saved Remote Albums (WAL read pool)
         {
-            self.pending_playlists_rx = Some(rx);
+            let sc = state.clone();
+            let ev = ev_tx.clone();
+            state.tokio_handle.spawn(async move {
+                let res = sc
+                    .db_client
+                    .read(
+                        |c| lyria_core::db::queries::get_saved_albums(c).map_err(|e| e.to_string()),
+                        |resp| DbRequest::GetSavedAlbums { resp },
+                    )
+                    .await;
+                ev.send(crate::ui::events::UiEvent::LibrarySavedAlbumsLoaded(res));
+            });
         }
-
-        // 4. Fetch Saved Remote Playlists
-        let (tx, rx) = oneshot::channel();
-        if state
-            .db_tx
-            .send(DbRequest::GetSavedPlaylists { resp: tx })
-            .is_ok()
+        // 3. Fetch Local Playlists (WAL read pool)
         {
-            self.pending_saved_playlists_rx = Some(rx);
+            let sc = state.clone();
+            let ev = ev_tx.clone();
+            state.tokio_handle.spawn(async move {
+                let res = sc
+                    .db_client
+                    .read(
+                        |c| lyria_core::db::queries::get_playlists(c, 500, 0),
+                        |resp| DbRequest::GetPlaylists { limit: 500, offset: 0, resp },
+                    )
+                    .await;
+                ev.send(crate::ui::events::UiEvent::LibraryPlaylistsLoaded(res));
+            });
         }
-
-        // 5. Fetch Liked Songs (Canonical)
-        let (tx, rx) = oneshot::channel();
-        if state
-            .db_tx
-            .send(DbRequest::GetCanonicalLikedSongs { limit: 500, resp: tx })
-            .is_ok()
+        // 4. Fetch Saved Remote Playlists (WAL read pool)
         {
-            self.pending_liked_rx = Some(rx);
+            let sc = state.clone();
+            let ev = ev_tx.clone();
+            state.tokio_handle.spawn(async move {
+                let res = sc
+                    .db_client
+                    .read(
+                        |c| lyria_core::db::queries::get_saved_playlists(c).map_err(|e| e.to_string()),
+                        |resp| DbRequest::GetSavedPlaylists { resp },
+                    )
+                    .await;
+                ev.send(crate::ui::events::UiEvent::LibrarySavedPlaylistsLoaded(res));
+            });
         }
-
-        // 6. Fetch Downloaded Tracks for Downloaded count
-        let (tx, rx) = oneshot::channel();
-        if state
-            .db_tx
-            .send(DbRequest::GetDownloadedTracks { resp: tx })
-            .is_ok()
+        // 5. Fetch Liked Songs (Canonical, WAL read pool)
         {
-            self.pending_downloaded_rx = Some(rx);
+            let sc = state.clone();
+            let ev = ev_tx.clone();
+            state.tokio_handle.spawn(async move {
+                let res = sc
+                    .db_client
+                    .read(
+                        |c| lyria_core::db::queries::get_canonical_liked_songs(c, 500).map_err(|e| e.to_string()),
+                        |resp| DbRequest::GetCanonicalLikedSongs { limit: 500, resp },
+                    )
+                    .await;
+                ev.send(crate::ui::events::UiEvent::LibraryLikedLoaded(res));
+            });
+        }
+        // 6. Fetch Downloaded Tracks (WAL read pool)
+        {
+            let sc = state.clone();
+            let ev = ev_tx;
+            state.tokio_handle.spawn(async move {
+                let res = sc
+                    .db_client
+                    .read(lyria_core::db::queries::get_downloaded_tracks, |resp| {
+                        DbRequest::GetDownloadedTracks { resp }
+                    })
+                    .await;
+                ev.send(crate::ui::events::UiEvent::LibraryDownloadedLoaded(res));
+            });
         }
     }
 
-    pub fn show_toast(&mut self, msg: impl Into<String>, is_error: bool) {
-        self.toast = Some((msg.into(), Instant::now(), is_error));
+    pub fn show_toast(&mut self, kind: crate::ui::components::ToastKind, msg: impl Into<String>) {
+        if let Some(ref ev_tx) = self.ui_events {
+            ev_tx.send(crate::ui::events::UiEvent::ShowToast {
+                kind,
+                message: msg.into(),
+                action: None,
+            });
+        }
     }
 
     pub fn open_collection(&mut self, coll: ActiveCollection, state: &AppState) {
@@ -252,33 +270,43 @@ impl LibraryViewState {
 
         match coll {
             ActiveCollection::Album { id, .. } => {
-                let (tx, rx) = oneshot::channel();
-                if state
-                    .db_tx
-                    .send(DbRequest::GetAlbumTracks {
-                        album_id: id,
-                        limit: 500,
-                        offset: 0,
-                        resp: tx,
-                    })
-                    .is_ok()
-                {
-                    self.pending_collection_tracks_rx = Some(rx);
+                if let Some(ev_tx) = self.ui_events.clone() {
+                    let sc = state.clone();
+                    state.tokio_handle.spawn(async move {
+                        let res = sc
+                            .db_client
+                            .read(
+                                move |c| lyria_core::db::queries::get_album_tracks(c, id, 500, 0),
+                                |resp| DbRequest::GetAlbumTracks {
+                                    album_id: id,
+                                    limit: 500,
+                                    offset: 0,
+                                    resp,
+                                },
+                            )
+                            .await;
+                        ev_tx.send(crate::ui::events::UiEvent::LibraryCollectionTracksLoaded(res));
+                    });
                 }
             }
             ActiveCollection::Playlist { id, .. } => {
-                let (tx, rx) = oneshot::channel();
-                if state
-                    .db_tx
-                    .send(DbRequest::GetPlaylistTracks {
-                        playlist_id: id,
-                        limit: 500,
-                        offset: 0,
-                        resp: tx,
-                    })
-                    .is_ok()
-                {
-                    self.pending_collection_tracks_rx = Some(rx);
+                if let Some(ev_tx) = self.ui_events.clone() {
+                    let sc = state.clone();
+                    state.tokio_handle.spawn(async move {
+                        let res = sc
+                            .db_client
+                            .read(
+                                move |c| lyria_core::db::queries::get_playlist_tracks(c, id, 500, 0),
+                                |resp| DbRequest::GetPlaylistTracks {
+                                    playlist_id: id,
+                                    limit: 500,
+                                    offset: 0,
+                                    resp,
+                                },
+                            )
+                            .await;
+                        ev_tx.send(crate::ui::events::UiEvent::LibraryCollectionTracksLoaded(res));
+                    });
                 }
             }
             ActiveCollection::Favorites => {
@@ -313,127 +341,102 @@ impl LibraryViewState {
 
     // ── Drain In-Flight Asynchronous Database Responses ───────────────────────
 
-    pub fn drain_in_flight(&mut self, state: &AppState) {
-        if let Some(mut rx) = self.pending_albums_rx.take() {
-            match rx.try_recv() {
-                Ok(Ok(albums)) => {
-                    self.albums = albums;
-                    self.initial_loaded = true;
-                }
-                Ok(Err(e)) => tracing::warn!("Failed to fetch albums: {e}"),
-                Err(oneshot::error::TryRecvError::Empty) => self.pending_albums_rx = Some(rx),
-                Err(oneshot::error::TryRecvError::Closed) => {}
+    pub fn apply_albums_loaded(&mut self, res: Result<Vec<Album>, String>) {
+        self.refresh_in_flight_count = self.refresh_in_flight_count.saturating_sub(1);
+        match res {
+            Ok(albums) => {
+                self.albums = albums;
+                self.initial_loaded = true;
             }
+            Err(e) => tracing::warn!("Failed to fetch albums: {e}"),
         }
+    }
 
-        if let Some(mut rx) = self.pending_saved_albums_rx.take() {
-            match rx.try_recv() {
-                Ok(Ok(saved)) => self.saved_albums = saved,
-                Ok(Err(e)) => tracing::warn!("Failed to fetch saved albums: {e}"),
-                Err(oneshot::error::TryRecvError::Empty) => self.pending_saved_albums_rx = Some(rx),
-                Err(oneshot::error::TryRecvError::Closed) => {}
-            }
+    pub fn apply_saved_albums_loaded(&mut self, res: Result<Vec<SavedAlbum>, String>) {
+        self.refresh_in_flight_count = self.refresh_in_flight_count.saturating_sub(1);
+        match res {
+            Ok(saved) => self.saved_albums = saved,
+            Err(e) => tracing::warn!("Failed to fetch saved albums: {e}"),
         }
+    }
 
-        if let Some(mut rx) = self.pending_playlists_rx.take() {
-            match rx.try_recv() {
-                Ok(Ok(playlists)) => self.playlists = playlists,
-                Ok(Err(e)) => tracing::warn!("Failed to fetch playlists: {e}"),
-                Err(oneshot::error::TryRecvError::Empty) => self.pending_playlists_rx = Some(rx),
-                Err(oneshot::error::TryRecvError::Closed) => {}
-            }
+    pub fn apply_playlists_loaded(&mut self, res: Result<Vec<Playlist>, String>) {
+        self.refresh_in_flight_count = self.refresh_in_flight_count.saturating_sub(1);
+        match res {
+            Ok(playlists) => self.playlists = playlists,
+            Err(e) => tracing::warn!("Failed to fetch playlists: {e}"),
         }
+    }
 
-        if let Some(mut rx) = self.pending_saved_playlists_rx.take() {
-            match rx.try_recv() {
-                Ok(Ok(saved)) => self.saved_playlists = saved,
-                Ok(Err(e)) => tracing::warn!("Failed to fetch saved playlists: {e}"),
-                Err(oneshot::error::TryRecvError::Empty) => self.pending_saved_playlists_rx = Some(rx),
-                Err(oneshot::error::TryRecvError::Closed) => {}
-            }
+    pub fn apply_saved_playlists_loaded(&mut self, res: Result<Vec<SavedPlaylist>, String>) {
+        self.refresh_in_flight_count = self.refresh_in_flight_count.saturating_sub(1);
+        match res {
+            Ok(saved) => self.saved_playlists = saved,
+            Err(e) => tracing::warn!("Failed to fetch saved playlists: {e}"),
         }
+    }
 
-        if let Some(mut rx) = self.pending_liked_rx.take() {
-            match rx.try_recv() {
-                Ok(Ok(liked)) => {
-                    self.liked_songs = liked;
-                    if matches!(self.active_collection, Some(ActiveCollection::Favorites)) {
-                        self.collection_tracks = self
-                            .liked_songs
-                            .iter()
-                            .map(lyria_core::playback::canonical_song_to_queue_track)
-                            .collect();
-                    }
-                }
-                Ok(Err(e)) => tracing::warn!("Failed to fetch liked songs: {e}"),
-                Err(oneshot::error::TryRecvError::Empty) => self.pending_liked_rx = Some(rx),
-                Err(oneshot::error::TryRecvError::Closed) => {}
-            }
-        }
-
-        if let Some(mut rx) = self.pending_downloaded_rx.take() {
-            match rx.try_recv() {
-                Ok(Ok(tracks)) => self.downloaded_tracks = tracks,
-                Ok(Err(e)) => tracing::warn!("Failed to fetch local downloaded tracks: {e}"),
-                Err(oneshot::error::TryRecvError::Empty) => self.pending_downloaded_rx = Some(rx),
-                Err(oneshot::error::TryRecvError::Closed) => {}
-            }
-        }
-
-        if let Some(mut rx) = self.pending_collection_tracks_rx.take() {
-            match rx.try_recv() {
-                Ok(Ok(tracks)) => {
-                    self.collection_tracks =
-                        tracks.iter().map(local_track_to_queue_track).collect();
-                    self.collection_tracks_loading = false;
-                }
-                Ok(Err(e)) => {
-                    tracing::warn!("Failed to fetch collection tracks: {e}");
-                    self.collection_tracks_loading = false;
-                }
-                Err(oneshot::error::TryRecvError::Empty) => {
-                    self.pending_collection_tracks_rx = Some(rx)
-                }
-                Err(oneshot::error::TryRecvError::Closed) => {
-                    self.collection_tracks_loading = false
+    pub fn apply_liked_loaded(&mut self, res: Result<Vec<CanonicalSong>, String>) {
+        self.refresh_in_flight_count = self.refresh_in_flight_count.saturating_sub(1);
+        match res {
+            Ok(liked) => {
+                self.liked_songs = liked;
+                if matches!(self.active_collection, Some(ActiveCollection::Favorites)) {
+                    self.collection_tracks = self
+                        .liked_songs
+                        .iter()
+                        .map(lyria_core::playback::canonical_song_to_queue_track)
+                        .collect();
                 }
             }
+            Err(e) => tracing::warn!("Failed to fetch liked songs: {e}"),
         }
+    }
 
-        if let Some(mut rx) = self.pending_scan_rx.take() {
-            match rx.try_recv() {
-                Ok(Ok(count)) => {
-                    self.is_scanning = false;
-                    self.scan_result_count = Some(count);
-                    self.show_toast(format!("Indexed {count} tracks into library"), false);
-                    self.refresh(state);
-                }
-                Ok(Err(e)) => {
-                    self.is_scanning = false;
-                    self.show_toast(format!("Directory scan failed: {e}"), true);
-                }
-                Err(oneshot::error::TryRecvError::Empty) => self.pending_scan_rx = Some(rx),
-                Err(oneshot::error::TryRecvError::Closed) => self.is_scanning = false,
+    pub fn apply_downloaded_loaded(&mut self, res: Result<Vec<LocalTrack>, String>) {
+        self.refresh_in_flight_count = self.refresh_in_flight_count.saturating_sub(1);
+        match res {
+            Ok(tracks) => self.downloaded_tracks = tracks,
+            Err(e) => tracing::warn!("Failed to fetch local downloaded tracks: {e}"),
+        }
+    }
+
+    pub fn apply_collection_tracks_loaded(&mut self, res: Result<Vec<LocalTrack>, String>) {
+        self.collection_tracks_loading = false;
+        match res {
+            Ok(tracks) => {
+                self.collection_tracks = tracks.iter().map(local_track_to_queue_track).collect();
             }
+            Err(e) => tracing::warn!("Failed to fetch collection tracks: {e}"),
         }
+    }
 
-        // Auto-dismiss toast after 3 seconds
-        if let Some((_, start, _)) = self.toast {
-            if start.elapsed().as_secs() >= 3 {
-                self.toast = None;
+    pub fn apply_scan_finished(&mut self, state: &AppState, res: Result<usize, String>) {
+        self.is_scanning = false;
+        match res {
+            Ok(count) => {
+                self.scan_result_count = Some(count);
+                self.show_toast(
+                    crate::ui::components::ToastKind::Success,
+                    format!("Indexed {count} tracks into library"),
+                );
+                self.refresh(state);
+            }
+            Err(e) => {
+                self.show_toast(
+                    crate::ui::components::ToastKind::Error,
+                    format!("Directory scan failed: {e}"),
+                );
             }
         }
     }
 
+    pub fn drain_in_flight(&mut self, _state: &AppState) {
+        // Library async results and toasts arrive via UiEvent.
+    }
+
     pub fn has_in_flight(&self) -> bool {
-        self.pending_albums_rx.is_some()
-            || self.pending_saved_albums_rx.is_some()
-            || self.pending_playlists_rx.is_some()
-            || self.pending_saved_playlists_rx.is_some()
-            || self.pending_liked_rx.is_some()
-            || self.pending_downloaded_rx.is_some()
-            || self.pending_collection_tracks_rx.is_some()
-            || self.pending_scan_rx.is_some()
+        self.refresh_in_flight_count > 0 || self.collection_tracks_loading || self.is_scanning
     }
 
     // ── Texture Loading Helper ────────────────────────────────────────────────
@@ -475,16 +478,14 @@ impl LibraryViewState {
     pub fn get_album_cover_texture(
         &mut self,
         ctx: &egui::Context,
-        key: &str,
+        _key: &str,
         path_or_url: &str,
-        is_remote: bool,
+        _is_remote: bool,
     ) -> Option<TextureHandle> {
-        if is_remote || path_or_url.starts_with("http://") || path_or_url.starts_with("https://") {
-            self.remote_image_cache.get_or_request(ctx, path_or_url).cloned()
-        } else {
-            let path = PathBuf::from(path_or_url);
-            self.get_or_load_texture(ctx, key, &path)
-        }
+        // Always load & decode cover art asynchronously off the egui UI thread
+        // (RemoteImageCache handles both HTTP URLs and local file paths, with
+        // per-frame GPU upload throttling so tab switches stay silky smooth).
+        self.remote_image_cache.get_or_request(ctx, path_or_url).cloned()
     }
 
     // ── Main UI Entrypoint ────────────────────────────────────────────────────
@@ -500,6 +501,8 @@ impl LibraryViewState {
         // Note: collection details now open in the 400px RightDrawer alongside Library.
         // Render standard Library with sticky Header and Sub-tabs.
         ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+
             let header_rect = self.render_header(ui, state);
 
             ScrollArea::vertical()
@@ -523,13 +526,13 @@ impl LibraryViewState {
                     ui.add_space(140.0_f32);
                 });
 
-            // Repaint the bottom 1px whitish-gray separator line so it remains strictly on top of any scrolled content
+            // Repaint the bottom 1px separator line so it remains strictly on top of any scrolled content
             ui.painter().line_segment(
                 [
                     pos2(header_rect.left(), header_rect.bottom()),
                     pos2(header_rect.right(), header_rect.bottom()),
                 ],
-                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 13)),
+                Stroke::new(1.0_f32, crate::ui::theme::palette().border_subtle),
             );
         });
 
@@ -537,108 +540,38 @@ impl LibraryViewState {
         if self.show_new_playlist_modal {
             self.render_new_playlist_modal(ui, state);
         }
-
-        // Render toast notifications at bottom-right
-        self.render_toast(ui);
     }
 
-    // ── Sticky Header (1:1 LibraryHeader.svelte) ──────────────────────────────
+    // ── Sticky Header (shared PageHeader) ─────────────────────────────────────
 
     fn render_header(&mut self, ui: &mut Ui, state: &AppState) -> Rect {
-        let header_h = 100.0_f32;
-        let (header_rect, _) = ui.allocate_exact_size(
-            vec2(ui.available_width(), header_h),
-            Sense::hover(),
-        );
+        let total_albums = self.albums.len() + self.saved_albums.len();
+        let total_playlists = self.playlists.len() + self.saved_playlists.len();
+        let is_scanning = self.is_scanning;
+        let active_sub_tab = self.active_sub_tab;
+        let mut scan_clicked = false;
+        let mut new_playlist_clicked = false;
+        let mut next_sub_tab = None;
 
-        let window_bg = ui.visuals().panel_fill;
-        let painter = ui.painter_at(header_rect);
-        // Header background matching window background with 1px border-white/5
-        painter.rect_filled(
-            header_rect,
-            CornerRadius::ZERO,
-            window_bg,
-        );
-        painter.line_segment(
-            [
-                pos2(header_rect.left(), header_rect.bottom()),
-                pos2(header_rect.right(), header_rect.bottom()),
-            ],
-            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 13)),
-        );
-
-        let mut child_ui = ui.new_child(egui::UiBuilder::new().max_rect(header_rect));
-        let ui = &mut child_ui;
-        ui.add_space(18.0_f32);
-
-        ui.horizontal(|ui| {
-            ui.add_space(32.0_f32);
-
-            // Left: Title & Sub-navigation Tabs
-            ui.vertical(|ui| {
-                ui.label(
-                    RichText::new("Your Library")
-                        .size(26.0)
-                        .strong()
-                        .color(crate::ui::theme::palette().text_1),
-                );
-
-                ui.add_space(10.0_f32);
-
-                // Sub-tab switcher — Albums / Playlists
-                let sub_tabs: &[(&str, &str)] = &[
-                    ("albums",    "ALBUMS"),
-                    ("playlists", "PLAYLISTS"),
-                ];
-                let active_id = match self.active_sub_tab {
-                    LibrarySubTab::Albums    => "albums",
-                    LibrarySubTab::Playlists => "playlists",
-                };
-                if let Some(clicked) =
-                    TabBar::new(sub_tabs, active_id).size(TabBarSize::Md).show(ui)
-                {
-                    self.active_sub_tab = match clicked {
-                        "playlists" => LibrarySubTab::Playlists,
-                        _           => LibrarySubTab::Albums,
-                    };
-                }
-            });
-
-            // Right: Count, Scanning indicator, and Action Buttons
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add_space(32.0_f32);
-
-                match self.active_sub_tab {
+        let header_rect = crate::ui::components::PageHeader::new("Your Library")
+            .subtitle("Your local audio files and saved collections.")
+            .show_with_secondary(
+                ui,
+                |ui| match active_sub_tab {
                     LibrarySubTab::Albums => {
-                        // "Scan Folder" button
-                        let btn_resp = ui.add(
-                            egui::Button::new(
-                                RichText::new(format!("{}  Scan Folder", egui_phosphor::regular::FOLDER))
-                                    .size(12.5)
-                                    .color(crate::ui::theme::palette().text_1),
-                            )
-                            .corner_radius(CornerRadius::same(8))
-                            .fill(crate::ui::theme::palette().surface)
-                            .stroke(Stroke::new(1.0_f32, BORDER_MEDIUM))
-                            .min_size(vec2(116.0_f32, 32.0_f32)),
-                        );
-
-                        if btn_resp.clicked() {
-                            self.trigger_browse_and_scan(state);
+                        if crate::ui::components::ghost_button(
+                            ui,
+                            Some(egui_phosphor::regular::FOLDER),
+                            "Scan Folder",
+                            is_scanning,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            scan_clicked = true;
                         }
 
-                        if self.is_scanning {
-                            ui.add_space(12.0_f32);
-                            let (spinner_rect, _) =
-                                ui.allocate_exact_size(vec2(14.0_f32, 14.0_f32), Sense::hover());
-                            let time = ui.input(|i| i.time);
-                            crate::ui::components::paint_spinner(
-                                ui.painter(),
-                                spinner_rect.center(),
-                                6.0_f32,
-                                crate::ui::theme::palette().primary,
-                                time,
-                            );
+                        if is_scanning {
                             ui.label(
                                 RichText::new("Scanning...")
                                     .size(12.0)
@@ -646,8 +579,7 @@ impl LibraryViewState {
                             );
                         }
 
-                        ui.add_space(16.0_f32);
-                        let total_albums = self.albums.len() + self.saved_albums.len();
+                        ui.add_space(6.0_f32);
                         ui.label(
                             RichText::new(format!("{total_albums} Albums"))
                                 .size(12.0)
@@ -655,35 +587,56 @@ impl LibraryViewState {
                         );
                     }
                     LibrarySubTab::Playlists => {
-                        // "+ New Playlist" button
-                        let btn_resp = ui.add(
-                            egui::Button::new(
-                                RichText::new(format!("{}  New Playlist", egui_phosphor::regular::PLUS))
-                                    .size(12.5)
-                                    .color(crate::ui::theme::palette().text_1),
-                            )
-                            .corner_radius(CornerRadius::same(8))
-                            .fill(crate::ui::theme::palette().surface)
-                            .stroke(Stroke::new(1.0_f32, BORDER_MEDIUM))
-                            .min_size(vec2(120.0_f32, 32.0_f32)),
-                        );
-
-                        if btn_resp.clicked() {
-                            self.new_playlist_name.clear();
-                            self.show_new_playlist_modal = true;
+                        if crate::ui::components::ghost_button(
+                            ui,
+                            Some(egui_phosphor::regular::PLUS),
+                            "New Playlist",
+                            false,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            new_playlist_clicked = true;
                         }
 
-                        ui.add_space(16.0_f32);
-                        let total_playlists = self.playlists.len() + self.saved_playlists.len();
+                        ui.add_space(6.0_f32);
                         ui.label(
                             RichText::new(format!("{total_playlists} Playlists"))
                                 .size(12.0)
                                 .color(crate::ui::theme::palette().text_2),
                         );
                     }
-                }
-            });
-        });
+                },
+                |ui| {
+                    let sub_tabs: &[(&str, &str)] = &[
+                        ("albums",    "ALBUMS"),
+                        ("playlists", "PLAYLISTS"),
+                    ];
+                    let active_id = match active_sub_tab {
+                        LibrarySubTab::Albums    => "albums",
+                        LibrarySubTab::Playlists => "playlists",
+                    };
+                    if let Some(clicked) =
+                        TabBar::new(sub_tabs, active_id).size(TabBarSize::Md).show(ui)
+                    {
+                        next_sub_tab = Some(match clicked {
+                            "playlists" => LibrarySubTab::Playlists,
+                            _           => LibrarySubTab::Albums,
+                        });
+                    }
+                },
+            );
+
+        if let Some(tab) = next_sub_tab {
+            self.active_sub_tab = tab;
+        }
+        if scan_clicked {
+            self.trigger_browse_and_scan(state);
+        }
+        if new_playlist_clicked {
+            self.new_playlist_name.clear();
+            self.show_new_playlist_modal = true;
+        }
 
         header_rect
     }
@@ -836,7 +789,10 @@ impl LibraryViewState {
                                     resp: tx,
                                 });
                                 std::mem::drop(rx);
-                                self.show_toast(format!("Updated \"{}\" in saved albums", item.title), false);
+                                self.show_toast(
+                                    crate::ui::components::ToastKind::Success,
+                                    format!("Updated \"{}\" in saved albums", item.title),
+                                );
                                 self.refresh(state);
                             }
                         }
@@ -906,13 +862,13 @@ impl LibraryViewState {
                             }
 
                             let item = &items[idx];
-                            let (card_rect, card_resp) = ui.allocate_exact_size(
-                                vec2(card_w, card_h),
-                                Sense::click(),
-                            );
 
                             match item {
                                 PlaylistItem::Favorites => {
+                                    let (card_rect, card_resp) = ui.allocate_exact_size(
+                                        vec2(card_w, card_h),
+                                        Sense::click(),
+                                    );
                                     if card_resp.clicked() {
                                         clicked_coll = Some(ActiveCollection::Favorites);
                                     }
@@ -930,6 +886,10 @@ impl LibraryViewState {
                                     }
                                 }
                                 PlaylistItem::Downloaded => {
+                                    let (card_rect, card_resp) = ui.allocate_exact_size(
+                                        vec2(card_w, card_h),
+                                        Sense::click(),
+                                    );
                                     if card_resp.clicked() {
                                         clicked_coll = Some(ActiveCollection::Downloaded);
                                     }
@@ -947,32 +907,52 @@ impl LibraryViewState {
                                     }
                                 }
                                 PlaylistItem::Local(pl) => {
-                                    if card_resp.clicked() {
+                                    let is_selected = matches!(
+                                        self.active_collection,
+                                        Some(ActiveCollection::Playlist { id, .. }) if id == pl.id
+                                    );
+                                    let card_resp = crate::ui::PlaylistCard::new(
+                                        format!("lib_pl_{}", pl.id),
+                                        &pl.name,
+                                        "Local Playlist",
+                                    )
+                                    .selected(is_selected)
+                                    .show(ui, card_w);
+                                    if card_resp.card_clicked {
                                         clicked_coll = Some(ActiveCollection::Playlist {
                                             id: pl.id,
                                             name: pl.name.clone(),
                                         });
                                     }
-                                    if ui.is_rect_visible(card_rect) {
-                                        let played = render_playlist_card(
-                                            ui,
-                                            card_rect,
-                                            &card_resp,
-                                            &pl.name,
-                                            "Local Playlist",
-                                            card_w,
-                                            false,
-                                        );
-                                        if played {
-                                            play_coll = Some(ActiveCollection::Playlist {
-                                                id: pl.id,
-                                                name: pl.name.clone(),
-                                            });
-                                        }
+                                    if card_resp.play_clicked {
+                                        play_coll = Some(ActiveCollection::Playlist {
+                                            id: pl.id,
+                                            name: pl.name.clone(),
+                                        });
                                     }
                                 }
                                 PlaylistItem::Saved(sp) => {
-                                    if card_resp.clicked() {
+                                    let is_selected = matches!(
+                                        &self.active_collection,
+                                        Some(ActiveCollection::SavedPlaylist { id, .. }) if id == &sp.id
+                                    );
+                                    let cover_tex = sp.cover_art_url.as_deref().and_then(|url| {
+                                        if url.trim().is_empty() {
+                                            None
+                                        } else {
+                                            let key = format!("sp_{}", sp.id);
+                                            self.get_album_cover_texture(ui.ctx(), &key, url, true)
+                                        }
+                                    });
+                                    let card_resp = crate::ui::PlaylistCard::new(
+                                        format!("lib_sp_{}", sp.id),
+                                        &sp.title,
+                                        sp.author.as_deref().unwrap_or("Remote Curator"),
+                                    )
+                                    .cover_texture(cover_tex.as_ref())
+                                    .selected(is_selected)
+                                    .show(ui, card_w);
+                                    if card_resp.card_clicked {
                                         clicked_coll = Some(ActiveCollection::SavedPlaylist {
                                             id: sp.id.clone(),
                                             title: sp.title.clone(),
@@ -981,25 +961,14 @@ impl LibraryViewState {
                                             provider_id: sp.provider_id.clone(),
                                         });
                                     }
-                                    if ui.is_rect_visible(card_rect) {
-                                        let played = render_playlist_card(
-                                            ui,
-                                            card_rect,
-                                            &card_resp,
-                                            &sp.title,
-                                            sp.author.as_deref().unwrap_or("Remote Curator"),
-                                            card_w,
-                                            true,
-                                        );
-                                        if played {
-                                            play_coll = Some(ActiveCollection::SavedPlaylist {
-                                                id: sp.id.clone(),
-                                                title: sp.title.clone(),
-                                                author: sp.author.clone(),
-                                                cover_art_url: sp.cover_art_url.clone(),
-                                                provider_id: sp.provider_id.clone(),
-                                            });
-                                        }
+                                    if card_resp.play_clicked {
+                                        play_coll = Some(ActiveCollection::SavedPlaylist {
+                                            id: sp.id.clone(),
+                                            title: sp.title.clone(),
+                                            author: sp.author.clone(),
+                                            cover_art_url: sp.cover_art_url.clone(),
+                                            provider_id: sp.provider_id.clone(),
+                                        });
                                     }
                                 }
                             }
@@ -1065,7 +1034,7 @@ impl LibraryViewState {
 
                     // Hero Art Container (150x150 Squircle)
                     let (art_rect, _) = ui.allocate_exact_size(vec2(150.0_f32, 150.0_f32), Sense::hover());
-                    paint_collection_hero_art(ui, art_rect, &coll);
+                    paint_collection_hero_art(ui, art_rect, &coll, None);
 
                     ui.add_space(24.0_f32);
 
@@ -1471,42 +1440,6 @@ impl LibraryViewState {
         });
     }
 
-    // ── Toast Banner ──────────────────────────────────────────────────────────
-
-    fn render_toast(&self, ui: &mut Ui) {
-        if let Some((msg, _, is_error)) = &self.toast {
-            let screen_rect = ui.ctx().viewport_rect();
-            let toast_w = 320.0_f32;
-            let toast_h = 42.0_f32;
-            let toast_rect = Rect::from_min_size(
-                pos2(screen_rect.max.x - toast_w - 24.0_f32, screen_rect.max.y - toast_h - 100.0_f32),
-                vec2(toast_w, toast_h),
-            );
-
-            let painter = ui.painter_at(toast_rect);
-            let fill = if *is_error {
-                Color32::from_rgb(45, 16, 16)
-            } else {
-                Color32::from_rgb(20, 26, 22)
-            };
-            let stroke_color = if *is_error {
-                Color32::from_rgb(180, 50, 50)
-            } else {
-                crate::ui::theme::palette().primary
-            };
-
-            painter.rect_filled(toast_rect, CornerRadius::same(8), fill);
-            painter.rect_stroke(toast_rect, CornerRadius::same(8), Stroke::new(1.0_f32, stroke_color), egui::StrokeKind::Inside);
-            painter.text(
-                pos2(toast_rect.min.x + 16.0_f32, toast_rect.center().y),
-                Align2::LEFT_CENTER,
-                msg,
-                FontId::proportional(12.5),
-                Color32::WHITE,
-            );
-        }
-    }
-
     // ── Actions & Playback Helpers ────────────────────────────────────────────
 
     fn trigger_browse_and_scan(&mut self, state: &AppState) {
@@ -1514,30 +1447,30 @@ impl LibraryViewState {
             return;
         }
 
-        // Native file dialog on background OS thread
+        // Native file dialog on Tokio blocking pool — reuses main Tokio runtime (no nested runtime)
+        let Some(ev_tx) = self.ui_events.clone() else {
+            return;
+        };
         let state_clone = state.clone();
-        let (tx, rx) = oneshot::channel();
         self.is_scanning = true;
-        self.pending_scan_rx = Some(rx);
 
-        std::thread::spawn(move || {
-            if let Some(folder) = rfd::FileDialog::new()
-                .set_title("Select Music Folder")
-                .pick_folder()
-            {
+        state.tokio_handle.spawn(async move {
+            let picked = tokio::task::spawn_blocking(|| {
+                rfd::FileDialog::new()
+                    .set_title("Select Music Folder")
+                    .pick_folder()
+            })
+            .await
+            .ok()
+            .flatten();
+
+            let res = if let Some(folder) = picked {
                 let folder_str = folder.to_string_lossy().to_string();
-                let rt = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build();
-                if let Ok(rt) = rt {
-                    let count_res = rt.block_on(async {
-                        lyria_core::scan_local_directory(&state_clone, folder_str).await
-                    });
-                    let _ = tx.send(count_res);
-                }
+                lyria_core::scan_local_directory(&state_clone, folder_str).await
             } else {
-                let _ = tx.send(Err("Folder selection cancelled".to_string()));
-            }
+                Err("Folder selection cancelled".to_string())
+            };
+            ev_tx.send(crate::ui::events::UiEvent::LibraryScanFinished(res));
         });
     }
 
@@ -1549,7 +1482,10 @@ impl LibraryViewState {
             .is_ok()
         {
             std::mem::drop(rx);
-            self.show_toast(format!("Created playlist \"{name}\""), false);
+            self.show_toast(
+                crate::ui::components::ToastKind::Success,
+                format!("Created playlist \"{name}\""),
+            );
             self.refresh(state);
         }
     }
@@ -1585,12 +1521,7 @@ impl LibraryViewState {
                             })
                             .collect();
 
-                        if let Ok(mut q) = state_clone.queue.lock() {
-                            let _ = q.set_queue(queue_tracks.clone(), 0);
-                        }
-                        if let Some(first) = queue_tracks.first() {
-                            lyria_core::playback::play_queue_track(&state_clone, first);
-                        }
+                        lyria_core::playback::play_list(&state_clone, queue_tracks, 0);
                     }
                 }
             });
@@ -1631,12 +1562,7 @@ impl LibraryViewState {
                                     })
                                     .collect();
 
-                                if let Ok(mut q) = state_clone.queue.lock() {
-                                    let _ = q.set_queue(queue_tracks.clone(), 0);
-                                }
-                                if let Some(first) = queue_tracks.first() {
-                                    lyria_core::playback::play_queue_track(&state_clone, first);
-                                }
+                                lyria_core::playback::play_list(&state_clone, queue_tracks, 0);
                             }
                         }
                     });
@@ -1649,7 +1575,7 @@ impl LibraryViewState {
                     .map(lyria_core::playback::canonical_song_to_queue_track)
                     .collect();
 
-                set_queue_and_play(state, queue_tracks, 0);
+                lyria_core::playback::play_list(state, queue_tracks, 0);
             }
             ActiveCollection::Downloaded => {
                 let queue_tracks: Vec<QueueTrack> = self
@@ -1658,19 +1584,20 @@ impl LibraryViewState {
                     .map(local_track_to_queue_track)
                     .collect();
 
-                set_queue_and_play(state, queue_tracks, 0);
+                lyria_core::playback::play_list(state, queue_tracks, 0);
             }
             ActiveCollection::SavedAlbum { .. } | ActiveCollection::SavedPlaylist { .. } => {
-                self.show_toast("Remote collections cannot be played offline", false);
+                self.show_toast(
+                    crate::ui::components::ToastKind::Warning,
+                    "Remote collections cannot be played offline",
+                );
             }
         }
     }
 
     pub(crate) fn shuffle_collection_now(&mut self, coll: ActiveCollection, state: &AppState) {
         self.play_collection_now(coll, state);
-        if let Ok(mut q) = state.queue.lock() {
-            let _ = q.set_shuffle(true);
-        }
+        let _ = lyria_core::playback::set_shuffle(state, true);
     }
 
     #[allow(dead_code)]
@@ -1706,7 +1633,7 @@ impl LibraryViewState {
             })
             .collect();
 
-        set_queue_and_play(state, queue_tracks, start_idx);
+        lyria_core::playback::play_list(state, queue_tracks, start_idx);
     }
 }
 
@@ -1721,18 +1648,6 @@ fn local_track_to_queue_track(track: &LocalTrack) -> QueueTrack {
             file_path: track.file_path.clone(),
             album_id: track.album_id,
         },
-    }
-}
-
-fn set_queue_and_play(state: &AppState, queue_tracks: Vec<QueueTrack>, start_idx: usize) {
-    if queue_tracks.is_empty() || start_idx >= queue_tracks.len() {
-        return;
-    }
-    if let Ok(mut q) = state.queue.lock() {
-        let _ = q.set_queue(queue_tracks.clone(), start_idx);
-    }
-    if let Some(track) = queue_tracks.get(start_idx) {
-        lyria_core::playback::play_queue_track(state, track);
     }
 }
 
@@ -1805,8 +1720,14 @@ fn render_favorites_card(
         egui::StrokeKind::Inside,
     );
 
-    // Heart Icon
-    paint_heart_icon(&painter, art_rect.center(), 24.0_f32, Color32::from_rgb(255, 140, 160));
+    // Heart Icon (Phosphor fill)
+    painter.text(
+        art_rect.center(),
+        Align2::CENTER_CENTER,
+        egui_phosphor::fill::HEART,
+        FontId::new(42.0_f32, egui::FontFamily::Name("phosphor-fill".into())),
+        Color32::from_rgb(255, 140, 160),
+    );
 
     // Play Overlay on Hover
     let mut played = false;
@@ -1874,8 +1795,14 @@ fn render_downloaded_card(
         egui::StrokeKind::Inside,
     );
 
-    // Download Arrow Icon
-    paint_download_icon(&painter, art_rect.center(), 24.0_f32, Color32::from_rgb(100, 200, 240));
+    // Download Arrow Icon (Phosphor bold)
+    painter.text(
+        art_rect.center(),
+        Align2::CENTER_CENTER,
+        egui_phosphor::bold::DOWNLOAD_SIMPLE,
+        FontId::proportional(42.0_f32),
+        Color32::from_rgb(100, 200, 240),
+    );
 
     // Play Overlay on Hover
     let mut played = false;
@@ -1917,6 +1844,7 @@ fn render_downloaded_card(
     played
 }
 
+#[allow(dead_code)]
 fn render_playlist_card(
     ui: &mut Ui,
     rect: Rect,
@@ -1924,36 +1852,47 @@ fn render_playlist_card(
     name: &str,
     sub: &str,
     card_w: f32,
-    _is_remote: bool,
+    cover_tex: Option<&TextureHandle>,
 ) -> bool {
+    let palette = crate::ui::theme::palette();
     let painter = ui.painter_at(rect);
     let art_rect = Rect::from_min_size(rect.min, vec2(card_w, card_w));
     let hovered = card_resp.hovered();
 
-    let bg_color = if hovered {
-        crate::ui::theme::palette().surface_hover
-    } else {
-        crate::ui::theme::palette().surface_elevated
-    };
-
-    painter.rect_filled(art_rect, CornerRadius::same(12), bg_color);
-    painter.rect_stroke(
-        art_rect,
-        CornerRadius::same(12),
-        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 18)),
-        egui::StrokeKind::Inside,
-    );
-
-    // Stylized Playlist 3-bars icon
-    let c = art_rect.center();
-    let bar_w = 28.0_f32;
-    for i in 0..3 {
-        let y = c.y - 10.0_f32 + (i as f32) * 10.0_f32;
-        let line_w = if i == 2 { bar_w * 0.6_f32 } else { bar_w };
-        painter.line_segment(
-            [pos2(c.x - bar_w * 0.5_f32, y), pos2(c.x - bar_w * 0.5_f32 + line_w, y)],
-            Stroke::new(2.5_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 60)),
+    if let Some(tex) = cover_tex {
+        crate::ui::home::paint_rounded_texture(&painter, art_rect, tex.id(), 12.0, Color32::WHITE);
+        painter.rect_stroke(
+            art_rect,
+            CornerRadius::same(12),
+            Stroke::new(1.0_f32, palette.border_subtle),
+            egui::StrokeKind::Inside,
         );
+    } else {
+        let bg_color = if hovered {
+            palette.surface_hover
+        } else {
+            palette.surface_elevated
+        };
+
+        painter.rect_filled(art_rect, CornerRadius::same(12), bg_color);
+        painter.rect_stroke(
+            art_rect,
+            CornerRadius::same(12),
+            Stroke::new(1.0_f32, palette.border_subtle),
+            egui::StrokeKind::Inside,
+        );
+
+        // Stylized Playlist 3-bars icon
+        let c = art_rect.center();
+        let bar_w = 28.0_f32;
+        for i in 0..3 {
+            let y = c.y - 10.0_f32 + (i as f32) * 10.0_f32;
+            let line_w = if i == 2 { bar_w * 0.6_f32 } else { bar_w };
+            painter.line_segment(
+                [pos2(c.x - bar_w * 0.5_f32, y), pos2(c.x - bar_w * 0.5_f32 + line_w, y)],
+                Stroke::new(2.5_f32, palette.text_3),
+            );
+        }
     }
 
     // Play Overlay on Hover
@@ -2097,8 +2036,25 @@ fn paint_large_folder_icon(painter: &egui::Painter, rect: Rect) {
     );
 }
 
-pub(crate) fn paint_collection_hero_art(ui: &mut Ui, rect: Rect, coll: &ActiveCollection) {
+pub(crate) fn paint_collection_hero_art(
+    ui: &mut Ui,
+    rect: Rect,
+    coll: &ActiveCollection,
+    cover_tex: Option<&TextureHandle>,
+) {
+    let palette = crate::ui::theme::palette();
     let painter = ui.painter_at(rect);
+
+    if let Some(tex) = cover_tex {
+        crate::ui::home::paint_rounded_texture(&painter, rect, tex.id(), 12.0, Color32::WHITE);
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(12),
+            Stroke::new(1.0_f32, palette.border_subtle),
+            egui::StrokeKind::Inside,
+        );
+        return;
+    }
 
     match coll {
         ActiveCollection::Favorites => {
@@ -2110,11 +2066,11 @@ pub(crate) fn paint_collection_hero_art(ui: &mut Ui, rect: Rect, coll: &ActiveCo
             paint_download_icon(&painter, rect.center(), 48.0_f32, Color32::from_rgb(100, 200, 240));
         }
         _ => {
-            painter.rect_filled(rect, CornerRadius::same(12), crate::ui::theme::palette().surface_elevated);
+            painter.rect_filled(rect, CornerRadius::same(12), palette.surface_elevated);
             painter.rect_stroke(
                 rect,
                 CornerRadius::same(12),
-                Stroke::new(1.0_f32, BORDER_MEDIUM),
+                Stroke::new(1.0_f32, palette.border_subtle),
                 egui::StrokeKind::Inside,
             );
             paint_disc_placeholder(&painter, rect);

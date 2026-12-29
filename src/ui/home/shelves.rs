@@ -115,6 +115,9 @@ fn render_jump_back_in_shelf(
                     for session in sessions {
                         let (rect, resp) =
                             ui.allocate_exact_size(vec2(card_w, card_h), Sense::click());
+                        if !ui.is_rect_visible(rect) {
+                            continue;
+                        }
                         let hovered = resp.hovered();
 
                         let art_rect = Rect::from_min_size(rect.min, vec2(card_w, card_w));
@@ -285,6 +288,9 @@ fn render_daily_discover_carousel(
                     for track in &tracks {
                         let (rect, resp) =
                             ui.allocate_exact_size(vec2(card_w, card_h), Sense::click());
+                        if !ui.is_rect_visible(rect) {
+                            continue;
+                        }
                         let hovered = resp.hovered();
 
                         let art_rect = Rect::from_min_size(rect.min, vec2(card_w, card_w));
@@ -505,6 +511,9 @@ fn render_heavy_rotation_column(
                             for artist in &heavy_rot.artists {
                                 let (rect, resp) =
                                     ui.allocate_exact_size(vec2(card_w, card_h), Sense::click());
+                                if !ui.is_rect_visible(rect) {
+                                    continue;
+                                }
                                 let hovered = resp.hovered();
 
                                 // Circular avatar
@@ -578,6 +587,9 @@ fn render_heavy_rotation_column(
                             for album in &heavy_rot.albums {
                                 let (rect, resp) =
                                     ui.allocate_exact_size(vec2(card_w, card_h), Sense::click());
+                                if !ui.is_rect_visible(rect) {
+                                    continue;
+                                }
                                 let hovered = resp.hovered();
 
                                 let art_rect = Rect::from_min_size(rect.min, vec2(card_w, card_w));
@@ -706,6 +718,9 @@ fn render_forgotten_favorites_column(
                     for track in tracks {
                         let (rect, resp) =
                             ui.allocate_exact_size(vec2(card_w, card_h), Sense::click());
+                        if !ui.is_rect_visible(rect) {
+                            continue;
+                        }
                         let hovered = resp.hovered();
 
                         let art_rect = Rect::from_min_size(rect.min, vec2(card_w, card_w));

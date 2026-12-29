@@ -6,7 +6,6 @@ use egui::{
 use lyria_core::AppState;
 use lyria_core::db::canonical::FederatedTrack;
 use lyria_core::providers::recommendations::AdjacentHorizonPayload;
-use crate::ui::explore::category_grid::parse_hex_color;
 use crate::ui::explore::image_cache::RemoteImageCache;
 use crate::ui::home::icons::HomeIcons;
 use crate::ui::home::state::HomeViewState;
@@ -103,15 +102,11 @@ fn render_adjacent_horizons(
 
         // Double-bezel Stage Card
         let palette = crate::ui::theme::palette();
-        let accent_color = parse_hex_color(&payload.accent_color);
         let ctx = ui.ctx().clone();
 
         egui::Frame::NONE
             .fill(palette.surface_elevated)
-            .stroke(Stroke::new(
-                1.0_f32,
-                Color32::from_rgba_unmultiplied(accent_color.r(), accent_color.g(), accent_color.b(), 100),
-            ))
+            .stroke(Stroke::new(1.0_f32, palette.border_subtle))
             .corner_radius(CornerRadius::same(16))
             .inner_margin(egui::Margin::symmetric(28, 26))
             .show(ui, |ui| {
