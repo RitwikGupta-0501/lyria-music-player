@@ -11,7 +11,6 @@ pub mod thematic_shelf;
 use egui::{ScrollArea, Ui};
 use lyria_core::providers::SearchItem;
 use lyria_core::AppState;
-use tokio::sync::oneshot;
 
 pub use image_cache::RemoteImageCache;
 pub use state::{ExploreIcons, ExploreState};
@@ -24,7 +23,10 @@ use self::search_feed::render_search_results_feed;
 use self::spotlight::render_spotlight_carousel;
 use self::state::SearchResultsFeedData;
 use self::thematic_shelf::render_thematic_shelf;
-use crate::ui::components::{ghost_button, render_spinner, EmptyState, ErrorState};
+use crate::ui::components::{
+    ghost_button, refresh_icon_button, render_spinner, EmptyState, ErrorState, PageHeader,
+    PAGE_HEADER_PAD_X,
+};
 
 
 #[allow(clippy::too_many_arguments)]
@@ -50,40 +52,70 @@ pub fn render_explore_view(
     handle_search_dispatch(state, explore_state);
     handle_search_category_dispatch(state, explore_state);
 
-    // ── 3. Main Scrollable Canvas ──
-    ScrollArea::vertical()
-        .id_salt("explore_canvas_scroll")
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            egui::Frame::NONE
-                .inner_margin(egui::Margin {
-                    left: 24,
-                    right: 24,
-                    top: 10,
-                    bottom: 0,
-                })
-                .show(ui, |ui| {
-                    // A. Discovery Search Bar (Top of canvas)
-                    render_discovery_search_bar(ui, state, explore_state, icons, image_cache);
-                    ui.add_space(24.0);
+    // ── 3. Sticky Shared Header + Main Scrollable Canvas ──
+    let is_refreshing = explore_state.is_loading || explore_state.is_searching;
+    let has_query = !explore_state.search_query.trim().is_empty();
+    let mut refresh_clicked = false;
 
-                    // B. Canvas View Branching
-                    let query = explore_state.search_query.trim();
-                    if !query.is_empty() {
-                        // View 1: Search Results Feed
-                        render_search_results_feed(ui, state, explore_state, icons, image_cache);
-                    } else if explore_state.active_category.is_some() {
-                        // View 2: Category Hub Sub-View
-                        render_category_hub_view(ui, state, explore_state, icons, image_cache);
-                    } else {
-                        // View 3: Curated Explore Canvas
-                        render_curated_explore_canvas(ui, state, explore_state, icons, image_cache);
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+
+        PageHeader::new("Explore")
+            .subtitle("Search across providers and discover trending music.")
+            .show_with_secondary(
+                ui,
+                |ui| {
+                    if refresh_icon_button(ui, icons.refresh, is_refreshing).clicked() {
+                        refresh_clicked = true;
                     }
+                },
+                |ui| {
+                    render_discovery_search_bar(ui, state, explore_state, icons, image_cache);
+                },
+            );
 
-                    // Floating Player Bar bottom clearance (160px so all content scrolls cleanly past it)
-                    ui.add_space(160.0);
-                });
-        });
+        if refresh_clicked {
+            if has_query {
+                explore_state.last_searched_query.clear();
+                explore_state.search_debounce =
+                    Some(std::time::Instant::now() - std::time::Duration::from_millis(500));
+            } else if let Some(cat) = explore_state.active_category.clone() {
+                explore_state.open_category(state, cat, true);
+            } else {
+                explore_state.refresh_feed(state, true);
+            }
+        }
+
+        ScrollArea::vertical()
+            .id_salt("explore_canvas_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                egui::Frame::NONE
+                    .inner_margin(egui::Margin {
+                        left: PAGE_HEADER_PAD_X,
+                        right: PAGE_HEADER_PAD_X,
+                        top: 24,
+                        bottom: 0,
+                    })
+                    .show(ui, |ui| {
+                        // Canvas View Branching
+                        let query = explore_state.search_query.trim();
+                        if !query.is_empty() {
+                            // View 1: Search Results Feed
+                            render_search_results_feed(ui, state, explore_state, icons, image_cache);
+                        } else if explore_state.active_category.is_some() {
+                            // View 2: Category Hub Sub-View
+                            render_category_hub_view(ui, state, explore_state, icons, image_cache);
+                        } else {
+                            // View 3: Curated Explore Canvas
+                            render_curated_explore_canvas(ui, state, explore_state, icons, image_cache);
+                        }
+
+                        // Floating Player Bar bottom clearance (160px so all content scrolls cleanly past it)
+                        ui.add_space(160.0);
+                    });
+            });
+    });
 }
 
 fn render_curated_explore_canvas(
@@ -189,18 +221,15 @@ fn handle_search_dispatch(state: &AppState, explore_state: &mut ExploreState) {
                 explore_state.loading_search_category = None;
                 explore_state.category_continuation_tokens.clear();
                 explore_state.requested_search_category = None;
-                explore_state.pending_search_category_rx = None;
 
                 if query.is_empty() {
                     explore_state.search_generation = explore_state.search_generation.wrapping_add(1);
                     explore_state.search_results = None;
                     explore_state.is_searching = false;
-                } else {
+                } else if let Some(ev_tx) = explore_state.ui_events.clone() {
                     explore_state.search_generation = explore_state.search_generation.wrapping_add(1);
                     let gen = explore_state.search_generation;
                     explore_state.is_searching = true;
-                    let (tx, rx) = oneshot::channel();
-                    explore_state.pending_search_rx = Some(rx);
 
                     let state_clone = state.clone();
                     let query_clone = query;
@@ -248,13 +277,12 @@ fn handle_search_dispatch(state: &AppState, explore_state: &mut ExploreState) {
                             }
                         }
 
-                        let res = if feed.is_empty() && !errors.is_empty() {
+                        let result = if feed.is_empty() && !errors.is_empty() {
                             Err(errors.join("; "))
                         } else {
                             Ok(feed)
                         };
-                        let _ = tx.send((gen, res));
-                        state_clone.wake_ui();
+                        ev_tx.send(crate::ui::events::UiEvent::ExploreSearchLoaded { gen, result });
                     });
                 }
             }
@@ -315,14 +343,15 @@ fn handle_search_category_dispatch(state: &AppState, explore_state: &mut Explore
         None
     };
 
+    let Some(ev_tx) = explore_state.ui_events.clone() else {
+        return;
+    };
     let gen = explore_state.search_generation;
-    let (tx, rx) = oneshot::channel();
-    explore_state.pending_search_category_rx = Some(rx);
     explore_state.loading_search_category = Some(filter);
 
     let state_clone = state.clone();
     state.tokio_handle.spawn(async move {
-        let res = lyria_core::search_provider_categorized_page(
+        let result = lyria_core::search_provider_categorized_page(
             &state_clone,
             p_id.clone(),
             query,
@@ -336,8 +365,11 @@ fn handle_search_category_dispatch(state: &AppState, explore_state: &mut Explore
             populate_feed_from_categorized(&mut feed, categorized, &p_id);
             (feed, next_token)
         });
-        let _ = tx.send((gen, filter, res));
-        state_clone.wake_ui();
+        ev_tx.send(crate::ui::events::UiEvent::ExploreSearchCategoryLoaded {
+            gen,
+            filter,
+            result,
+        });
     });
 }
 

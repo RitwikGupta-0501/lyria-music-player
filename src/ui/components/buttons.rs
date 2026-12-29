@@ -18,6 +18,55 @@ pub fn ghost_button(
     ghost_button_with_trailing(ui, icon, label, None, is_loading, disabled)
 }
 
+/// Shared circular icon-only refresh button used in page headers (Home, Explore).
+pub fn refresh_icon_button(ui: &mut Ui, icon: &str, is_loading: bool) -> Response {
+    let p = crate::ui::theme::palette();
+    let btn_size = vec2(36.0, 36.0);
+    let (rect, resp) = ui.allocate_exact_size(btn_size, Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return resp;
+    }
+
+    let hovered = resp.hovered();
+    let bg_color = if hovered {
+        p.surface_active
+    } else {
+        p.surface_elevated
+    };
+    let border_color = if hovered {
+        p.border_strong
+    } else {
+        p.border_subtle
+    };
+
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(18), bg_color);
+    ui.painter().rect_stroke(
+        rect,
+        CornerRadius::same(18),
+        Stroke::new(1.0_f32, border_color),
+        egui::StrokeKind::Inside,
+    );
+
+    let icon_tint = if is_loading {
+        p.primary
+    } else if hovered {
+        p.text_1
+    } else {
+        p.text_2
+    };
+
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        icon,
+        FontId::proportional(18.0),
+        icon_tint,
+    );
+
+    resp
+}
+
 pub fn ghost_button_with_trailing(
     ui: &mut Ui,
     icon: Option<&str>,
@@ -83,7 +132,9 @@ pub fn ghost_button_with_trailing(
 
     if is_loading {
         let time = ui.input(|i| i.time);
-        ui.ctx().request_repaint();
+        if ui.ctx().input(|i| i.focused) {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        }
         paint_spinner(painter, Pos2::new(cur_x + icon_size / 2.0, center_y), icon_size, text_color, time);
         cur_x += icon_size + icon_spacing;
     } else if let Some(glyph) = icon {
@@ -163,7 +214,9 @@ pub fn primary_button(
 
     if is_loading {
         let time = ui.input(|i| i.time);
-        ui.ctx().request_repaint();
+        if ui.ctx().input(|i| i.focused) {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        }
         paint_spinner(painter, Pos2::new(cur_x + icon_size / 2.0, center_y), icon_size, text_color, time);
         cur_x += icon_size + icon_spacing;
     } else if let Some(glyph) = icon {
@@ -231,7 +284,9 @@ pub fn danger_button(
 
     if is_loading {
         let time = ui.input(|i| i.time);
-        ui.ctx().request_repaint();
+        if ui.ctx().input(|i| i.focused) {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        }
         paint_spinner(painter, Pos2::new(cur_x + icon_size / 2.0, center_y), icon_size, text_color, time);
         cur_x += icon_size + icon_spacing;
     } else if let Some(glyph) = icon {
@@ -311,7 +366,9 @@ pub fn bento_button(
 
     if is_loading {
         let time = ui.input(|i| i.time);
-        ui.ctx().request_repaint();
+        if ui.ctx().input(|i| i.focused) {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        }
         paint_spinner(painter, Pos2::new(cur_x + icon_size / 2.0, center_y), icon_size, text_color, time);
         cur_x += icon_size + icon_spacing;
     } else if let Some(glyph) = icon {

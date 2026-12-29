@@ -10,6 +10,8 @@ use lyria_core::download::storage::get_default_downloads_dir;
 use lyria_core::AppState;
 use tokio::sync::{broadcast, oneshot};
 
+use crate::ui::events::{UiEvent, UiEventSender};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DownloadsTab {
     #[default]
@@ -37,13 +39,14 @@ pub struct DownloadsViewState {
     pub progress_map: HashMap<String, DownloadProgressPayload>,
     pub animated_progress: HashMap<String, f32>,
     pub downloads_dir: Option<PathBuf>,
-    pub pending_queue_rx: Option<oneshot::Receiver<Result<Vec<DownloadJobSummary>, String>>>,
+    pub queue_refresh_in_flight: bool,
+    ui_events: Option<UiEventSender>,
     pub event_rx: Option<broadcast::Receiver<DownloadEvent>>,
     pub last_poll: Instant,
 }
 
 impl DownloadsViewState {
-    pub fn new(state: &AppState) -> Self {
+    pub fn new(state: &AppState, ui_events: &UiEventSender) -> Self {
         let downloads_dir = get_default_downloads_dir().ok();
         let event_rx = state.download_manager.subscribe_events();
 
@@ -53,7 +56,8 @@ impl DownloadsViewState {
             progress_map: HashMap::new(),
             animated_progress: HashMap::new(),
             downloads_dir,
-            pending_queue_rx: None,
+            queue_refresh_in_flight: false,
+            ui_events: Some(ui_events.clone()),
             event_rx,
             last_poll: Instant::now(),
         };
@@ -64,13 +68,23 @@ impl DownloadsViewState {
 
     /// Triggers an asynchronous database query to reload the full download queue.
     pub fn refresh_queue(&mut self, state: &AppState) {
-        if self.pending_queue_rx.is_some() {
+        if self.queue_refresh_in_flight {
             return; // In flight
         }
-        let (tx, rx) = oneshot::channel();
-        if state.db_tx.send(DbRequest::GetDownloadQueue { resp: tx }).is_ok() {
-            self.pending_queue_rx = Some(rx);
-        }
+        let Some(ev_tx) = self.ui_events.clone() else {
+            return;
+        };
+        self.queue_refresh_in_flight = true;
+        let state_clone = state.clone();
+        state.tokio_handle.spawn(async move {
+            let res = state_clone
+                .db_client
+                .read(lyria_core::db::queries::get_download_queue, |resp| {
+                    DbRequest::GetDownloadQueue { resp }
+                })
+                .await;
+            ev_tx.send(UiEvent::DownloadQueueLoaded(res));
+        });
     }
 
     /// Polls asynchronous events and db responses. Call this on every frame update.
@@ -107,26 +121,7 @@ impl DownloadsViewState {
             self.refresh_queue(state);
         }
 
-        // 2. Check pending database query
-        if let Some(mut rx) = self.pending_queue_rx.take() {
-            match rx.try_recv() {
-                Ok(Ok(queue)) => {
-                    self.queue = queue;
-
-                    // If active tab is "Failed" and there are no failed items left, revert to "All"
-                    if self.active_tab == DownloadsTab::Failed && self.failed_items().is_empty() {
-                        self.active_tab = DownloadsTab::All;
-                    }
-                }
-                Ok(Err(err)) => {
-                    tracing::warn!("Failed to retrieve download queue: {err}");
-                }
-                Err(oneshot::error::TryRecvError::Empty) => {
-                    self.pending_queue_rx = Some(rx);
-                }
-                Err(oneshot::error::TryRecvError::Closed) => {}
-            }
-        }
+        // Download queue DB responses are delivered via UiEvent::DownloadQueueLoaded.
 
         // 3. Smooth progress bar interpolation (60 FPS lerp)
         let dt = self.last_poll.elapsed().as_secs_f32().min(0.1);
@@ -287,26 +282,16 @@ impl DownloadsViewState {
         let (tx, rx) = oneshot::channel();
         let _ = state.db_tx.send(DbRequest::ClearCompletedDownloads { resp: tx });
         let state_clone = state.clone();
-        tokio::spawn(async move {
+        state.tokio_handle.spawn(async move {
             let _ = rx.await;
-            let (tx2, rx2) = oneshot::channel();
-            if state_clone.db_tx.send(DbRequest::GetDownloadQueue { resp: tx2 }).is_ok() {
-                let _ = rx2.await;
-            }
+            state_clone.wake_ui();
         });
         self.refresh_queue(state);
     }
 
     pub fn open_downloads_folder(&self) {
         if let Some(path) = &self.downloads_dir {
-            let _ = std::fs::create_dir_all(path);
-            let path_str = path.to_string_lossy().to_string();
-            #[cfg(target_os = "linux")]
-            let _ = std::process::Command::new("xdg-open").arg(&path_str).spawn();
-            #[cfg(target_os = "windows")]
-            let _ = std::process::Command::new("explorer").arg(&path_str).spawn();
-            #[cfg(target_os = "macos")]
-            let _ = std::process::Command::new("open").arg(&path_str).spawn();
+            lyria_core::open_directory_bg(path.clone());
         }
     }
 }
@@ -394,7 +379,8 @@ mod tests {
             progress_map: HashMap::new(),
             animated_progress: HashMap::new(),
             downloads_dir: None,
-            pending_queue_rx: None,
+            queue_refresh_in_flight: false,
+            ui_events: None,
             event_rx: None,
             last_poll: Instant::now(),
         };

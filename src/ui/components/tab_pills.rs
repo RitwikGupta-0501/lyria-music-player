@@ -72,6 +72,8 @@ pub struct TabBar<'a> {
     size: TabBarSize,
     /// Gap between individual pill buttons (points).
     item_gap: f32,
+    /// Optional trailing count badge per tab (parallel to `tabs`).
+    counts: Option<&'a [Option<usize>]>,
 }
 
 impl<'a> TabBar<'a> {
@@ -85,6 +87,7 @@ impl<'a> TabBar<'a> {
             active_id,
             size: TabBarSize::default(),
             item_gap: 4.0,
+            counts: None,
         }
     }
 
@@ -103,6 +106,13 @@ impl<'a> TabBar<'a> {
         self
     }
 
+    /// Attach optional trailing count badges (parallel slice to `tabs`).
+    #[must_use]
+    pub fn counts(mut self, counts: &'a [Option<usize>]) -> Self {
+        self.counts = Some(counts);
+        self
+    }
+
     /// Render the tab bar and return the **id** of a clicked tab, if any.
     pub fn show(self, ui: &mut Ui) -> Option<&'a str> {
         let mut clicked = None;
@@ -110,9 +120,10 @@ impl<'a> TabBar<'a> {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing = vec2(self.item_gap, 0.0);
 
-            for (id, label) in self.tabs {
+            for (idx, (id, label)) in self.tabs.iter().enumerate() {
                 let is_active = *id == self.active_id;
-                if render_pill(ui, label, is_active, self.size) {
+                let count = self.counts.and_then(|c| c.get(idx).copied().flatten());
+                if render_pill(ui, label, count, is_active, self.size) {
                     clicked = Some(*id);
                 }
             }
@@ -124,19 +135,40 @@ impl<'a> TabBar<'a> {
 
 // ── Internal pill renderer ────────────────────────────────────────────────────
 
-/// Renders a single pill button. Returns `true` if it was clicked this frame.
-fn render_pill(ui: &mut Ui, label: &str, is_active: bool, size: TabBarSize) -> bool {
+/// Renders a single pill button with an optional trailing count badge. Returns `true` if clicked.
+fn render_pill(
+    ui: &mut Ui,
+    label: &str,
+    count: Option<usize>,
+    is_active: bool,
+    size: TabBarSize,
+) -> bool {
+    let p = crate::ui::theme::palette();
     let font_id = FontId::proportional(size.font_size());
-    let text_color = if is_active { crate::ui::theme::palette().primary } else { crate::ui::theme::palette().text_2 };
+    let text_color = if is_active { p.primary } else { p.text_2 };
 
     // Measure text first so we can size the button precisely.
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_string(), font_id, text_color);
 
+    let count_galley = count.map(|c| {
+        ui.painter().layout_no_wrap(
+            c.to_string(),
+            FontId::proportional((size.font_size() - 2.0).max(10.0)),
+            text_color,
+        )
+    });
+    let badge_gap = 6.0_f32;
+    let badge_pad_x = 6.0_f32;
+    let badge_w = count_galley
+        .as_ref()
+        .map(|cg| cg.size().x + badge_pad_x * 2.0)
+        .unwrap_or(0.0);
+
     let padding = size.padding();
     let desired = vec2(
-        galley.size().x + padding.x * 2.0,
+        galley.size().x + padding.x * 2.0 + if badge_w > 0.0 { badge_gap + badge_w } else { 0.0 },
         galley.size().y + padding.y * 2.0,
     );
 
@@ -147,20 +179,19 @@ fn render_pill(ui: &mut Ui, label: &str, is_active: bool, size: TabBarSize) -> b
 
     let is_hovered = resp.hovered();
 
-    // ── Animate hover opacity (0.15 s ease) ──────────────────────────────────
-    let hover_t = ui.ctx().animate_bool_with_time(
+    // ── Animate hover opacity (M3 Fast Effects, critically damped) ───────────
+    let hover_t = crate::ui::motion::spring_bool(
+        ui.ctx(),
         resp.id.with("hover"),
         is_hovered && !is_active,
-        0.15,
-    );
+        crate::ui::motion::FAST_EFFECTS,
+    )
+    .clamp(0.0, 1.0);
 
     let bg_color = if is_active {
-        // Amber tint identical to Extensions truth impl
-        crate::ui::theme::palette().primary_tint(26)
+        p.primary_tint(26)
     } else {
-        // Lerp from transparent → faint white on hover
-        let alpha = (hover_t * 10.0).round() as u8;
-        Color32::from_rgba_unmultiplied(255, 255, 255, alpha)
+        p.surface_hover.gamma_multiply(hover_t)
     };
 
     let painter = ui.painter();
@@ -172,6 +203,25 @@ fn render_pill(ui: &mut Ui, label: &str, is_active: bool, size: TabBarSize) -> b
         rect.center().y - galley.size().y / 2.0,
     );
     painter.galley(text_pos, galley, Color32::TRANSPARENT);
+
+    if let Some(cg) = count_galley {
+        let badge_h = (cg.size().y + 2.0).max(16.0);
+        let badge_rect = egui::Rect::from_min_size(
+            Pos2::new(rect.max.x - padding.x - badge_w, rect.center().y - badge_h * 0.5),
+            vec2(badge_w, badge_h),
+        );
+        let badge_bg = if is_active {
+            p.primary_tint(46)
+        } else {
+            p.surface_elevated
+        };
+        painter.rect_filled(badge_rect, CornerRadius::same(9), badge_bg);
+        let c_pos = Pos2::new(
+            badge_rect.center().x - cg.size().x * 0.5,
+            badge_rect.center().y - cg.size().y * 0.5,
+        );
+        painter.galley(c_pos, cg, Color32::TRANSPARENT);
+    }
 
     resp.clicked()
 }
