@@ -2,7 +2,6 @@ use egui::{
     pos2, vec2, Align2, CornerRadius, FontId, Frame, Margin, Rect, RichText, ScrollArea, Sense,
     Stroke, Ui,
 };
-use lyria_core::queue::QueueTrack;
 use lyria_core::AppState;
 
 use crate::ui::components::render_spinner;
@@ -10,7 +9,6 @@ use crate::ui::library::{
     format_duration_hm, paint_collection_hero_art, track_source_duration_secs, ActiveCollection,
     LibraryViewState,
 };
-use crate::ui::player_bar::play_queue_track;
 use crate::ui::right_drawer::queue_pane::paint_equalizer_wave;
 use crate::ui::theme;
 
@@ -40,7 +38,7 @@ pub fn render_collection_pane(
         .map(|t| track_source_duration_secs(&t.source).unwrap_or(210))
         .sum();
 
-    let mut track_to_play: Option<QueueTrack> = None;
+    let mut track_to_play_idx: Option<usize> = None;
 
     ScrollArea::vertical()
         .id_salt("right_drawer_collection_scroll")
@@ -54,7 +52,40 @@ pub fn render_collection_pane(
                     ui.horizontal(|ui| {
                         let (art_rect, _) =
                             ui.allocate_exact_size(vec2(96.0, 96.0), Sense::hover());
-                        paint_collection_hero_art(ui, art_rect, &coll);
+                        let hero_tex = match &coll {
+                            ActiveCollection::Album { id, cover_art_path: Some(p), .. }
+                                if !p.trim().is_empty() =>
+                            {
+                                library_state.get_album_cover_texture(
+                                    ui.ctx(),
+                                    &format!("local_album_{id}"),
+                                    p,
+                                    false,
+                                )
+                            }
+                            ActiveCollection::SavedAlbum { id, cover_art_url: Some(u), .. }
+                                if !u.trim().is_empty() =>
+                            {
+                                library_state.get_album_cover_texture(
+                                    ui.ctx(),
+                                    &format!("saved_album_{id}"),
+                                    u,
+                                    true,
+                                )
+                            }
+                            ActiveCollection::SavedPlaylist { id, cover_art_url: Some(u), .. }
+                                if !u.trim().is_empty() =>
+                            {
+                                library_state.get_album_cover_texture(
+                                    ui.ctx(),
+                                    &format!("saved_playlist_{id}"),
+                                    u,
+                                    true,
+                                )
+                            }
+                            _ => None,
+                        };
+                        paint_collection_hero_art(ui, art_rect, &coll, hero_tex.as_ref());
 
                         ui.add_space(16.0);
 
@@ -255,14 +286,14 @@ pub fn render_collection_pane(
                 }
 
                 if resp.clicked() {
-                    track_to_play = Some(track.clone());
+                    track_to_play_idx = Some(idx);
                 }
             }
 
             ui.add_space(120.0);
         });
 
-    if let Some(track) = track_to_play {
-        play_queue_track(state, &track);
+    if let Some(start_idx) = track_to_play_idx {
+        lyria_core::playback::play_list(state, tracks.clone(), start_idx);
     }
 }

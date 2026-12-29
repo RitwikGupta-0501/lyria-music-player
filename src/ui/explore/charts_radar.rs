@@ -302,29 +302,47 @@ fn render_chart_track_row(
         );
     }
 
-    // Title & Artist Layout
+    // Title & Artist Layout (native ellipsis truncation + clip guard against duration overlap)
     let meta_left = art_rect.right() + 12.0;
     let dur_w = 48.0_f32;
-    let _meta_w = rect.right() - meta_left - dur_w - 12.0;
+    let meta_w = (rect.right() - meta_left - dur_w - 12.0).max(24.0);
+    let meta_clip = Rect::from_min_max(
+        pos2(meta_left, rect.top()),
+        pos2(meta_left + meta_w, rect.bottom()),
+    )
+    .intersect(ui.clip_rect());
+    let meta_painter = ui.painter().with_clip_rect(meta_clip);
 
     let title_font = FontId::proportional(13.0);
     let artist_font = FontId::proportional(11.5);
 
-    let title_galley = ui.painter().layout_no_wrap(
+    let mut title_job = egui::text::LayoutJob::single_section(
         track.title.clone(),
-        title_font.clone(),
-        crate::ui::theme::palette().text_1,
+        egui::TextFormat::simple(title_font, p.text_1),
     );
+    title_job.wrap = egui::text::TextWrapping {
+        max_width: meta_w,
+        max_rows: 1,
+        break_anywhere: true,
+        overflow_character: Some('…'),
+    };
+    let title_galley = meta_painter.layout_job(title_job);
     let title_pos = pos2(meta_left, rect.center().y - 10.0);
-    ui.painter().galley(title_pos, title_galley, crate::ui::theme::palette().text_1);
+    meta_painter.galley(title_pos, title_galley, p.text_1);
 
-    let artist_galley = ui.painter().layout_no_wrap(
+    let mut artist_job = egui::text::LayoutJob::single_section(
         track.artist.clone(),
-        artist_font.clone(),
-        crate::ui::theme::palette().text_2,
+        egui::TextFormat::simple(artist_font, p.text_2),
     );
+    artist_job.wrap = egui::text::TextWrapping {
+        max_width: meta_w,
+        max_rows: 1,
+        break_anywhere: true,
+        overflow_character: Some('…'),
+    };
+    let artist_galley = meta_painter.layout_job(artist_job);
     let artist_pos = pos2(meta_left, rect.center().y + 5.0);
-    ui.painter().galley(artist_pos, artist_galley, crate::ui::theme::palette().text_2);
+    meta_painter.galley(artist_pos, artist_galley, p.text_2);
 
     // Duration on right
     let dur_secs = track.duration_ms.unwrap_or(210_000) / 1000;

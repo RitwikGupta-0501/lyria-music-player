@@ -2,7 +2,6 @@ use egui::{vec2, Align, Align2, Color32, Rect, RichText, ScrollArea, Sense, Text
 use lyria_core::AppState;
 use lyria_core::LocalTrack;
 use lyria_core::queue::{QueueTrack, TrackSourceInfo};
-use super::player_bar::play_queue_track;
 
 
 #[allow(dead_code)]
@@ -365,10 +364,7 @@ impl VirtualizedTrackTable {
                     },
                 };
 
-                if let Ok(mut q) = state.queue.lock() {
-                    let _ = q.set_queue(vec![queue_track.clone()], 0);
-                }
-                play_queue_track(state, &queue_track);
+                lyria_core::playback::play_single_track(state, queue_track);
             }
         });
     }

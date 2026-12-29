@@ -27,6 +27,8 @@ pub fn render_downloads_view(
     track_click_behavior: &str,
 ) {
     ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+
         // 1. Sticky Frosted Header
         render_downloads_header(ui, state, view_state, icons);
 

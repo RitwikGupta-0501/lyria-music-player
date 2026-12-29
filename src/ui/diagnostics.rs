@@ -433,15 +433,7 @@ fn category_chip(ui: &mut Ui, current: &mut CategoryFilter, target: CategoryFilt
 
 fn open_log_directory() {
     if let Ok(app_dir) = lyria_core::get_lyria_data_dir() {
-        let log_dir = app_dir.join("logs");
-        let _ = std::fs::create_dir_all(&log_dir);
-        let path_str = log_dir.to_string_lossy().to_string();
-        #[cfg(target_os = "linux")]
-        let _ = std::process::Command::new("xdg-open").arg(&path_str).spawn();
-        #[cfg(target_os = "windows")]
-        let _ = std::process::Command::new("explorer").arg(&path_str).spawn();
-        #[cfg(target_os = "macos")]
-        let _ = std::process::Command::new("open").arg(&path_str).spawn();
+        lyria_core::open_directory_bg(app_dir.join("logs"));
     }
 }
 

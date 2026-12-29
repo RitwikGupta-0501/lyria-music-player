@@ -165,13 +165,13 @@ pub fn render_right_drawer(
     let has_collection = library_state.active_collection.is_some();
     let target_open = drawer_state.is_open || has_collection;
 
-    let open_anim = ctx.animate_bool_with_time_and_easing(
+    let open_anim = crate::ui::motion::spring_bool(
+        &ctx,
         egui::Id::unique("right_drawer_open_anim"),
         target_open,
-        0.20,
-        egui::emath::easing::cubic_in_out,
+        crate::ui::motion::DEFAULT_SPATIAL,
     );
-    let animated_width = egui::lerp(0.0_f32..=RIGHT_DRAWER_WIDTH, open_anim);
+    let animated_width = egui::lerp(0.0_f32..=RIGHT_DRAWER_WIDTH, open_anim).max(0.0);
     drawer_state.current_animated_width = animated_width;
 
     if animated_width <= 1.0 && !target_open {

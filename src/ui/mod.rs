@@ -1,4 +1,5 @@
 pub mod theme;
+pub mod motion;
 pub mod glass;
 pub mod chrome;
 pub mod sidebar;
@@ -12,16 +13,19 @@ pub mod views;
 pub mod settings;
 pub mod library;
 pub mod album_card;
+pub mod playlist_card;
 pub mod explore;
 pub mod downloads;
 pub mod home;
 
+pub mod events;
+pub mod keymap;
 pub mod components;
 pub mod extensions;
 pub mod launch_animation;
 pub mod onboarding;
 
-pub use sidebar::{ActiveTab, SidebarIcons, render_sidebar};
+pub use sidebar::{ActiveTab, SidebarIcons, SidebarMotionStyle, render_sidebar};
 pub use chrome::render_window_chrome;
 pub use seekbar::SeekbarState;
 pub use track_table::VirtualizedTrackTable;
@@ -32,6 +36,7 @@ pub use settings::{SettingsTab, SettingsViewState};
 pub use library::{LibrarySubTab, LibraryViewState};
 #[allow(unused_imports)]
 pub use album_card::{AlbumCard, AlbumCardResponse};
+pub use playlist_card::PlaylistCard;
 #[allow(unused_imports)]
 pub use glass::{
     is_ambient_glass_enabled, set_ambient_glass_enabled, collect_glass_surface_shapes,

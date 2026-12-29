@@ -17,6 +17,17 @@ pub enum HeavyRotationTab {
     Albums,
 }
 
+#[derive(Debug, Clone)]
+pub struct HomeExtensionShelf {
+    pub provider_id: String,
+    pub provider_name: String,
+    pub module_id: String,
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub layout: lyria_core::providers::ModuleLayout,
+    pub items: Vec<lyria_core::providers::ModuleItem>,
+}
+
 pub struct HomeViewState {
     pub current_mood: String,
     pub is_loading_local: bool,
@@ -31,6 +42,7 @@ pub struct HomeViewState {
     pub active_horizon_index: usize,
     pub daily_discover: Vec<FederatedTrack>,
     pub heavy_rotation_tab: HeavyRotationTab,
+    pub extension_shelves: Vec<HomeExtensionShelf>,
 
     // Carousel scroll offsets for smooth mousewheel/chevron dragging
     pub radio_scroll_offset: f32,
@@ -40,15 +52,11 @@ pub struct HomeViewState {
     pub forgotten_scroll_offset: f32,
     pub jump_back_scroll_offset: f32,
 
-    // Async task receivers
-    pending_local_rx: Option<oneshot::Receiver<Result<HomeLocalShelves, String>>>,
-    pending_radios_rx: Option<oneshot::Receiver<Result<Vec<RadioMixCard>, String>>>,
-    pending_horizons_rx: Option<oneshot::Receiver<Result<Vec<AdjacentHorizonPayload>, String>>>,
-    pending_discover_rx: Option<oneshot::Receiver<FederatedShelfResult>>,
+    ui_events: Option<crate::ui::events::UiEventSender>,
 }
 
 impl HomeViewState {
-    pub fn new(state: &AppState) -> Self {
+    pub fn new(state: &AppState, ui_events: &crate::ui::events::UiEventSender) -> Self {
         let mut view = Self {
             current_mood: "All".to_string(),
             is_loading_local: false,
@@ -62,16 +70,14 @@ impl HomeViewState {
             active_horizon_index: 0,
             daily_discover: Vec::new(),
             heavy_rotation_tab: HeavyRotationTab::Artists,
+            extension_shelves: Vec::new(),
             radio_scroll_offset: 0.0,
             discover_scroll_offset: 0.0,
             artists_scroll_offset: 0.0,
             albums_scroll_offset: 0.0,
             forgotten_scroll_offset: 0.0,
             jump_back_scroll_offset: 0.0,
-            pending_local_rx: None,
-            pending_radios_rx: None,
-            pending_horizons_rx: None,
-            pending_discover_rx: None,
+            ui_events: Some(ui_events.clone()),
         };
 
         if state.startup_config.onboarding_completed
@@ -88,81 +94,46 @@ impl HomeViewState {
         }
     }
 
-    pub fn poll(&mut self, ctx: &egui::Context) {
-        if let Some(mut rx) = self.pending_local_rx.take() {
-            match rx.try_recv() {
-                Ok(result) => {
-                    self.is_loading_local = false;
-                    self.phase1_loaded = true;
-                    if let Ok(shelves) = result {
-                        let has_any_activity = !shelves.quick_picks.is_empty()
-                            || !shelves.heavy_rotation.artists.is_empty()
-                            || !shelves.heavy_rotation.albums.is_empty()
-                            || !shelves.jump_back_in.is_empty()
-                            || !shelves.forgotten_favorites.is_empty();
-                        self.has_telemetry = has_any_activity;
-                        self.local_shelves = Some(shelves);
-                    }
-                    ctx.request_repaint();
-                }
-                Err(oneshot::error::TryRecvError::Empty) => {
-                    self.pending_local_rx = Some(rx);
-                }
-                Err(oneshot::error::TryRecvError::Closed) => {
-                    self.is_loading_local = false;
-                    self.phase1_loaded = true;
-                }
-            }
+    pub fn apply_local_loaded(&mut self, result: Result<HomeLocalShelves, String>) {
+        self.is_loading_local = false;
+        self.phase1_loaded = true;
+        if let Ok(shelves) = result {
+            let has_any_activity = !shelves.quick_picks.is_empty()
+                || !shelves.heavy_rotation.artists.is_empty()
+                || !shelves.heavy_rotation.albums.is_empty()
+                || !shelves.jump_back_in.is_empty()
+                || !shelves.forgotten_favorites.is_empty();
+            self.has_telemetry = has_any_activity;
+            self.local_shelves = Some(shelves);
         }
+    }
 
-        if let Some(mut rx) = self.pending_radios_rx.take() {
-            match rx.try_recv() {
-                Ok(result) => {
-                    if let Ok(cards) = result {
-                        self.radio_mixes = cards;
-                    }
-                    ctx.request_repaint();
-                }
-                Err(oneshot::error::TryRecvError::Empty) => {
-                    self.pending_radios_rx = Some(rx);
-                }
-                Err(oneshot::error::TryRecvError::Closed) => {}
-            }
+    pub fn apply_radios_loaded(&mut self, result: Result<Vec<RadioMixCard>, String>) {
+        if let Ok(cards) = result {
+            self.radio_mixes = cards;
         }
+    }
 
-        if let Some(mut rx) = self.pending_horizons_rx.take() {
-            match rx.try_recv() {
-                Ok(result) => {
-                    if let Ok(horizons) = result {
-                        self.adjacent_horizons = horizons;
-                        if self.active_horizon_index >= self.adjacent_horizons.len() {
-                            self.active_horizon_index = 0;
-                        }
-                    }
-                    ctx.request_repaint();
-                }
-                Err(oneshot::error::TryRecvError::Empty) => {
-                    self.pending_horizons_rx = Some(rx);
-                }
-                Err(oneshot::error::TryRecvError::Closed) => {}
+    pub fn apply_horizons_loaded(&mut self, result: Result<Vec<AdjacentHorizonPayload>, String>) {
+        if let Ok(horizons) = result {
+            self.adjacent_horizons = horizons;
+            if self.active_horizon_index >= self.adjacent_horizons.len() {
+                self.active_horizon_index = 0;
             }
         }
+    }
 
-        if let Some(mut rx) = self.pending_discover_rx.take() {
-            match rx.try_recv() {
-                Ok(shelf_result) => {
-                    self.is_loading_remote = false;
-                    self.daily_discover = shelf_result.tracks;
-                    ctx.request_repaint();
-                }
-                Err(oneshot::error::TryRecvError::Empty) => {
-                    self.pending_discover_rx = Some(rx);
-                }
-                Err(oneshot::error::TryRecvError::Closed) => {
-                    self.is_loading_remote = false;
-                }
-            }
-        }
+    pub fn apply_discover_loaded(&mut self, shelf_result: FederatedShelfResult) {
+        self.is_loading_remote = false;
+        self.daily_discover = shelf_result.tracks;
+    }
+
+    pub fn apply_extension_shelves_loaded(&mut self, shelves: Vec<HomeExtensionShelf>) {
+        self.extension_shelves = shelves;
+    }
+
+    pub fn poll(&mut self, _ctx: &egui::Context) {
+        // Home async results arrive via UiEvent.
     }
 
     pub fn refresh_all(&mut self, state: &AppState) {
@@ -172,6 +143,9 @@ impl HomeViewState {
     }
 
     pub fn refresh_local(&mut self, state: &AppState) {
+        let Some(ev_tx) = self.ui_events.clone() else {
+            return;
+        };
         self.is_loading_local = true;
         let compiler = state.recommendation_compiler.clone();
         let mood = if self.current_mood == "All" {
@@ -180,16 +154,18 @@ impl HomeViewState {
             Some(self.current_mood.clone())
         };
 
-        let (tx, rx) = oneshot::channel();
-        self.pending_local_rx = Some(rx);
-
-        tokio::task::spawn_blocking(move || {
-            let res = compiler.get_local_shelves(mood.as_deref());
-            let _ = tx.send(res);
+        state.tokio_handle.spawn(async move {
+            let res = tokio::task::spawn_blocking(move || compiler.get_local_shelves(mood.as_deref()))
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
+            ev_tx.send(crate::ui::events::UiEvent::HomeLocalLoaded(res));
         });
     }
 
     pub fn refresh_remote(&mut self, state: &AppState) {
+        let Some(ev_tx) = self.ui_events.clone() else {
+            return;
+        };
         self.is_loading_remote = true;
         let compiler_radios = state.recommendation_compiler.clone();
         let mood = if self.current_mood == "All" {
@@ -199,20 +175,24 @@ impl HomeViewState {
         };
 
         // 1. Radio mixes
-        let (radios_tx, radios_rx) = oneshot::channel();
-        self.pending_radios_rx = Some(radios_rx);
-        tokio::task::spawn_blocking(move || {
-            let res = compiler_radios.compile_algorithmic_radios(mood.as_deref());
-            let _ = radios_tx.send(res);
+        let ev_radios = ev_tx.clone();
+        state.tokio_handle.spawn(async move {
+            let res = tokio::task::spawn_blocking(move || {
+                compiler_radios.compile_algorithmic_radios(mood.as_deref())
+            })
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()));
+            ev_radios.send(crate::ui::events::UiEvent::HomeRadiosLoaded(res));
         });
 
         // 2. Adjacent horizons
         let compiler_horizons = state.recommendation_compiler.clone();
-        let (horizons_tx, horizons_rx) = oneshot::channel();
-        self.pending_horizons_rx = Some(horizons_rx);
-        tokio::task::spawn_blocking(move || {
-            let res = compiler_horizons.compute_adjacent_horizons();
-            let _ = horizons_tx.send(res);
+        let ev_horizons = ev_tx.clone();
+        state.tokio_handle.spawn(async move {
+            let res = tokio::task::spawn_blocking(move || compiler_horizons.compute_adjacent_horizons())
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
+            ev_horizons.send(crate::ui::events::UiEvent::HomeHorizonsLoaded(res));
         });
 
         // 3. Daily Discover
@@ -223,10 +203,7 @@ impl HomeViewState {
             Some(self.current_mood.clone())
         };
 
-        let (discover_tx, discover_rx) = oneshot::channel();
-        self.pending_discover_rx = Some(discover_rx);
-
-        tokio::spawn(async move {
+        state.tokio_handle.spawn(async move {
             let seeds = tokio::task::spawn_blocking({
                 let comp = compiler_discover.clone();
                 move || comp.get_daily_discover_seeds(mood_discover.as_deref()).unwrap_or_default()
@@ -238,8 +215,60 @@ impl HomeViewState {
             let res = compiler_discover
                 .get_federated_daily_discover(seeds, cancel)
                 .await;
-            let _ = discover_tx.send(res);
+            ev_tx.send(crate::ui::events::UiEvent::HomeDiscoverLoaded(res));
         });
+
+        // 4. Extension Home Sections (appended below Zone 3 / Cold Start; fails silently)
+        if let Some(ev_ext) = self.ui_events.clone() {
+            let sc = state.clone();
+            state.tokio_handle.spawn(async move {
+                let hidden_raw = lyria_core::get_setting(
+                    &sc,
+                    lyria_core::SETTING_HIDDEN_HOME_EXTENSIONS.to_string(),
+                )
+                .await
+                .ok()
+                .flatten();
+                let hidden = lyria_core::parse_hidden_home_extensions(hidden_raw.as_deref());
+                let modules = lyria_core::get_home_modules(&sc, &hidden).await;
+                let mut shelves = Vec::new();
+                for agg in modules {
+                    match lyria_core::fetch_home_module_data(
+                        &sc,
+                        agg.provider_id.clone(),
+                        agg.module.id.clone(),
+                        false,
+                    )
+                    .await
+                    {
+                        Ok(mut data) => {
+                            data.items
+                                .truncate(lyria_core::providers::MAX_HOME_ITEMS_PER_MODULE);
+                            if !data.items.is_empty() {
+                                shelves.push(HomeExtensionShelf {
+                                    provider_id: agg.provider_id,
+                                    provider_name: agg.provider_name,
+                                    module_id: agg.module.id,
+                                    title: agg.module.name,
+                                    subtitle: agg.module.subtitle,
+                                    layout: agg.module.layout,
+                                    items: data.items,
+                                });
+                            }
+                        }
+                        Err(e) => {
+                            tracing::warn!(
+                                "Failed to fetch home module '{}/{}': {}",
+                                agg.provider_id,
+                                agg.module.id,
+                                e
+                            );
+                        }
+                    }
+                }
+                ev_ext.send(crate::ui::events::UiEvent::HomeExtensionShelvesLoaded(shelves));
+            });
+        }
     }
 
     pub fn select_mood(&mut self, state: &AppState, mood: &str) {
@@ -355,10 +384,7 @@ impl HomeViewState {
             },
         };
 
-        if let Ok(mut q) = state.queue.lock() {
-            let _ = q.set_queue(vec![queue_track.clone()], 0);
-        }
-        lyria_core::playback::play_queue_track(state, &queue_track);
+        lyria_core::playback::play_single_track(state, queue_track);
     }
 
     pub fn play_incomplete_session(&self, state: &AppState, session: &IncompleteSessionItem) {
@@ -382,10 +408,7 @@ impl HomeViewState {
             source,
         };
 
-        if let Ok(mut q) = state.queue.lock() {
-            let _ = q.set_queue(vec![queue_track.clone()], 0);
-        }
-        lyria_core::playback::play_queue_track(state, &queue_track);
+        lyria_core::playback::play_now(state, queue_track);
     }
 
     pub fn play_radio_mix(&self, state: &AppState, card: &RadioMixCard) {
@@ -419,12 +442,7 @@ impl HomeViewState {
                         })
                         .collect();
 
-                    if let Some(first_track) = queue_tracks.first().cloned() {
-                        if let Ok(mut q) = app_state_clone.queue.lock() {
-                            let _ = q.set_queue(queue_tracks, 0);
-                        }
-                        lyria_core::playback::play_queue_track(&app_state_clone, &first_track);
-                    }
+                    lyria_core::playback::play_list(&app_state_clone, queue_tracks, 0);
                 }
             }
         });
@@ -490,16 +508,14 @@ mod tests {
             active_horizon_index: 0,
             daily_discover: Vec::new(),
             heavy_rotation_tab: HeavyRotationTab::Artists,
+            extension_shelves: Vec::new(),
             radio_scroll_offset: 0.0,
             discover_scroll_offset: 0.0,
             artists_scroll_offset: 0.0,
             albums_scroll_offset: 0.0,
             forgotten_scroll_offset: 0.0,
             jump_back_scroll_offset: 0.0,
-            pending_local_rx: None,
-            pending_radios_rx: None,
-            pending_horizons_rx: None,
-            pending_discover_rx: None,
+            ui_events: None,
         };
 
         assert_eq!(state.active_horizon_index, 0);

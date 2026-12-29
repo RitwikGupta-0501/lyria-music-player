@@ -4,7 +4,7 @@ use lyria_core::AppState;
 use lyria_core::queue::{QueueTrack, TrackSourceInfo};
 use super::image_cache::RemoteImageCache;
 use super::state::{ExploreIcons, ExploreState};
-use crate::ui::player_bar::{paint_icon, play_queue_track};
+use crate::ui::player_bar::paint_icon;
 
 
 pub fn render_spotlight_carousel(
@@ -211,10 +211,7 @@ pub fn render_spotlight_carousel(
             },
         };
 
-        if let Ok(mut q) = state.queue.lock() {
-            let _ = q.set_queue(vec![queue_track.clone()], 0);
-        }
-        play_queue_track(state, &queue_track);
+        lyria_core::playback::play_single_track(state, queue_track);
     }
 
     // Secondary Pill: "Explore Release"

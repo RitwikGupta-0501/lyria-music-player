@@ -1370,109 +1370,40 @@ fn render_search_playlists_section(
     ui.add_space(10.0);
 
     let gap = 14.0_f32;
-    let pad = 8.0_f32;
     let (num_cols, col_w) = responsive_card_grid(width, 184.0, gap);
-    let art_size = (col_w - pad * 2.0).max(80.0);
-    let card_h = pad + art_size + 48.0;
+    let card_h = crate::ui::PlaylistCard::card_height(col_w);
 
     egui::Grid::new("search_playlists_grid")
         .spacing(vec2(gap, gap))
         .show(ui, |ui| {
             for (idx, pl) in playlists.iter().take(max_items).enumerate() {
                 ui.allocate_ui(vec2(col_w, card_h), |ui| {
-                    let (card_rect, resp) = ui.allocate_exact_size(vec2(col_w, card_h), Sense::click());
-                    let is_hovered = resp.hovered();
-
-                    let bg = if is_hovered {
-                        p.surface_hover
-                    } else {
-                        p.surface_elevated
-                    };
-                    let stroke = if is_hovered {
-                        p.primary_tint(120)
-                    } else {
-                        p.border_subtle
-                    };
-                    ui.painter().rect_filled(card_rect, 10.0, bg);
-                    ui.painter().rect_stroke(
-                        card_rect,
-                        10.0,
-                        Stroke::new(1.0_f32, stroke),
-                        egui::StrokeKind::Inside,
-                    );
-
-                    let art_rect = Rect::from_min_size(
-                        pos2(card_rect.left() + pad, card_rect.top() + pad),
-                        vec2(art_size, art_size),
-                    );
-
-                    let mut painted = false;
-                    if let Some(url) = &pl.cover_art_url {
-                        if let Some(tex) = image_cache.get_or_request(ui.ctx(), url) {
-                            ui.painter().image(
-                                tex.id(),
-                                art_rect,
-                                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                                Color32::WHITE,
-                            );
-                            painted = true;
-                        }
-                    }
-
-                    if !painted {
-                        ui.painter().rect_filled(art_rect, 0.0, p.surface);
-                        paint_icon(
-                            ui.painter(),
-                            icons.disc,
-                            Rect::from_center_size(art_rect.center(), vec2(32.0, 32.0)),
-                            p.text_3,
-                        );
-                    }
-                    ui.painter().rect_stroke(
-                        art_rect,
-                        0.0,
-                        Stroke::new(1.0_f32, p.border_subtle),
-                        egui::StrokeKind::Inside,
-                    );
-
-                    let meta_y = art_rect.bottom() + 8.0;
-                    let meta_clip = Rect::from_min_max(
-                        pos2(card_rect.left() + pad, meta_y - 2.0),
-                        pos2(card_rect.right() - pad, card_rect.bottom() - 4.0),
-                    )
-                    .intersect(ui.clip_rect());
-                    let tp = ui.painter().with_clip_rect(meta_clip);
-
-                    let max_title = ((col_w - pad * 2.0) / 7.2).floor().max(8.0) as usize;
-                    let max_sub = ((col_w - pad * 2.0) / 6.4).floor().max(8.0) as usize;
-                    let title_galley = tp.layout_no_wrap(truncate_search_card_text(&pl.title, max_title), FontId::proportional(13.0), p.text_1);
-                    tp.galley(pos2(card_rect.left() + pad, meta_y), title_galley, p.text_1);
-
+                    let cover_tex = pl
+                        .cover_art_url
+                        .as_deref()
+                        .and_then(|url| image_cache.get_or_request(ui.ctx(), url));
                     let sub = pl
                         .author
                         .clone()
                         .or_else(|| pl.item_count.map(|c| format!("{} tracks", c)))
                         .unwrap_or_else(|| "Playlist".to_string());
-                    let sub_galley = tp.layout_no_wrap(truncate_search_card_text(&sub, max_sub), FontId::proportional(11.0), p.text_2);
-                    tp.galley(pos2(card_rect.left() + pad, meta_y + 17.0), sub_galley, p.text_2);
-
                     let is_saved = saved_playlist_ids.contains(&pl.id);
-                    let heart_clicked = crate::ui::home::shelves::render_hover_heart_badge_glyphs(
-                        ui,
-                        art_rect,
-                        ("search_playlist_save", &pl.id),
-                        is_saved,
-                        is_hovered,
-                        egui_phosphor::regular::HEART,
-                        egui_phosphor::fill::HEART,
-                        "Save playlist to library",
-                        "Remove playlist from library",
-                    );
-                    if heart_clicked {
+
+                    let resp = crate::ui::PlaylistCard::new(
+                        format!("search_pl_{}", pl.id),
+                        &pl.title,
+                        &sub,
+                    )
+                    .cover_texture(cover_tex)
+                    .show_heart(true)
+                    .saved(is_saved)
+                    .show(ui, col_w);
+
+                    if resp.heart_clicked {
                         *toggled_playlist = Some(pl.clone());
                     }
 
-                    if resp.clicked() && !heart_clicked {
+                    if resp.card_clicked || resp.play_clicked {
                         let p_id = "youtube-wasm".to_string();
                         let track = TrackResult {
                             id: pl.id.clone(),

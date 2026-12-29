@@ -273,7 +273,7 @@ impl SymphoniaSource {
                 match SincFixedIn::<f32>::new(f_ratio, 2.0, params, 1024, channels as usize) {
                     Ok(r) => Some(r),
                     Err(e) => {
-                        eprintln!("Failed to initialize resampler: {}", e);
+                        tracing::error!("Failed to initialize resampler: {}", e);
                         None
                     }
                 }

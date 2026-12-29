@@ -158,7 +158,6 @@ impl ArtworkCache {
 pub struct PlayerBarState {
     pub fullscreen_open: bool,
     pub liked_keys: HashSet<String>,
-    pub pending_likes_rx: Option<tokio::sync::oneshot::Receiver<Result<Vec<lyria_core::db::queries::CanonicalSong>, String>>>,
     pub volume_scrubbing: bool,
     pub last_play_click: Option<std::time::Instant>,
     pub cached_track_id: Option<String>,
@@ -167,41 +166,28 @@ pub struct PlayerBarState {
 }
 
 impl PlayerBarState {
-    pub fn new(state: &AppState) -> Self {
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        let _ = state.db_tx.send(DbRequest::GetCanonicalLikedSongs {
-            limit: 50_000,
-            resp: tx,
+    pub fn new(state: &AppState, ui_events: &crate::ui::events::UiEventSender) -> Self {
+        let state_clone = state.clone();
+        let ev_tx = ui_events.clone();
+        state.tokio_handle.spawn(async move {
+            let res = state_clone
+                .db_client
+                .read(
+                    |c| lyria_core::db::queries::get_canonical_liked_songs(c, 50_000).map_err(|e| e.to_string()),
+                    |resp| DbRequest::GetCanonicalLikedSongs { limit: 50_000, resp },
+                )
+                .await;
+            ev_tx.send(crate::ui::events::UiEvent::PlayerLikesLoaded(res));
         });
 
         Self {
             fullscreen_open: false,
             liked_keys: HashSet::new(),
-            pending_likes_rx: Some(rx),
             volume_scrubbing: false,
             last_play_click: None,
             cached_track_id: None,
             cached_canonical_key: None,
             cached_title_trunc: None,
-        }
-    }
-
-    pub fn poll_likes(&mut self) {
-        if let Some(mut rx) = self.pending_likes_rx.take() {
-            match rx.try_recv() {
-                Ok(Ok(songs)) => {
-                    for s in songs {
-                        self.liked_keys.insert(s.canonical_key);
-                    }
-                }
-                Ok(Err(e)) => {
-                    tracing::warn!("Failed to query liked songs: {e}");
-                }
-                Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {
-                    self.pending_likes_rx = Some(rx);
-                }
-                Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {}
-            }
         }
     }
 }
@@ -374,13 +360,14 @@ impl<'a> PlayerBar<'a> {
         let duration_secs = self.duration_secs;
         let icons = self.icons;
 
-        // Fluid Width Animation: 340px idle → 720px active (cubic easing)
-        let expand_anim = ctx.animate_bool_with_time_and_easing(
+        // Fluid Width Animation: 340px idle → 720px active (M3 Expressive Default Spatial Spring)
+        let expand_anim = crate::ui::motion::spring_bool(
+            ctx,
             Id::unique("player_pill_expand"),
             has_track,
-            0.45,
-            egui::emath::easing::cubic_out,
+            crate::ui::motion::DEFAULT_SPATIAL,
         );
+        let expand_alpha = expand_anim.clamp(0.0, 1.0);
 
         let screen_rect = ctx.viewport_rect();
         let available_w = (screen_rect.width() - self.sidebar_width - self.right_drawer_width).max(200.0);
@@ -423,12 +410,13 @@ impl<'a> PlayerBar<'a> {
 
                     let seek_resp = ui.interact(seek_hitbox, ui.scope_id().with("top_seek"), Sense::click_and_drag());
                     let is_seek_active = seek_resp.hovered() || seek_resp.dragged() || seekbar_state.is_scrubbing;
-                    let seek_hover_anim = ctx.animate_bool_with_time_and_easing(
+                    let seek_hover_anim = crate::ui::motion::spring_bool(
+                        ctx,
                         ui.scope_id().with("seek_anim"),
                         is_seek_active,
-                        0.2,
-                        egui::emath::easing::cubic_out,
+                        crate::ui::motion::FAST_SPATIAL,
                     );
+                    let seek_hover_alpha = seek_hover_anim.clamp(0.0, 1.0);
 
                     let current_display_secs = if seekbar_state.is_scrubbing {
                         seekbar_state.scrub_time_secs
@@ -464,7 +452,7 @@ impl<'a> PlayerBar<'a> {
                     }
 
                     // Paint Seek Rail
-                    let rail_h = lerp(2.0_f32..=4.0_f32, seek_hover_anim);
+                    let rail_h = lerp(2.0_f32..=4.0_f32, seek_hover_anim).max(1.5);
                     let rail_rect = Rect::from_center_size(
                         pos2(pill_rect.center().x, pill_rect.top() + 1.0),
                         vec2(seek_w, rail_h),
@@ -494,19 +482,19 @@ impl<'a> PlayerBar<'a> {
                     }
                     painter.rect_filled(fill_rect, rail_h / 2.0, seek_fill_color);
 
-                    // Paint Seek Thumb (Scales up on hover)
-                    let thumb_radius = lerp(0.0_f32..=5.0_f32, seek_hover_anim);
+                    // Paint Seek Thumb (Scales up with M3 spring bounce on hover)
+                    let thumb_radius = lerp(0.0_f32..=5.0_f32, seek_hover_anim).max(0.0);
                     if thumb_radius > 0.5 {
                         let thumb_center = pos2(rail_rect.left() + fill_w, rail_rect.center().y);
                         let halo_color = if is_playing {
-                            Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary_glow.r(), crate::ui::theme::palette().primary_glow.g(), crate::ui::theme::palette().primary_glow.b(), (seek_hover_anim * 110.0) as u8)
+                            Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary_glow.r(), crate::ui::theme::palette().primary_glow.g(), crate::ui::theme::palette().primary_glow.b(), (seek_hover_alpha * 110.0) as u8)
                         } else {
-                            Color32::from_rgba_unmultiplied(200, 150, 95, (seek_hover_anim * 80.0) as u8)
+                            Color32::from_rgba_unmultiplied(200, 150, 95, (seek_hover_alpha * 80.0) as u8)
                         };
                         let thumb_color = if is_playing {
-                            Color32::from_rgba_unmultiplied(255, 225, 175, (seek_hover_anim * 255.0) as u8)
+                            Color32::from_rgba_unmultiplied(255, 225, 175, (seek_hover_alpha * 255.0) as u8)
                         } else {
-                            Color32::from_rgba_unmultiplied(215, 175, 130, (seek_hover_anim * 255.0) as u8)
+                            Color32::from_rgba_unmultiplied(215, 175, 130, (seek_hover_alpha * 255.0) as u8)
                         };
                         // Ambient halo
                         painter.circle_filled(thumb_center, thumb_radius + 2.5, halo_color);
@@ -579,8 +567,8 @@ impl<'a> PlayerBar<'a> {
                 }
 
                 // 6. Left Flank: Album Artwork, Title, Like & Download, Timestamp
-                if expand_anim > 0.05 {
-                    let flank_alpha = (expand_anim * 255.0) as u8;
+                if expand_alpha > 0.05 {
+                    let flank_alpha = (expand_alpha * 255.0) as u8;
                     let flank_left = pill_rect.left() + 24.0;
                     let flank_right = pill_rect.center().x - 120.0;
 
@@ -817,7 +805,9 @@ impl<'a> PlayerBar<'a> {
                     let elapsed = click_time.elapsed().as_secs_f32();
                     let bounce_dur = 0.36_f32;
                     if elapsed < bounce_dur {
-                        ctx.request_repaint(); // Smooth 60/120Hz continuous bounce animation
+                        if ctx.input(|i| i.focused) {
+                            ctx.request_repaint(); // Smooth 60/120Hz continuous bounce animation while focused
+                        }
                         let t = elapsed / bounce_dur;
                         // Damped elastic spring bounce: starts compressed, snaps back, overshoots to ~1.11, settles at 1.0
                         let envelope = 1.0 - t;
@@ -913,8 +903,8 @@ impl<'a> PlayerBar<'a> {
                 }
 
                 // 8. Right Flank: Fullscreen, Lyrics, Queue, Volume Slider
-                if expand_anim > 0.05 {
-                    let flank_alpha = (expand_anim * 255.0) as u8;
+                if expand_alpha > 0.05 {
+                    let flank_alpha = (expand_alpha * 255.0) as u8;
                     let right_end = pill_rect.right() - 24.0;
                     let flank_start = pill_rect.center().x + 130.0;
 
@@ -965,15 +955,21 @@ impl<'a> PlayerBar<'a> {
                         };
                         painter.rect_filled(fill_rect, 1.0, vol_fill_color);
 
-                        // Slider thumb on hover
-                        let vol_thumb_anim = ctx.animate_bool_with_time_and_easing(ui.scope_id().with("vol_thumb_anim"), is_vol_hovered, 0.2, egui::emath::easing::cubic_out);
+                        // Slider thumb on hover (M3 Expressive Fast Spatial bounce)
+                        let vol_thumb_anim = crate::ui::motion::spring_bool(
+                            ctx,
+                            ui.scope_id().with("vol_thumb_anim"),
+                            is_vol_hovered,
+                            crate::ui::motion::FAST_SPATIAL,
+                        );
+                        let vol_thumb_alpha = vol_thumb_anim.clamp(0.0, 1.0);
                         if vol_thumb_anim > 0.05 {
                             let thumb_x = rail_rect.left() + vol_slider_w * cur_vol;
                             let thumb_center = pos2(thumb_x, center_y);
                             painter.circle_filled(
                                 thumb_center,
-                                4.0 * vol_thumb_anim,
-                                Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary_glow.r(), crate::ui::theme::palette().primary_glow.g(), crate::ui::theme::palette().primary_glow.b(), (vol_thumb_anim * 255.0) as u8),
+                                (4.0 * vol_thumb_anim).max(0.0),
+                                Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary_glow.r(), crate::ui::theme::palette().primary_glow.g(), crate::ui::theme::palette().primary_glow.b(), (vol_thumb_alpha * 255.0) as u8),
                             );
                         }
 
@@ -1246,7 +1242,7 @@ pub fn render_floating_player_bar(
     is_queue_active: bool,
     is_lyrics_active: bool,
 ) -> PlayerBarDrawerActions {
-    bar_state.poll_likes();
+    // Liked songs are delivered via UiEvent::PlayerLikesLoaded into bar_state.liked_keys.
 
     let is_playing = state.shared_audio.is_playing.load(std::sync::atomic::Ordering::Relaxed);
     let pos_ms = state.shared_audio.position_ms.load(std::sync::atomic::Ordering::Relaxed);
@@ -1305,12 +1301,10 @@ pub fn render_floating_player_bar(
             bar_state.fullscreen_open = false;
         }
         if fs_resp.play_pause_clicked {
-            if let Ok(tx) = state.audio_tx.lock() {
-                if is_playing {
-                    let _ = tx.send(AudioCommand::Pause);
-                } else {
-                    let _ = tx.send(AudioCommand::Play);
-                }
+            if is_playing {
+                let _ = state.audio_tx.send(AudioCommand::Pause);
+            } else {
+                let _ = state.audio_tx.send(AudioCommand::Play);
             }
         }
         if fs_resp.prev_clicked {
@@ -1341,19 +1335,15 @@ pub fn render_floating_player_bar(
         .show(ctx, bar_state, seekbar_state);
 
     if bar_resp.play_pause_clicked {
-        if let Ok(tx) = state.audio_tx.lock() {
-            if is_playing {
-                let _ = tx.send(AudioCommand::Pause);
-            } else {
-                let _ = tx.send(AudioCommand::Play);
-            }
+        if is_playing {
+            let _ = state.audio_tx.send(AudioCommand::Pause);
+        } else {
+            let _ = state.audio_tx.send(AudioCommand::Play);
         }
     }
 
     if let Some(target) = bar_resp.seek_to_sec {
-        if let Ok(tx) = state.audio_tx.lock() {
-            let _ = tx.send(AudioCommand::Seek(target));
-        }
+        let _ = state.audio_tx.send(AudioCommand::Seek(target));
     }
 
     if bar_resp.prev_clicked {
@@ -1365,19 +1355,11 @@ pub fn render_floating_player_bar(
     }
 
     if bar_resp.repeat_clicked {
-        if let Ok(mut q) = state.queue.lock() {
-            q.repeat_mode = match repeat_mode {
-                RepeatMode::Off => RepeatMode::All,
-                RepeatMode::All => RepeatMode::One,
-                RepeatMode::One => RepeatMode::Off,
-            };
-        }
+        lyria_core::playback::cycle_repeat_mode(state);
     }
 
     if bar_resp.shuffle_clicked {
-        if let Ok(mut q) = state.queue.lock() {
-            let _ = q.set_shuffle(!shuffle_enabled);
-        }
+        let _ = lyria_core::playback::set_shuffle(state, !shuffle_enabled);
     }
 
     if bar_resp.like_clicked {
@@ -1442,20 +1424,14 @@ pub fn render_floating_player_bar(
         *volume = new_vol;
         if *is_muted {
             *is_muted = false;
-            if let Ok(tx) = state.audio_tx.lock() {
-                let _ = tx.send(AudioCommand::SetMute(false));
-            }
+            let _ = state.audio_tx.send(AudioCommand::SetMute(false));
         }
-        if let Ok(tx) = state.audio_tx.lock() {
-            let _ = tx.send(AudioCommand::SetVolume(new_vol));
-        }
+        let _ = state.audio_tx.send(AudioCommand::SetVolume(new_vol));
     }
 
     if bar_resp.mute_toggled {
         *is_muted = !*is_muted;
-        if let Ok(tx) = state.audio_tx.lock() {
-            let _ = tx.send(AudioCommand::SetMute(*is_muted));
-        }
+        let _ = state.audio_tx.send(AudioCommand::SetMute(*is_muted));
     }
 
     if bar_resp.fullscreen_toggled {
@@ -1668,10 +1644,6 @@ fn truncate_text(text: &str, max_width: f32, font_size: f32) -> String {
 }
 
 // ── Queue & Navigation Callbacks ──
-
-pub fn play_queue_track(state: &AppState, track: &QueueTrack) {
-    lyria_core::playback::play_queue_track(state, track);
-}
 
 pub fn skip_next(state: &AppState) {
     lyria_core::playback::skip_next_in_queue(state);

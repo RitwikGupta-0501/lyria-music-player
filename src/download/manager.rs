@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use reqwest::StatusCode;
 use tokio::io::AsyncWriteExt;
-use tokio::sync::{Mutex, Semaphore, broadcast};
+use tokio::sync::{Mutex, Notify, Semaphore, broadcast};
 use tokio_util::sync::CancellationToken;
 
 use crate::db::queries::{DownloadItemRecord, DownloadRecord};
@@ -55,6 +55,8 @@ pub struct DownloadManager {
     resolver: Arc<DownloadResolver>,
     concurrency_semaphore: Arc<Semaphore>,
     cancellation_tokens: Arc<Mutex<HashMap<String, CancellationToken>>>,
+    active_item_ids: Arc<Mutex<HashSet<String>>>,
+    wake_notify: Arc<Notify>,
     is_worker_active: Arc<AtomicBool>,
 }
 
@@ -75,6 +77,8 @@ impl DownloadManager {
             resolver,
             concurrency_semaphore: Arc::new(Semaphore::new(max_concurrent_downloads)),
             cancellation_tokens: Arc::new(Mutex::new(HashMap::new())),
+            active_item_ids: Arc::new(Mutex::new(HashSet::new())),
+            wake_notify: Arc::new(Notify::new()),
             is_worker_active: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -256,8 +260,9 @@ impl DownloadManager {
 
     /// Triggers the background queue consumer if not already actively running
     pub fn trigger_processing_loop(&self, preferred_provider: Option<String>) {
+        self.wake_notify.notify_one();
         if self.is_worker_active.swap(true, Ordering::SeqCst) {
-            return; // Worker already in progress
+            return; // Worker already in progress; it has been notified to re-check queued items
         }
 
         let this = self.clone();
@@ -293,6 +298,17 @@ impl DownloadManager {
         });
     }
 
+    async fn claim_item_for_processing(&self, item_id: &str) -> bool {
+        let mut active = self.active_item_ids.lock().await;
+        active.insert(item_id.to_string())
+    }
+
+    async fn release_active_item(&self, item_id: &str) {
+        let mut active = self.active_item_ids.lock().await;
+        active.remove(item_id);
+        self.wake_notify.notify_one();
+    }
+
     async fn process_queued_items(&self, preferred_provider: Option<String>) {
         loop {
             // 1. Fetch active/queued items from DB
@@ -316,24 +332,64 @@ impl DownloadManager {
                 .collect();
 
             if queued.is_empty() {
-                break; // Nothing left to download
+                let has_active = !self.active_item_ids.lock().await.is_empty();
+                if !has_active {
+                    break; // Nothing queued and nothing actively downloading
+                }
             }
 
+            let mut spawned_any = false;
             for item in queued {
+                if !self.claim_item_for_processing(&item.id).await {
+                    continue; // Already claimed by an in-flight worker task
+                }
+                spawned_any = true;
                 let permit = match self.concurrency_semaphore.clone().acquire_owned().await {
                     Ok(p) => p,
-                    Err(_) => return,
+                    Err(_) => {
+                        self.release_active_item(&item.id).await;
+                        return;
+                    }
                 };
 
                 let this = self.clone();
                 let pref = preferred_provider.clone();
                 tokio::spawn(async move {
+                    struct ActiveItemGuard {
+                        manager: DownloadManager,
+                        item_id: String,
+                    }
+                    impl Drop for ActiveItemGuard {
+                        fn drop(&mut self) {
+                            if let Ok(mut active) = self.manager.active_item_ids.try_lock() {
+                                active.remove(&self.item_id);
+                                self.manager.wake_notify.notify_one();
+                            } else {
+                                let mgr = self.manager.clone();
+                                let id = self.item_id.clone();
+                                tokio::spawn(async move {
+                                    mgr.release_active_item(&id).await;
+                                });
+                            }
+                        }
+                    }
+                    let _guard = ActiveItemGuard {
+                        manager: this.clone(),
+                        item_id: item.id.clone(),
+                    };
                     this.execute_item_download(item, pref).await;
                     drop(permit);
                 });
             }
 
-            tokio::time::sleep(Duration::from_millis(500)).await;
+            if !spawned_any && self.active_item_ids.lock().await.is_empty() {
+                break;
+            }
+
+            tokio::select! {
+                _ = self.wake_notify.notified() => {}
+                _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+            }
         }
     }
 
@@ -482,6 +538,7 @@ impl DownloadManager {
             genre: None,
             track_number: item.track_number.map(|n| n as i64),
             file_path: dest_path.to_string_lossy().to_string(),
+            cover_art_path: None,
         };
 
         let (resp_tx, resp_rx) = tokio::sync::oneshot::channel();
@@ -803,5 +860,29 @@ impl DownloadManager {
     async fn cleanup_token(&self, item_id: &str) {
         let mut guard = self.cancellation_tokens.lock().await;
         guard.remove(item_id);
+    }
+}
+
+#[cfg(test)]
+mod stage1_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn test_claim_item_for_processing_prevents_double_spawn() {
+        let (db_tx, _db_rx) = std::sync::mpsc::channel();
+        let sandbox = crate::sandbox::SandboxClient::new();
+        let client = reqwest::Client::new();
+        let pm = Arc::new(ProviderManager::new(sandbox, client.clone(), db_tx.clone()));
+        let cb = Arc::new(crate::download::CircuitBreaker::default());
+        let resolver = Arc::new(DownloadResolver::new(cb));
+        let mgr = DownloadManager::new(None, client, db_tx, pm, resolver, 2);
+
+        assert!(mgr.claim_item_for_processing("item-1").await);
+        assert!(
+            !mgr.claim_item_for_processing("item-1").await,
+            "second claim for active item-1 must fail"
+        );
+        mgr.release_active_item("item-1").await;
+        assert!(mgr.claim_item_for_processing("item-1").await);
     }
 }

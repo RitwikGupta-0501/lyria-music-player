@@ -87,6 +87,9 @@ pub fn render_radio_dock(
                     for (idx, card) in radio_cards.iter().enumerate() {
                         let (rect, resp) =
                             ui.allocate_exact_size(vec2(card_w, card_h), Sense::click());
+                        if !ui.is_rect_visible(rect) {
+                            continue;
+                        }
                         let hovered = resp.hovered();
 
                         let start_c = parse_hex_color(&card.gradient_start);
@@ -95,15 +98,30 @@ pub fn render_radio_dock(
                         // Paint rounded gradient background
                         crate::ui::home::paint_rounded_gradient(ui.painter(), rect, start_c, end_c, 12.0);
 
-                        // Paint vinyl rings watermark
+                        // Paint vinyl rings watermark clipped strictly inside the rounded card (radius 12)
                         let center_ring = pos2(rect.right() - 25.0, rect.top() + 35.0);
-                        let ring_color = Color32::from_rgba_unmultiplied(255, 255, 255, 12);
-                        for r in [60.0, 45.0, 30.0, 15.0] {
-                            ui.painter().circle_stroke(
-                                center_ring,
-                                r,
-                                Stroke::new(1.0_f32, ring_color),
-                            );
+                        let ring_color = Color32::from_rgba_unmultiplied(255, 255, 255, 14);
+                        let ring_painter = ui.painter_at(rect.intersect(ui.clip_rect()));
+                        for r in [60.0_f32, 45.0, 30.0, 15.0] {
+                            let segs = 48usize;
+                            let mut run: Vec<egui::Pos2> = Vec::new();
+                            for i in 0..=segs {
+                                let angle = (i as f32 / segs as f32) * std::f32::consts::TAU;
+                                let pt = center_ring + vec2(angle.cos() * r, angle.sin() * r);
+                                if point_in_rounded_rect(pt, rect, 12.0) {
+                                    run.push(pt);
+                                } else if run.len() >= 2 {
+                                    ring_painter.line(
+                                        std::mem::take(&mut run),
+                                        Stroke::new(1.0_f32, ring_color),
+                                    );
+                                } else {
+                                    run.clear();
+                                }
+                            }
+                            if run.len() >= 2 {
+                                ring_painter.line(run, Stroke::new(1.0_f32, ring_color));
+                            }
                         }
 
                         // Border stroke
@@ -277,6 +295,17 @@ fn render_chevron_button(
     );
 
     resp
+}
+
+fn point_in_rounded_rect(pt: egui::Pos2, rect: Rect, radius: f32) -> bool {
+    if !rect.contains(pt) {
+        return false;
+    }
+    let r = radius.min(rect.width() * 0.5).min(rect.height() * 0.5).max(0.0);
+    let inner = rect.shrink(r);
+    let dx = (pt.x - pt.x.clamp(inner.left(), inner.right())).abs();
+    let dy = (pt.y - pt.y.clamp(inner.top(), inner.bottom())).abs();
+    dx * dx + dy * dy <= r * r
 }
 
 fn truncate(s: &str, max_chars: usize) -> String {

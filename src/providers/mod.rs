@@ -52,11 +52,27 @@ pub struct PlaybackTelemetryEventV1 {
 }
 
 // ── Public types ─────────────────────────────────────────────────────────────
+pub const MAX_HOME_MODULES_PER_PROVIDER: usize = 6;
+pub const MAX_HOME_ITEMS_PER_MODULE: usize = 20;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ModuleSurface {
+    #[default]
+    Explore,
+    Home,
+    Both,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ProviderModule {
     pub id: String,
     pub name: String,
     pub layout: ModuleLayout,
+    #[serde(default)]
+    pub surface: ModuleSurface,
+    #[serde(default)]
+    pub subtitle: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -279,7 +295,7 @@ pub struct ProviderManager {
     pub download_semaphore: Arc<Semaphore>,
     plugin_cache: Arc<std::sync::Mutex<std::collections::HashMap<String, Arc<std::sync::Mutex<Plugin>>>>>,
     search_epoch: Arc<AtomicU64>,
-    active_search_canceller: Arc<std::sync::Mutex<Option<extism::CancelHandle>>>,
+    active_search_canceller: Arc<std::sync::Mutex<Option<(u64, extism::CancelHandle)>>>,
 }
 
 impl ProviderManager {
@@ -316,23 +332,23 @@ impl ProviderManager {
                 priority: info.priority,
             });
         }
-        *self.providers.write().unwrap() = new_registry;
+        *self.providers.write().unwrap_or_else(|e| e.into_inner()) = new_registry;
         // Clear cache so updated plugins reload
-        self.plugin_cache.lock().unwrap().clear();
-        let count = self.providers.read().unwrap().len();
+        self.plugin_cache.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        let count = self.providers.read().unwrap_or_else(|e| e.into_inner()).len();
         tracing::info!("Provider registry synced with {} enabled providers", count);
     }
 
     async fn get_or_create_plugin(&self, provider_id: &str, timeout_secs: u64) -> Result<Arc<std::sync::Mutex<Plugin>>, SandboxError> {
         {
-            let cache = self.plugin_cache.lock().unwrap();
+            let cache = self.plugin_cache.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(plugin) = cache.get(provider_id) {
                 return Ok(plugin.clone());
             }
         }
 
         let provider = {
-            let providers_guard = self.providers.read().unwrap();
+            let providers_guard = self.providers.read().unwrap_or_else(|e| e.into_inner());
             providers_guard.get(provider_id).ok_or_else(|| SandboxError::ScriptError {
                 script: provider_id.to_string(),
                 message: "provider not found or disabled in registry".to_string(),
@@ -431,16 +447,16 @@ impl ProviderManager {
             })?;
             
         let plugin_arc = Arc::new(std::sync::Mutex::new(plugin));
-        self.plugin_cache.lock().unwrap().insert(provider_id.to_string(), plugin_arc.clone());
+        self.plugin_cache.lock().unwrap_or_else(|e| e.into_inner()).insert(provider_id.to_string(), plugin_arc.clone());
         Ok(plugin_arc)
     }
 
     pub async fn warmup_provider(&self, provider_id: &str) -> Result<(), SandboxError> {
         let plugin = self.get_or_create_plugin(provider_id, 30).await?;
-        let provider_name = self.providers.read().unwrap().get(provider_id).map(|p| p.name.clone()).unwrap_or_else(|| provider_id.to_string());
+        let provider_name = self.providers.read().unwrap_or_else(|e| e.into_inner()).get(provider_id).map(|p| p.name.clone()).unwrap_or_else(|| provider_id.to_string());
         
         spawn_blocking(move || {
-            let mut plugin_guard = plugin.lock().unwrap();
+            let mut plugin_guard = plugin.lock().unwrap_or_else(|e| e.into_inner());
             match plugin_guard.call::<&str, &str>("warmup", "{}") {
                 Ok(res) => {
                     tracing::info!("Provider {} warmed up successfully: {}", provider_name, res);
@@ -473,19 +489,19 @@ impl ProviderManager {
     }
 
     pub fn remove_provider(&self, provider_id: &str) {
-        self.providers.write().unwrap().remove(provider_id);
+        self.providers.write().unwrap_or_else(|e| e.into_inner()).remove(provider_id);
         self.invalidate_plugin_cache(provider_id);
     }
 
     pub fn invalidate_plugin_cache(&self, provider_id: &str) {
-        let mut cache = self.plugin_cache.lock().unwrap();
+        let mut cache = self.plugin_cache.lock().unwrap_or_else(|e| e.into_inner());
         if cache.remove(provider_id).is_some() {
             tracing::warn!("Evicted failed plugin instance from cache for provider: {}", provider_id);
         }
     }
 
     pub fn clear_all_plugin_cache(&self) {
-        let mut cache = self.plugin_cache.lock().unwrap();
+        let mut cache = self.plugin_cache.lock().unwrap_or_else(|e| e.into_inner());
         cache.clear();
         tracing::info!("Evicted all active plugin instances from cache");
     }
@@ -499,8 +515,8 @@ impl ProviderManager {
 
         // Cancel any currently in-flight WASM execution from an older search epoch
         {
-            let mut canceller = self.active_search_canceller.lock().unwrap();
-            if let Some(handle) = canceller.take() {
+            let mut canceller = self.active_search_canceller.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((_, handle)) = canceller.take() {
                 let _ = handle.cancel();
             }
         }
@@ -527,7 +543,7 @@ impl ProviderManager {
                 return Ok(Vec::new());
             }
 
-            let mut plugin = plugin_arc.lock().unwrap();
+            let mut plugin = plugin_arc.lock().unwrap_or_else(|e| e.into_inner());
 
             // 2. Post-lock epoch check (after waiting for prior queued searches)
             if search_epoch.load(Ordering::Relaxed) > my_epoch {
@@ -538,17 +554,19 @@ impl ProviderManager {
             // 3. Register cancel handle for the active execution
             {
                 let cancel_handle = plugin.cancel_handle();
-                let mut guard = active_canceller.lock().unwrap();
-                *guard = Some(cancel_handle);
+                let mut guard = active_canceller.lock().unwrap_or_else(|e| e.into_inner());
+                *guard = Some((my_epoch, cancel_handle));
             }
 
             let json_input = serde_json::to_vec(&input_clone).unwrap_or_default();
             let call_res = plugin.call::<&[u8], &[u8]>("search_categorized", &json_input).map(|res| res.to_vec());
 
-            // Clear cancel handle
+            // Clear cancel handle only if it still belongs to this epoch
             {
-                let mut guard = active_canceller.lock().unwrap();
-                *guard = None;
+                let mut guard = active_canceller.lock().unwrap_or_else(|e| e.into_inner());
+                if guard.as_ref().is_some_and(|(epoch, _)| *epoch == my_epoch) {
+                    *guard = None;
+                }
             }
 
             call_res
@@ -607,7 +625,7 @@ impl ProviderManager {
         
         let query_for_search = query.clone();
         let res_bytes = match spawn_blocking(move || {
-            let mut plugin = plugin_arc.lock().unwrap();
+            let mut plugin = plugin_arc.lock().unwrap_or_else(|e| e.into_inner());
             let json_input = serde_json::to_vec(&query_for_search).unwrap_or_default();
             plugin.call::<&[u8], &[u8]>("search", &json_input).map(|res| res.to_vec())
         }).await {
@@ -684,7 +702,7 @@ impl ProviderManager {
         let plugin_arc = self.get_or_create_plugin(&provider_id, SEARCH_TIMEOUT_SECS).await?;
         
         let res_bytes = match spawn_blocking(move || {
-            let mut plugin = plugin_arc.lock().unwrap();
+            let mut plugin = plugin_arc.lock().unwrap_or_else(|e| e.into_inner());
             let json_input = serde_json::to_vec(&track_id).unwrap_or_default();
             plugin.call::<&[u8], &[u8]>("resolve", &json_input).map(|res| res.to_vec())
         }).await {
@@ -735,7 +753,7 @@ impl ProviderManager {
         let plugin_arc = self.get_or_create_plugin(&provider_id, SEARCH_TIMEOUT_SECS).await?;
 
         let res_bytes = match spawn_blocking(move || {
-            let mut plugin = plugin_arc.lock().unwrap();
+            let mut plugin = plugin_arc.lock().unwrap_or_else(|e| e.into_inner());
             let json_input = serde_json::to_vec(&query_clone).unwrap_or_default();
             plugin.call::<&[u8], &[u8]>("get_lyrics", &json_input).map(|res| res.to_vec())
         }).await {
@@ -762,7 +780,7 @@ impl ProviderManager {
             return Ok(None);
         }
 
-        let provider_name = self.providers.read().unwrap()
+        let provider_name = self.providers.read().unwrap_or_else(|e| e.into_inner())
             .get(&provider_id)
             .map(|p| p.name.clone())
             .unwrap_or_else(|| provider_id.clone());
@@ -812,7 +830,7 @@ impl ProviderManager {
         let plugin_arc = self.get_or_create_plugin(&provider_id, SEARCH_TIMEOUT_SECS).await?;
 
         let res_bytes = match spawn_blocking(move || {
-            let mut plugin = plugin_arc.lock().unwrap();
+            let mut plugin = plugin_arc.lock().unwrap_or_else(|e| e.into_inner());
             // Send raw UTF-8 query string (not JSON-quoted) so lyrics plugins don't query literal quotes.
             plugin
                 .call::<&[u8], &[u8]>("search_lyrics", query_clone.as_bytes())
@@ -841,7 +859,7 @@ impl ProviderManager {
             return Ok(Vec::new());
         }
 
-        let provider_name = self.providers.read().unwrap()
+        let provider_name = self.providers.read().unwrap_or_else(|e| e.into_inner())
             .get(&provider_id)
             .map(|p| p.name.clone())
             .unwrap_or_else(|| provider_id.clone());
@@ -903,11 +921,13 @@ impl ProviderManager {
             match self.get_modules(&pid).await {
                 Ok(modules) => {
                     for m in modules {
-                        aggregated.push(AggregatedModule {
-                            provider_id: pid.clone(),
-                            provider_name: pname.clone(),
-                            module: m,
-                        });
+                        if matches!(m.surface, ModuleSurface::Explore | ModuleSurface::Both) {
+                            aggregated.push(AggregatedModule {
+                                provider_id: pid.clone(),
+                                provider_name: pname.clone(),
+                                module: m,
+                            });
+                        }
                     }
                 }
                 Err(e) => {
@@ -923,10 +943,54 @@ impl ProviderManager {
         Ok(aggregated)
     }
 
+    /// Collects modules tagged `surface: "home"` or `"both"` from providers declaring
+    /// `"home"` or `"explore"` capabilities. Never errors on partial/total provider failure.
+    pub async fn get_all_home_modules(
+        &self,
+        hidden_provider_ids: &std::collections::HashSet<String>,
+    ) -> Vec<AggregatedModule> {
+        let mut home_providers: Vec<(i32, String, String)> = self.providers
+            .read()
+            .unwrap()
+            .values()
+            .filter(|p| {
+                !hidden_provider_ids.contains(&p.id)
+                    && p.capabilities
+                        .iter()
+                        .any(|c| c.eq_ignore_ascii_case("home") || c.eq_ignore_ascii_case("explore"))
+            })
+            .map(|p| (p.priority, p.id.clone(), p.name.clone()))
+            .collect();
+        home_providers.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+
+        let mut aggregated = Vec::new();
+        for (_, pid, pname) in home_providers {
+            match self.get_modules(&pid).await {
+                Ok(modules) => {
+                    let home_mods = modules
+                        .into_iter()
+                        .filter(|m| matches!(m.surface, ModuleSurface::Home | ModuleSurface::Both))
+                        .take(MAX_HOME_MODULES_PER_PROVIDER);
+                    for m in home_mods {
+                        aggregated.push(AggregatedModule {
+                            provider_id: pid.clone(),
+                            provider_name: pname.clone(),
+                            module: m,
+                        });
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!("Failed to fetch home modules from provider '{}': {}", pid, e);
+                }
+            }
+        }
+        aggregated
+    }
+
     /// Returns `preferred` if it is registered with the `"explore"` capability,
     /// otherwise returns the highest-priority registered `"explore"` provider ID.
     pub fn resolve_explore_provider_id(&self, preferred: Option<&str>) -> Option<String> {
-        let providers = self.providers.read().unwrap();
+        let providers = self.providers.read().unwrap_or_else(|e| e.into_inner());
         if let Some(pref) = preferred {
             if let Some(p) = providers.get(pref) {
                 if p.capabilities.iter().any(|c| c.eq_ignore_ascii_case("explore")) {
@@ -952,7 +1016,7 @@ impl ProviderManager {
         let plugin_arc = self.get_or_create_plugin(&provider_id, MODULE_FETCH_TIMEOUT_SECS).await?;
         
         let res_bytes = spawn_blocking(move || {
-            let mut plugin = plugin_arc.lock().unwrap();
+            let mut plugin = plugin_arc.lock().unwrap_or_else(|e| e.into_inner());
             plugin.call::<&[u8], &[u8]>("get_modules", &[]).map(|res| res.to_vec())
         }).await.map_err(|e| SandboxError::ScriptError {
             script: provider_id.clone(),
@@ -982,7 +1046,7 @@ impl ProviderManager {
         let plugin_arc = self.get_or_create_plugin(&provider_id, MODULE_FETCH_TIMEOUT_SECS).await?;
         
         let res_bytes = match spawn_blocking(move || {
-            let mut plugin = plugin_arc.lock().unwrap();
+            let mut plugin = plugin_arc.lock().unwrap_or_else(|e| e.into_inner());
             let json_input = serde_json::to_vec(&module_id).unwrap_or_default();
             plugin.call::<&[u8], &[u8]>("fetch_module", &json_input).map(|res| res.to_vec())
         }).await {
@@ -1046,7 +1110,7 @@ impl ProviderManager {
         let plugin_arc = self.get_or_create_plugin(provider_id, 15).await?;
         let album_id_str = album_id.to_string();
         let res_bytes = spawn_blocking(move || {
-            let mut plugin = plugin_arc.lock().unwrap();
+            let mut plugin = plugin_arc.lock().unwrap_or_else(|e| e.into_inner());
             let json_input = serde_json::to_vec(&album_id_str).unwrap_or_default();
             plugin.call::<&[u8], &[u8]>("browse_album", &json_input).map(|res| res.to_vec())
         }).await.map_err(|e| SandboxError::ScriptError { script: provider_id.to_string(), message: e.to_string() })?
@@ -1063,7 +1127,7 @@ impl ProviderManager {
         let plugin_arc = self.get_or_create_plugin(provider_id, 15).await?;
         let artist_id_str = artist_id.to_string();
         let res_bytes = spawn_blocking(move || {
-            let mut plugin = plugin_arc.lock().unwrap();
+            let mut plugin = plugin_arc.lock().unwrap_or_else(|e| e.into_inner());
             let json_input = serde_json::to_vec(&artist_id_str).unwrap_or_default();
             plugin.call::<&[u8], &[u8]>("browse_artist", &json_input).map(|res| res.to_vec())
         }).await.map_err(|e| SandboxError::ScriptError { script: provider_id.to_string(), message: e.to_string() })?
@@ -1077,7 +1141,7 @@ impl ProviderManager {
     }
 
     pub async fn resolve_url(&self, url: &str) -> Result<Option<(String, String, TrackResult)>, SandboxError> {
-        let active_providers: Vec<(String, String)> = self.providers.read().unwrap().iter()
+        let active_providers: Vec<(String, String)> = self.providers.read().unwrap_or_else(|e| e.into_inner()).iter()
             .filter(|(_, p)| p.capabilities.iter().any(|c| c.eq_ignore_ascii_case("url_resolver") || c.eq_ignore_ascii_case("search")))
             .map(|(id, p)| (id.clone(), p.name.clone()))
             .collect();
@@ -1091,7 +1155,7 @@ impl ProviderManager {
             };
 
             let res_opt = spawn_blocking(move || {
-                let mut plugin = plugin_arc.lock().unwrap();
+                let mut plugin = plugin_arc.lock().unwrap_or_else(|e| e.into_inner());
                 let json_input = serde_json::to_vec(&url_str).unwrap_or_default();
                 plugin.call::<&[u8], &[u8]>("resolve_url", &json_input).map(|res| res.to_vec())
             }).await;
@@ -1108,13 +1172,13 @@ impl ProviderManager {
 
 
     pub fn has_capability(&self, provider_id: &str, cap: &str) -> bool {
-        self.providers.read().unwrap().get(provider_id).is_some_and(|p| {
+        self.providers.read().unwrap_or_else(|e| e.into_inner()).get(provider_id).is_some_and(|p| {
             p.capabilities.iter().any(|c| c.eq_ignore_ascii_case(cap))
         })
     }
 
     pub fn get_providers_with_capability(&self, cap: &str) -> Vec<(String, String)> {
-        self.providers.read().unwrap().iter()
+        self.providers.read().unwrap_or_else(|e| e.into_inner()).iter()
             .filter(|(_, p)| p.capabilities.iter().any(|c| c.eq_ignore_ascii_case(cap)))
             .map(|(id, p)| (id.clone(), p.name.clone()))
             .collect()
@@ -1132,7 +1196,7 @@ impl ProviderManager {
         let plugin_arc = self.get_or_create_plugin(&provider_id, 4).await?;
         
         let res_bytes = match spawn_blocking(move || {
-            let mut plugin = plugin_arc.lock().unwrap();
+            let mut plugin = plugin_arc.lock().unwrap_or_else(|e| e.into_inner());
             let json_input = serde_json::to_vec(&seed_clone).unwrap_or_default();
             plugin.call::<&[u8], &[u8]>("get_related", &json_input).map(|res| res.to_vec())
         }).await {
@@ -1176,7 +1240,7 @@ impl ProviderManager {
         let plugin_arc = self.get_or_create_plugin(&provider_id, 4).await?;
         
         let res_bytes = match spawn_blocking(move || {
-            let mut plugin = plugin_arc.lock().unwrap();
+            let mut plugin = plugin_arc.lock().unwrap_or_else(|e| e.into_inner());
             let json_input = serde_json::to_vec(&seed_clone).unwrap_or_default();
             plugin.call::<&[u8], &[u8]>("get_radio", &json_input).map(|res| res.to_vec())
         }).await {
@@ -1221,7 +1285,7 @@ impl ProviderManager {
         };
 
         let _ = spawn_blocking(move || {
-            let mut plugin = plugin_arc.lock().unwrap();
+            let mut plugin = plugin_arc.lock().unwrap_or_else(|e| e.into_inner());
             let json_input = serde_json::to_vec(&event_clone).unwrap_or_default();
             let _ = plugin.call::<&[u8], &[u8]>("on_playback_event", &json_input);
         }).await;
@@ -1230,7 +1294,7 @@ impl ProviderManager {
     }
 
     pub fn get_download_providers(&self) -> Vec<crate::download::ProviderCandidate> {
-        let guard = self.providers.read().unwrap();
+        let guard = self.providers.read().unwrap_or_else(|e| e.into_inner());
         guard
             .values()
             .filter(|p| p.capabilities.iter().any(|c| c.eq_ignore_ascii_case("download")))
@@ -1272,7 +1336,7 @@ impl ProviderManager {
             .await?;
 
         let res_bytes = match spawn_blocking(move || {
-            let mut plugin = plugin_arc.lock().unwrap();
+            let mut plugin = plugin_arc.lock().unwrap_or_else(|e| e.into_inner());
             let json_input = serde_json::to_vec(&input_clone).unwrap_or_default();
             plugin
                 .call::<&[u8], &[u8]>("resolve_download", &json_input)
@@ -1358,7 +1422,7 @@ impl ProviderManager {
             .await?;
 
         let res_bytes = match spawn_blocking(move || {
-            let mut plugin = plugin_arc.lock().unwrap();
+            let mut plugin = plugin_arc.lock().unwrap_or_else(|e| e.into_inner());
             let json_input = serde_json::to_vec(&query_str).unwrap_or_default();
             plugin
                 .call::<&[u8], &[u8]>("search_download_candidates", &json_input)
@@ -1596,5 +1660,28 @@ mod provider_unit_tests {
         assert!(err_res.is_err(), "expected Err when all explore providers fail");
         let err_msg = err_res.unwrap_err();
         assert!(err_msg.contains("Broken Explore"), "got error: {err_msg}");
+    }
+
+    #[test]
+    fn test_provider_module_surface_backwards_compat() {
+        let legacy: ProviderModule = serde_json::from_str(
+            r#"{"id":"charts","name":"Top Charts","layout":"list"}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.surface, ModuleSurface::Explore);
+        assert_eq!(legacy.subtitle, None);
+
+        let home_mod: ProviderModule = serde_json::from_str(
+            r#"{"id":"subs","name":"From Subscriptions","layout":"carousel","surface":"home","subtitle":"New uploads"}"#,
+        )
+        .unwrap();
+        assert_eq!(home_mod.surface, ModuleSurface::Home);
+        assert_eq!(home_mod.subtitle.as_deref(), Some("New uploads"));
+
+        let both_mod: ProviderModule = serde_json::from_str(
+            r#"{"id":"picks","name":"Editorial Picks","layout":"grid","surface":"both"}"#,
+        )
+        .unwrap();
+        assert_eq!(both_mod.surface, ModuleSurface::Both);
     }
 }

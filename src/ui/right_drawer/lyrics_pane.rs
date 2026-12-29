@@ -9,12 +9,9 @@ use lyria_core::lyrics::models::{
     LyricLine, LyricsFormat, LyricsProviderMeta, LyricsQuery, LyricsResult, LyricsSearchResultItem,
 };
 use lyria_core::AppState;
-use tokio::sync::oneshot;
 
 use crate::ui::components::render_spinner;
 use crate::ui::theme;
-
-type LyricsFetchReceiver = oneshot::Receiver<(String, Result<Option<LyricsResult>, String>)>;
 
 #[derive(Default)]
 pub struct LyricsDrawerState {
@@ -45,14 +42,17 @@ pub struct LyricsDrawerState {
     search_debounce_at: Option<Instant>,
     pending_search_query: Option<(String, Option<String>)>,
 
-    // Async channels
-    pending_lyrics_rx: Option<LyricsFetchReceiver>,
-    pending_providers_rx: Option<oneshot::Receiver<Result<Vec<LyricsProviderMeta>, String>>>,
-    pending_search_rx: Option<oneshot::Receiver<Result<Vec<LyricsSearchResultItem>, String>>>,
-    pending_apply_rx: Option<oneshot::Receiver<(String, Result<LyricsResult, String>)>>,
+    // Async state & event bus
+    providers_in_flight: bool,
+    apply_in_flight: bool,
+    ui_events: Option<crate::ui::events::UiEventSender>,
 }
 
 impl LyricsDrawerState {
+    pub fn set_ui_events(&mut self, ui_events: &crate::ui::events::UiEventSender) {
+        self.ui_events = Some(ui_events.clone());
+    }
+
     pub fn has_lyrics(&self) -> bool {
         self.current_lyrics.as_ref().is_some_and(|l| {
             !l.lines.is_empty() || l.raw_plain.as_deref().is_some_and(|p| !p.trim().is_empty())
@@ -72,10 +72,8 @@ impl LyricsDrawerState {
         };
         self.is_loading
             || self.is_searching
-            || self.pending_lyrics_rx.is_some()
-            || self.pending_providers_rx.is_some()
-            || self.pending_search_rx.is_some()
-            || self.pending_apply_rx.is_some()
+            || self.providers_in_flight
+            || self.apply_in_flight
             || self.search_debounce_at.is_some()
             || self.manual_scroll_pause_until.is_some()
             || self.pending_seek_pin.is_some()
@@ -83,7 +81,7 @@ impl LyricsDrawerState {
     }
 
     pub fn sync_current_track(&mut self, state: &AppState) {
-        if !self.providers_loaded && self.pending_providers_rx.is_none() {
+        if !self.providers_loaded && !self.providers_in_flight {
             self.fetch_providers(state);
         }
 
@@ -124,13 +122,14 @@ impl LyricsDrawerState {
     }
 
     pub fn fetch_providers(&mut self, state: &AppState) {
-        let (tx, rx) = oneshot::channel();
-        self.pending_providers_rx = Some(rx);
+        let Some(ev_tx) = self.ui_events.clone() else {
+            return;
+        };
+        self.providers_in_flight = true;
         let state_clone = state.clone();
         state.tokio_handle.spawn(async move {
             let res = lyria_core::get_lyrics_providers(&state_clone).await;
-            let _ = tx.send(res);
-            state_clone.wake_ui();
+            ev_tx.send(crate::ui::events::UiEvent::LyricsProvidersLoaded(res));
         });
     }
 
@@ -164,13 +163,13 @@ impl LyricsDrawerState {
             track_id: None,
         };
 
-        let (tx, rx) = oneshot::channel();
-        self.pending_lyrics_rx = Some(rx);
+        let Some(ev_tx) = self.ui_events.clone() else {
+            return;
+        };
         let state_clone = state.clone();
         state.tokio_handle.spawn(async move {
-            let res = lyria_core::get_lyrics(&state_clone, query, provider_override).await;
-            let _ = tx.send((key, res));
-            state_clone.wake_ui();
+            let result = lyria_core::get_lyrics(&state_clone, query, provider_override).await;
+            ev_tx.send(crate::ui::events::UiEvent::LyricsLoaded { key, result });
         });
     }
 
@@ -235,13 +234,13 @@ impl LyricsDrawerState {
         self.search_error = None;
         let provider_override = self.search_provider_override.clone();
 
-        let (tx, rx) = oneshot::channel();
-        self.pending_search_rx = Some(rx);
+        let Some(ev_tx) = self.ui_events.clone() else {
+            return;
+        };
         let state_clone = state.clone();
         state.tokio_handle.spawn(async move {
             let res = lyria_core::search_lyrics(&state_clone, trimmed, provider_override).await;
-            let _ = tx.send(res);
-            state_clone.wake_ui();
+            ev_tx.send(crate::ui::events::UiEvent::LyricsSearchLoaded(res));
         });
     }
 
@@ -253,15 +252,16 @@ impl LyricsDrawerState {
         self.is_loading = true;
         self.error = None;
 
+        let Some(ev_tx) = self.ui_events.clone() else {
+            return;
+        };
         let title = self.target_title.clone();
         let artist = self.target_artist.clone();
-        let (tx, rx) = oneshot::channel();
-        self.pending_apply_rx = Some(rx);
+        self.apply_in_flight = true;
         let state_clone = state.clone();
         state.tokio_handle.spawn(async move {
-            let res = lyria_core::apply_selected_lyrics(&state_clone, title, artist, candidate).await;
-            let _ = tx.send((key, res));
-            state_clone.wake_ui();
+            let result = lyria_core::apply_selected_lyrics(&state_clone, title, artist, candidate).await;
+            ev_tx.send(crate::ui::events::UiEvent::LyricsApplied { key, result });
         });
     }
 
@@ -280,8 +280,9 @@ impl LyricsDrawerState {
         self.error = None;
         self.close_search();
 
-        let (tx, rx) = oneshot::channel();
-        self.pending_lyrics_rx = Some(rx);
+        let Some(ev_tx) = self.ui_events.clone() else {
+            return;
+        };
         let state_clone = state.clone();
         state.tokio_handle.spawn(async move {
             let _ = lyria_core::clear_lyrics_cache(
@@ -299,121 +300,73 @@ impl LyricsDrawerState {
                 isrc: None,
                 track_id: None,
             };
-            let res = lyria_core::get_lyrics(&state_clone, query, None).await;
-            let _ = tx.send((key, res));
-            state_clone.wake_ui();
+            let result = lyria_core::get_lyrics(&state_clone, query, None).await;
+            ev_tx.send(crate::ui::events::UiEvent::LyricsLoaded { key, result });
         });
     }
 
-    pub fn poll(&mut self, ctx: &egui::Context) {
+    pub fn apply_providers_loaded(&mut self, res: Result<Vec<LyricsProviderMeta>, String>) {
+        self.providers_in_flight = false;
+        self.providers_loaded = true;
+        if let Ok(metas) = res {
+            self.providers = metas;
+        }
+    }
+
+    pub fn apply_lyrics_loaded(&mut self, key: String, res: Result<Option<LyricsResult>, String>) {
+        if self.active_track_key.as_deref() == Some(key.as_str()) {
+            self.is_loading = false;
+            match res {
+                Ok(lyrics) => {
+                    self.current_lyrics = lyrics;
+                    self.error = None;
+                }
+                Err(err) => {
+                    self.current_lyrics = None;
+                    self.error = Some(err);
+                }
+            }
+        }
+    }
+
+    pub fn apply_search_loaded(&mut self, res: Result<Vec<LyricsSearchResultItem>, String>) {
+        self.is_searching = false;
+        match res {
+            Ok(items) => {
+                self.search_results = items;
+                self.search_error = None;
+            }
+            Err(err) => {
+                self.search_results.clear();
+                self.search_error = Some(err);
+            }
+        }
+    }
+
+    pub fn apply_candidate_result(&mut self, key: String, res: Result<LyricsResult, String>) {
+        self.apply_in_flight = false;
+        if self.active_track_key.as_deref() == Some(key.as_str()) {
+            self.is_loading = false;
+            match res {
+                Ok(lyrics) => {
+                    self.current_lyrics = Some(lyrics);
+                    self.error = None;
+                    self.close_search();
+                }
+                Err(err) => {
+                    self.error = Some(err);
+                }
+            }
+        }
+    }
+
+    pub fn poll(&mut self, _ctx: &egui::Context) {
         if let Some(until) = self.manual_scroll_pause_until {
             if Instant::now() >= until {
                 self.manual_scroll_pause_until = None;
             }
         }
-
-        if let Some(mut rx) = self.pending_providers_rx.take() {
-            match rx.try_recv() {
-                Ok(Ok(metas)) => {
-                    self.providers = metas;
-                    self.providers_loaded = true;
-                    ctx.request_repaint();
-                }
-                Ok(Err(_)) => {
-                    self.providers_loaded = true;
-                    ctx.request_repaint();
-                }
-                Err(oneshot::error::TryRecvError::Empty) => {
-                    self.pending_providers_rx = Some(rx);
-                }
-                Err(oneshot::error::TryRecvError::Closed) => {
-                    self.providers_loaded = true;
-                }
-            }
-        }
-
-        if let Some(mut rx) = self.pending_lyrics_rx.take() {
-            match rx.try_recv() {
-                Ok((key, res)) => {
-                    if self.active_track_key.as_deref() == Some(key.as_str()) {
-                        self.is_loading = false;
-                        match res {
-                            Ok(lyrics) => {
-                                self.current_lyrics = lyrics;
-                                self.error = None;
-                            }
-                            Err(err) => {
-                                self.current_lyrics = None;
-                                self.error = Some(err);
-                            }
-                        }
-                        ctx.request_repaint();
-                    }
-                }
-                Err(oneshot::error::TryRecvError::Empty) => {
-                    self.pending_lyrics_rx = Some(rx);
-                }
-                Err(oneshot::error::TryRecvError::Closed) => {
-                    self.is_loading = false;
-                    self.error = Some("Lyrics task terminated unexpectedly.".to_string());
-                    ctx.request_repaint();
-                }
-            }
-        }
-
-        if let Some(mut rx) = self.pending_search_rx.take() {
-            match rx.try_recv() {
-                Ok(res) => {
-                    self.is_searching = false;
-                    match res {
-                        Ok(items) => {
-                            self.search_results = items;
-                            self.search_error = None;
-                        }
-                        Err(err) => {
-                            self.search_results.clear();
-                            self.search_error = Some(err);
-                        }
-                    }
-                    ctx.request_repaint();
-                }
-                Err(oneshot::error::TryRecvError::Empty) => {
-                    self.pending_search_rx = Some(rx);
-                }
-                Err(oneshot::error::TryRecvError::Closed) => {
-                    self.is_searching = false;
-                    self.search_error = Some("Lyrics search terminated unexpectedly.".to_string());
-                    ctx.request_repaint();
-                }
-            }
-        }
-
-        if let Some(mut rx) = self.pending_apply_rx.take() {
-            match rx.try_recv() {
-                Ok((key, res)) => {
-                    if self.active_track_key.as_deref() == Some(key.as_str()) {
-                        self.is_loading = false;
-                        match res {
-                            Ok(lyrics) => {
-                                self.current_lyrics = Some(lyrics);
-                                self.error = None;
-                                self.close_search();
-                            }
-                            Err(err) => {
-                                self.error = Some(err);
-                            }
-                        }
-                        ctx.request_repaint();
-                    }
-                }
-                Err(oneshot::error::TryRecvError::Empty) => {
-                    self.pending_apply_rx = Some(rx);
-                }
-                Err(oneshot::error::TryRecvError::Closed) => {
-                    self.is_loading = false;
-                }
-            }
-        }
+        // Lyrics async results arrive via UiEvent.
     }
 }
 
@@ -756,13 +709,14 @@ fn render_synced_lyrics(
                         line.text.as_str()
                     };
 
-                    // Smooth per-line focus animation (0.0 -> 1.0 over 220ms)
-                    let focus_t = ui.ctx().animate_value_with_time(
+                    // Smooth per-line focus spring (M3 Expressive Default Spatial + clamped color)
+                    let focus_t = crate::ui::motion::spring_bool(
+                        ui.ctx(),
                         ui.scope_id().with(("lyric_focus", idx)),
-                        if is_active { 1.0 } else { 0.0 },
-                        0.22,
+                        is_active,
+                        crate::ui::motion::DEFAULT_SPATIAL,
                     );
-                    let font_size = 18.0_f32 + 3.0_f32 * focus_t;
+                    let font_size = (18.0_f32 + 3.0_f32 * focus_t).max(16.0);
 
                     let avail_w = ui.available_width().max(40.0);
                     let pad_x = 8.0_f32;
@@ -770,7 +724,7 @@ fn render_synced_lyrics(
                     let job = build_lyric_layout_job(
                         text,
                         font_size,
-                        focus_t,
+                        focus_t.clamp(0.0, 1.0),
                         is_past,
                         *palette,
                         (avail_w - pad_x * 2.0).max(40.0),
@@ -887,9 +841,7 @@ fn render_synced_lyrics(
     }
 
     if let Some((_idx, target_ms)) = seek_target {
-        if let Ok(tx) = state.audio_tx.lock() {
-            let _ = tx.send(AudioCommand::Seek(target_ms as f64 / 1000.0));
-        }
+        let _ = state.audio_tx.send(AudioCommand::Seek(target_ms as f64 / 1000.0));
         lyrics_state.last_scrolled_line = None;
     }
 
@@ -1394,6 +1346,9 @@ fn render_instrumental_break(ui: &mut Ui, active: bool, time_secs: f64) -> bool 
     for i in 0..3 {
         let dot_x = rect.left() + 14.0 + i as f32 * 12.0;
         let (r, color) = if active {
+            if ui.ctx().input(|i| i.focused) {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+            }
             let phase = ((time_secs - i as f64 * 0.2) / 1.4) * std::f64::consts::TAU;
             let pulse = (0.5 - 0.5 * phase.cos()) as f32;
             let alpha = (130.0 + pulse * 125.0) as u8;

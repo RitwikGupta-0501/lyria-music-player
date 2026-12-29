@@ -186,7 +186,9 @@ pub fn render_sandbox_tab(
                                 // Render Play Button
                                 if is_loading_track {
                                     let time = ui.input(|i| i.time);
-                                    ui.ctx().request_repaint();
+                                    if ui.ctx().input(|i| i.focused) {
+                                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+                                    }
                                     paint_spinner(painter, play_rect.center(), 20.0, crate::ui::theme::palette().primary, time);
                                 } else {
                                     let play_color = if play_resp.hovered() {
@@ -220,10 +222,7 @@ pub fn render_sandbox_tab(
                                         },
                                     };
 
-                                    if let Ok(mut q) = state.queue.lock() {
-                                        let _ = q.add_track(queue_track.clone());
-                                    }
-
+                                    // One-time sandbox test play: independent of the active queue.
                                     lyria_core::playback::play_queue_track(state, &queue_track);
                                 }
                             }

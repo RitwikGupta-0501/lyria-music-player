@@ -413,6 +413,7 @@ fn test_download_db_enqueue_and_progress_lifecycle() {
         genre: None,
         track_number: Some(1),
         file_path: "/music/Daft Punk/Random Access Memories/01 - Give Life Back to Music.flac".to_string(),
+        cover_art_path: None,
     };
 
     let track_id1 = crate::db::queries::complete_download_item(
@@ -442,6 +443,7 @@ fn test_download_db_enqueue_and_progress_lifecycle() {
         genre: None,
         track_number: Some(2),
         file_path: "/music/Daft Punk/Random Access Memories/02 - Get Lucky.flac".to_string(),
+        cover_art_path: None,
     };
 
     let track_id2 = crate::db::queries::complete_download_item(
@@ -858,6 +860,7 @@ fn test_dismiss_download_item_lifecycle() {
         genre: None,
         track_number: Some(1),
         file_path: "/music/Shine.flac".to_string(),
+        cover_art_path: None,
     };
     crate::db::queries::complete_download_item(&mut conn, "wywh-1", "/music/Shine.flac", &track_data).expect("complete item 1");
 

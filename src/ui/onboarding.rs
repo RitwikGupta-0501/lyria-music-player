@@ -7,7 +7,6 @@ use egui::{
     TextureHandle, Ui,
 };
 use lyria_core::AppState;
-use tokio::sync::oneshot;
 
 use crate::ui::launch_animation::{paint_mini_preview, LaunchAnimationPreset};
 use crate::ui::sidebar::ActiveTab;
@@ -85,7 +84,6 @@ pub struct OnboardingCompletion {
     pub is_rerun: bool,
 }
 
-type FolderPickResult = (FolderTarget, Option<Result<PathBuf, String>>);
 
 pub struct OnboardingState {
     pub step: OnboardingStep,
@@ -98,7 +96,8 @@ pub struct OnboardingState {
     pub cache_dir: Option<String>,
     pub validated_cache_dir: Option<String>,
     pub cache_dir_error: Option<String>,
-    pending_folder_rx: Option<oneshot::Receiver<FolderPickResult>>,
+    folder_pick_in_flight: bool,
+    ui_events: Option<crate::ui::events::UiEventSender>,
 
     // Step 2-3: Appearance
     pub selected_theme: ThemeId,
@@ -151,9 +150,34 @@ impl OnboardingState {
             validated_cache_dir: cache_dir.clone(),
             cache_dir,
             cache_dir_error: None,
-            pending_folder_rx: None,
+            folder_pick_in_flight: false,
+            ui_events: None,
             selected_theme,
             selected_animation,
+        }
+    }
+
+    pub fn with_ui_events(mut self, ui_events: &crate::ui::events::UiEventSender) -> Self {
+        self.ui_events = Some(ui_events.clone());
+        self
+    }
+
+    pub fn apply_folder_pick(&mut self, is_cache: bool, result: Option<Result<PathBuf, String>>) {
+        self.folder_pick_in_flight = false;
+        match (is_cache, result) {
+            (false, Some(Ok(path))) => {
+                self.music_folder = Some(path.to_string_lossy().to_string());
+            }
+            (true, Some(Ok(path))) => {
+                let path_str = path.to_string_lossy().to_string();
+                self.cache_dir = Some(path_str.clone());
+                self.validated_cache_dir = Some(path_str);
+                self.cache_dir_error = None;
+            }
+            (true, Some(Err(e))) => {
+                self.cache_dir_error = Some(e);
+            }
+            _ => {}
         }
     }
 
@@ -255,46 +279,23 @@ impl OnboardingState {
         }
     }
 
-    pub fn poll(&mut self, ctx: &Context) {
-        if let Some(mut rx) = self.pending_folder_rx.take() {
-            match rx.try_recv() {
-                Ok((target, Some(Ok(path)))) => {
-                    let path_str = path.to_string_lossy().to_string();
-                    match target {
-                        FolderTarget::Music => {
-                            self.music_folder = Some(path_str);
-                        }
-                        FolderTarget::Cache => {
-                            self.cache_dir = Some(path_str.clone());
-                            self.validated_cache_dir = Some(path_str);
-                            self.cache_dir_error = None;
-                        }
-                    }
-                    ctx.request_repaint();
-                }
-                Ok((FolderTarget::Cache, Some(Err(e)))) => {
-                    self.cache_dir_error = Some(e);
-                    ctx.request_repaint();
-                }
-                Ok((_, Some(Err(_)))) | Ok((_, None)) => {}
-                Err(oneshot::error::TryRecvError::Empty) => {
-                    self.pending_folder_rx = Some(rx);
-                }
-                Err(oneshot::error::TryRecvError::Closed) => {}
-            }
-        }
+    pub fn poll(&mut self, _ctx: &Context) {
+        // Folder pick results arrive via UiEvent::OnboardingFolderPicked.
     }
 
     fn pick_folder(&mut self, state: &AppState, target: FolderTarget, title: &'static str) {
-        if self.pending_folder_rx.is_some() {
+        if self.folder_pick_in_flight {
             return;
         }
-        let (tx, rx) = oneshot::channel();
-        self.pending_folder_rx = Some(rx);
+        let Some(ev_tx) = self.ui_events.clone() else {
+            return;
+        };
+        self.folder_pick_in_flight = true;
+        let is_cache = target == FolderTarget::Cache;
         state.tokio_handle.spawn(async move {
             let result = tokio::task::spawn_blocking(move || {
                 let picked = rfd::FileDialog::new().set_title(title).pick_folder()?;
-                if target == FolderTarget::Cache {
+                if is_cache {
                     if let Err(err) = lyria_core::validate_writable_dir(&picked) {
                         return Some(Err(err));
                     }
@@ -304,7 +305,7 @@ impl OnboardingState {
             .await
             .ok()
             .flatten();
-            let _ = tx.send((target, result));
+            ev_tx.send(crate::ui::events::UiEvent::OnboardingFolderPicked { is_cache, result });
         });
     }
 
@@ -530,7 +531,7 @@ impl OnboardingState {
 
     fn render_step_folders(&mut self, ui: &mut Ui, state: &AppState) {
         let p = theme::palette();
-        let browse_enabled = self.pending_folder_rx.is_none();
+        let browse_enabled = !self.folder_pick_in_flight;
 
         ui.label(
             RichText::new("Choose Your Folders")
@@ -818,7 +819,8 @@ mod tests {
             cache_dir: None,
             validated_cache_dir: None,
             cache_dir_error: None,
-            pending_folder_rx: None,
+            folder_pick_in_flight: false,
+            ui_events: None,
             selected_theme: ThemeId::MidnightSlate,
             selected_animation: LaunchAnimationPreset::Waveform,
         }
@@ -865,8 +867,7 @@ mod tests {
     #[test]
     fn test_pending_folder_rx_blocks_duplicate_dialog_state() {
         let mut s = test_state();
-        let (_tx, rx) = oneshot::channel();
-        s.pending_folder_rx = Some(rx);
-        assert!(s.pending_folder_rx.is_some());
+        s.folder_pick_in_flight = true;
+        assert!(s.folder_pick_in_flight);
     }
 }

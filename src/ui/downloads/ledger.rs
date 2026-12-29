@@ -107,13 +107,9 @@ pub fn render_completed_section(
 
         // Handle Audio Playback
         if toggle_pause {
-            if let Ok(tx) = state.audio_tx.lock() {
-                let _ = tx.send(AudioCommand::Pause);
-            }
+            let _ = state.audio_tx.send(AudioCommand::Pause);
         } else if toggle_resume {
-            if let Ok(tx) = state.audio_tx.lock() {
-                let _ = tx.send(AudioCommand::Play);
-            }
+            let _ = state.audio_tx.send(AudioCommand::Play);
         } else if let Some(item) = item_to_play {
             if let Some(dest_path) = item.dest_file_path {
                 let queue_track = QueueTrack {

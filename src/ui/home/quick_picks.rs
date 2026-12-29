@@ -60,7 +60,7 @@ pub fn render_quick_picks(
             );
         });
 
-        // 3x3 Grid of channel pills
+        // 2-column / 3-column grid of 8 quick pick pills
         let avail_width = ui.available_width();
         let cols = if avail_width < 600.0 {
             1
@@ -74,7 +74,7 @@ pub fn render_quick_picks(
         let col_w = ((avail_width - spacing * (cols as f32 - 1.0)) / cols as f32).max(180.0);
         let pill_h = 58.0_f32;
 
-        let display_tracks: Vec<FederatedTrack> = quick_picks.into_iter().take(9).collect();
+        let display_tracks: Vec<FederatedTrack> = quick_picks.into_iter().take(8).collect();
         let ctx = ui.ctx().clone();
 
         let mut clicked_track: Option<FederatedTrack> = None;

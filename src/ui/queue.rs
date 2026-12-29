@@ -1,6 +1,7 @@
-use egui::{pos2, vec2, Align2, Color32, DragAndDrop, Id, Layout, RichText, ScrollArea, Sense, Ui};
+use egui::{pos2, vec2, Align2, Color32, DragAndDrop, Id, RichText, ScrollArea, Sense, Ui};
 use lyria_core::AppState;
 use lyria_core::queue::QueueTrack;
+use crate::ui::components::{ghost_button, PageHeader};
 
 
 pub fn render_queue_view(ui: &mut Ui, state: &AppState) {
@@ -14,38 +15,29 @@ pub fn render_queue_view(ui: &mut Ui, state: &AppState) {
         }
     };
 
+    let subtitle = format!(
+        "{} {} upcoming",
+        tracks.len(),
+        if tracks.len() == 1 { "track" } else { "tracks" }
+    );
+
     ui.vertical(|ui| {
-        // Queue Header Bar
-        ui.horizontal(|ui| {
-            ui.add_space(8.0);
-            ui.label(
-                RichText::new(format!("Play Queue ({} tracks)", tracks.len()))
-                    .size(14.0)
-                    .strong()
-                    .color(crate::ui::theme::palette().text_1),
-            );
+        ui.spacing_mut().item_spacing.y = 0.0;
 
-            ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(8.0);
-
-                // Clear Queue Button
-                if ui.button(RichText::new("Clear Queue").size(11.0).color(crate::ui::theme::palette().text_2)).clicked() {
-                    if let Ok(mut q) = state.queue.lock() {
-                        let _ = q.clear();
-                    }
+        // Shared PageHeader Bar
+        PageHeader::new("Play Queue")
+            .subtitle(&subtitle)
+            .show(ui, |ui| {
+                if ghost_button(ui, Some(egui_phosphor::regular::TRASH), "Clear Queue", false, tracks.is_empty()).clicked() {
+                    lyria_core::playback::clear_queue(state);
                 }
 
-                // Reshuffle Button
-                if ui.button(RichText::new("Reshuffle").size(11.0).color(crate::ui::theme::palette().text_2)).clicked() {
-                    if let Ok(mut q) = state.queue.lock() {
-                        let _ = q.regenerate_shuffle_order();
-                    }
+                if ghost_button(ui, Some(egui_phosphor::regular::SHUFFLE), "Reshuffle", false, tracks.is_empty()).clicked() {
+                    let _ = lyria_core::playback::reshuffle_queue(state);
                 }
             });
-        });
 
-        ui.add_space(6.0);
-        ui.separator();
+        ui.add_space(12.0);
 
         if tracks.is_empty() {
             ui.add_space(40.0);
@@ -65,8 +57,9 @@ pub fn render_queue_view(ui: &mut Ui, state: &AppState) {
 
         ScrollArea::vertical()
             .auto_shrink([false, false])
-            .show(ui, |ui| {
-                for (row_idx, track) in tracks.iter().enumerate() {
+            .show_rows(ui, row_height, tracks.len(), |ui, row_range| {
+                for row_idx in row_range {
+                    let track = &tracks[row_idx];
                     let is_current = current_instance_id.as_deref() == Some(&track.instance_id);
                     let _row_id = Id::unique("queue_row").with(row_idx);
 
@@ -213,22 +206,15 @@ pub fn render_queue_view(ui: &mut Ui, state: &AppState) {
 
         // Apply mutations outside the loop
         if let Some((from, to)) = reorder_action {
-            if let Ok(mut q) = state.queue.lock() {
-                let _ = q.reorder(from, to);
-            }
+            let _ = lyria_core::playback::reorder_queue(state, from, to);
         }
 
         if let Some(instance_id) = track_to_remove {
-            if let Ok(mut q) = state.queue.lock() {
-                let _ = q.remove_track(&instance_id);
-            }
+            let _ = lyria_core::playback::remove_from_queue(state, &instance_id);
         }
 
         if let Some(track) = track_to_play {
-            if let Ok(mut q) = state.queue.lock() {
-                let _ = q.jump_to_instance_id(track.instance_id.clone());
-            }
-            lyria_core::playback::play_queue_track(state, &track);
+            lyria_core::playback::play_at_instance_id(state, &track.instance_id);
         }
     });
 }

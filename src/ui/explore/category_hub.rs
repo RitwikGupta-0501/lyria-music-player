@@ -263,6 +263,9 @@ fn render_playlist_card(
     height: f32,
 ) {
     let (card_rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    if !ui.is_rect_visible(card_rect) {
+        return;
+    }
     let is_hovered = resp.hovered();
 
     let bg_color = if is_hovered {
@@ -571,6 +574,9 @@ fn render_category_album_card(
     height: f32,
 ) {
     let (card_rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    if !ui.is_rect_visible(card_rect) {
+        return;
+    }
     let is_hovered = resp.hovered();
 
     let bg_color = if is_hovered {
