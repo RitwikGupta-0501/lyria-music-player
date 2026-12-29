@@ -8,7 +8,6 @@ use lyria_core::providers::{
 use lyria_core::queue::{QueueTrack, TrackSourceInfo};
 use lyria_core::AppState;
 use lyria_core::LocalTrack;
-use tokio::sync::oneshot;
 
 // ── Explore Vector Icons ──
 
@@ -179,16 +178,6 @@ pub struct CategoryHubPayload {
     pub albums: Vec<AlbumItem>,
 }
 
-type SearchFetchReceiver = oneshot::Receiver<(u64, Result<SearchResultsFeedData, String>)>;
-type SearchCategoryFetchReceiver = oneshot::Receiver<(
-    u64,
-    SearchFilter,
-    Result<(SearchResultsFeedData, Option<String>), String>,
-)>;
-type ChartFetchReceiver = oneshot::Receiver<(ChartTab, u64, Result<Vec<TrackResult>, String>)>;
-type CategoryFetchReceiver = oneshot::Receiver<(u64, Result<CategoryHubPayload, String>)>;
-type FeedFetchReceiver = oneshot::Receiver<(u64, Result<ExploreFeedPayload, String>)>;
-
 // ── Playback Dispatch Helpers ──
 
 pub fn play_track_result_helper(state: &AppState, track: &TrackResult, default_provider: &str) {
@@ -211,10 +200,7 @@ pub fn play_track_result_helper(state: &AppState, track: &TrackResult, default_p
             duration_ms: track.duration_ms,
         },
     };
-    if let Ok(mut q) = state.queue.lock() {
-        let _ = q.set_queue(vec![queue_track.clone()], 0);
-    }
-    crate::ui::player_bar::play_queue_track(state, &queue_track);
+    lyria_core::playback::play_single_track(state, queue_track);
 }
 
 pub fn play_album_item_helper(state: &AppState, album: &AlbumItem, default_provider: &str) {
@@ -237,10 +223,7 @@ pub fn play_album_item_helper(state: &AppState, album: &AlbumItem, default_provi
             duration_ms: Some(210_000),
         },
     };
-    if let Ok(mut q) = state.queue.lock() {
-        let _ = q.set_queue(vec![queue_track.clone()], 0);
-    }
-    crate::ui::player_bar::play_queue_track(state, &queue_track);
+    lyria_core::playback::play_now(state, queue_track);
 }
 
 pub fn play_local_track_helper(state: &AppState, track: &LocalTrack) {
@@ -255,10 +238,7 @@ pub fn play_local_track_helper(state: &AppState, track: &LocalTrack) {
             album_id: track.album_id,
         },
     };
-    if let Ok(mut q) = state.queue.lock() {
-        let _ = q.set_queue(vec![queue_track.clone()], 0);
-    }
-    crate::ui::player_bar::play_queue_track(state, &queue_track);
+    lyria_core::playback::play_single_track(state, queue_track);
 }
 
 // ── Main Explore Tab State ──
@@ -274,8 +254,6 @@ pub struct ExploreState {
     pub is_source_menu_open: bool,
     pub search_results: Option<SearchResultsFeedData>,
     pub search_error: Option<String>,
-    pub pending_search_rx: Option<SearchFetchReceiver>,
-    pub pending_search_category_rx: Option<SearchCategoryFetchReceiver>,
     pub loaded_search_categories: HashSet<SearchFilter>,
     pub loading_search_category: Option<SearchFilter>,
     pub category_continuation_tokens: HashMap<SearchFilter, String>,
@@ -296,7 +274,6 @@ pub struct ExploreState {
     pub regional_charts: Vec<TrackResult>,
     pub is_chart_loading: bool,
     pub chart_error: Option<String>,
-    pending_chart_rx: Option<ChartFetchReceiver>,
     chart_generation: u64,
 
     // New Releases
@@ -318,7 +295,6 @@ pub struct ExploreState {
     pub category_albums: Vec<AlbumItem>,
     pub is_category_loading: bool,
     pub category_error: Option<String>,
-    pending_category_rx: Option<CategoryFetchReceiver>,
     category_generation: u64,
 
     // Feed Loading & Errors
@@ -326,14 +302,14 @@ pub struct ExploreState {
     pub is_loading: bool,
     pub is_initialized: bool,
     pub feed_error: Option<String>,
-    pending_feed_rx: Option<FeedFetchReceiver>,
     feed_generation: u64,
 
     // Saved Library State (for Album/Playlist heart badges)
     pub saved_album_ids: HashSet<String>,
     pub saved_playlist_ids: HashSet<String>,
     saved_state_loaded: bool,
-    pending_saved_rx: Option<oneshot::Receiver<(HashSet<String>, HashSet<String>)>>,
+    saved_in_flight: bool,
+    pub ui_events: Option<crate::ui::events::UiEventSender>,
 }
 
 impl Default for ExploreState {
@@ -352,8 +328,6 @@ impl Default for ExploreState {
             is_source_menu_open: false,
             search_results: None,
             search_error: None,
-            pending_search_rx: None,
-            pending_search_category_rx: None,
             loaded_search_categories: HashSet::new(),
             loading_search_category: None,
             category_continuation_tokens: HashMap::new(),
@@ -372,7 +346,6 @@ impl Default for ExploreState {
             regional_charts: Vec::new(),
             is_chart_loading: false,
             chart_error: None,
-            pending_chart_rx: None,
             chart_generation: 0,
 
             new_releases: Vec::new(),
@@ -390,47 +363,51 @@ impl Default for ExploreState {
             category_albums: Vec::new(),
             is_category_loading: false,
             category_error: None,
-            pending_category_rx: None,
             category_generation: 0,
 
             primary_explore_provider: None,
             is_loading: false,
             is_initialized: false,
             feed_error: None,
-            pending_feed_rx: None,
             feed_generation: 0,
 
             saved_album_ids: HashSet::new(),
             saved_playlist_ids: HashSet::new(),
             saved_state_loaded: false,
-            pending_saved_rx: None,
+            saved_in_flight: false,
+            ui_events: None,
         }
     }
 }
 
 impl ExploreState {
+    pub fn set_ui_events(&mut self, ui_events: &crate::ui::events::UiEventSender) {
+        self.ui_events = Some(ui_events.clone());
+    }
+
     pub fn ensure_saved_loaded(&mut self, state: &AppState) {
-        if self.saved_state_loaded || self.pending_saved_rx.is_some() {
+        if self.saved_state_loaded || self.saved_in_flight {
             return;
         }
-        let (tx, rx) = oneshot::channel();
-        self.pending_saved_rx = Some(rx);
+        let Some(ev_tx) = self.ui_events.clone() else {
+            return;
+        };
+        self.saved_in_flight = true;
         let state_clone = state.clone();
         state.tokio_handle.spawn(async move {
-            let album_ids = lyria_core::get_saved_albums(&state_clone)
+            let albums = lyria_core::get_saved_albums(&state_clone)
                 .await
                 .unwrap_or_default()
                 .into_iter()
                 .map(|a| a.id)
                 .collect();
-            let playlist_ids = lyria_core::get_saved_playlists(&state_clone)
+            let playlists = lyria_core::get_saved_playlists(&state_clone)
                 .await
                 .unwrap_or_default()
                 .into_iter()
                 .map(|p| p.id)
                 .collect();
-            let _ = tx.send((album_ids, playlist_ids));
-            state_clone.wake_ui();
+            ev_tx.send(crate::ui::events::UiEvent::ExploreSavedLoaded { albums, playlists });
         });
     }
 
@@ -515,10 +492,11 @@ impl ExploreState {
     }
 
     pub fn has_in_flight(&self) -> bool {
-        self.pending_feed_rx.is_some()
-            || self.pending_chart_rx.is_some()
-            || self.pending_category_rx.is_some()
-            || self.pending_search_rx.is_some()
+        self.is_loading
+            || self.is_chart_loading
+            || self.is_category_loading
+            || self.is_searching
+            || self.loading_search_category.is_some()
     }
 
     pub fn fallback_provider(&self) -> &str {
@@ -528,19 +506,18 @@ impl ExploreState {
     }
 
     pub fn refresh_feed(&mut self, state: &AppState, force_refresh: bool) {
+        let Some(ev_tx) = self.ui_events.clone() else {
+            return;
+        };
         self.feed_generation = self.feed_generation.wrapping_add(1);
         let gen = self.feed_generation;
         self.is_loading = true;
         self.feed_error = None;
 
-        let (tx, rx) = oneshot::channel();
-        self.pending_feed_rx = Some(rx);
-
         let state_clone = state.clone();
         state.tokio_handle.spawn(async move {
             let result = fetch_explore_feed_payload(&state_clone, force_refresh).await;
-            let _ = tx.send((gen, result));
-            state_clone.wake_ui();
+            ev_tx.send(crate::ui::events::UiEvent::ExploreFeedLoaded { gen, result });
         });
     }
 
@@ -562,7 +539,6 @@ impl ExploreState {
 
         if !needs_fetch {
             self.is_chart_loading = false;
-            self.pending_chart_rx = None;
             return;
         }
 
@@ -571,8 +547,10 @@ impl ExploreState {
             .resolve_explore_provider_id(self.primary_explore_provider.as_deref())
         else {
             self.is_chart_loading = false;
-            self.pending_chart_rx = None;
             self.chart_error = Some("No Explore-capable provider extension is enabled.".to_string());
+            return;
+        };
+        let Some(ev_tx) = self.ui_events.clone() else {
             return;
         };
 
@@ -580,12 +558,9 @@ impl ExploreState {
         let gen = self.chart_generation;
         self.is_chart_loading = true;
 
-        let (tx, rx) = oneshot::channel();
-        self.pending_chart_rx = Some(rx);
-
         let state_clone = state.clone();
         state.tokio_handle.spawn(async move {
-            let res = lyria_core::fetch_provider_module(
+            let result = lyria_core::fetch_provider_module(
                 &state_clone,
                 provider_id.clone(),
                 module_id,
@@ -606,8 +581,7 @@ impl ExploreState {
                     })
                     .collect::<Vec<_>>()
             });
-            let _ = tx.send((tab, gen, res));
-            state_clone.wake_ui();
+            ev_tx.send(crate::ui::events::UiEvent::ExploreChartLoaded { tab, gen, result });
         });
     }
 
@@ -633,21 +607,20 @@ impl ExploreState {
             })
         else {
             self.is_category_loading = false;
-            self.pending_category_rx = None;
             self.category_error =
                 Some("No Explore-capable provider extension is enabled.".to_string());
+            return;
+        };
+        let Some(ev_tx) = self.ui_events.clone() else {
             return;
         };
 
         let module_id = category_module_id(&category);
         self.is_category_loading = true;
 
-        let (tx, rx) = oneshot::channel();
-        self.pending_category_rx = Some(rx);
-
         let state_clone = state.clone();
         state.tokio_handle.spawn(async move {
-            let res = lyria_core::fetch_provider_module(
+            let result = lyria_core::fetch_provider_module(
                 &state_clone,
                 provider_id.clone(),
                 module_id,
@@ -655,8 +628,7 @@ impl ExploreState {
             )
             .await
             .map(|data| build_category_hub_payload(&provider_id, data));
-            let _ = tx.send((gen, res));
-            state_clone.wake_ui();
+            ev_tx.send(crate::ui::events::UiEvent::ExploreCategoryLoaded { gen, result });
         });
     }
 
@@ -669,206 +641,147 @@ impl ExploreState {
         self.category_albums.clear();
         self.is_category_loading = false;
         self.category_error = None;
-        self.pending_category_rx = None;
     }
 
-    pub fn poll(&mut self, ctx: &Context) {
-        if let Some(mut rx) = self.pending_feed_rx.take() {
-            match rx.try_recv() {
-                Ok((gen, result)) => {
-                    if gen == self.feed_generation {
-                        self.is_loading = false;
-                        match result {
-                            Ok(payload) => {
-                                let has_content = payload.primary_provider_id.is_some()
-                                    || !payload.spotlights.is_empty()
-                                    || !payload.global_charts.is_empty()
-                                    || !payload.new_releases.is_empty()
-                                    || !payload.trending_albums.is_empty();
-                                self.is_initialized = has_content;
-                                if payload.primary_provider_id.is_some() {
-                                    self.primary_explore_provider = payload.primary_provider_id;
-                                }
-                                self.spotlights = payload.spotlights;
-                                if self.active_spotlight_idx >= self.spotlights.len() {
-                                    self.active_spotlight_idx = 0;
-                                }
-                                self.global_charts = payload.global_charts;
-                                self.new_releases = payload.new_releases;
-                                let total_pages = self.new_releases.len().div_ceil(4);
-                                if total_pages == 0 || self.new_releases_page >= total_pages {
-                                    self.new_releases_page = 0;
-                                }
-                                self.category_grid = payload.category_grid;
-                                self.trending_albums = payload.trending_albums;
-                                self.feed_error = payload.partial_error;
-                            }
-                            Err(err) => {
-                                self.is_initialized = true;
-                                self.feed_error = Some(err);
-                            }
-                        }
-                        ctx.request_repaint();
-                    }
+    pub fn apply_feed_loaded(&mut self, gen: u64, result: Result<ExploreFeedPayload, String>) {
+        if gen != self.feed_generation {
+            return;
+        }
+        self.is_loading = false;
+        match result {
+            Ok(payload) => {
+                let has_content = payload.primary_provider_id.is_some()
+                    || !payload.spotlights.is_empty()
+                    || !payload.global_charts.is_empty()
+                    || !payload.new_releases.is_empty()
+                    || !payload.trending_albums.is_empty();
+                self.is_initialized = has_content;
+                if payload.primary_provider_id.is_some() {
+                    self.primary_explore_provider = payload.primary_provider_id;
                 }
-                Err(oneshot::error::TryRecvError::Empty) => {
-                    self.pending_feed_rx = Some(rx);
+                self.spotlights = payload.spotlights;
+                if self.active_spotlight_idx >= self.spotlights.len() {
+                    self.active_spotlight_idx = 0;
                 }
-                Err(oneshot::error::TryRecvError::Closed) => {
-                    self.is_loading = false;
-                    self.is_initialized = true;
-                    self.feed_error =
-                        Some("Explore feed task terminated unexpectedly.".to_string());
-                    ctx.request_repaint();
+                self.global_charts = payload.global_charts;
+                self.new_releases = payload.new_releases;
+                let total_pages = self.new_releases.len().div_ceil(4);
+                if total_pages == 0 || self.new_releases_page >= total_pages {
+                    self.new_releases_page = 0;
                 }
+                self.category_grid = payload.category_grid;
+                self.trending_albums = payload.trending_albums;
+                self.feed_error = payload.partial_error;
+            }
+            Err(err) => {
+                self.is_initialized = true;
+                self.feed_error = Some(err);
             }
         }
+    }
 
-        if let Some(mut rx) = self.pending_chart_rx.take() {
-            match rx.try_recv() {
-                Ok((tab, gen, result)) => {
-                    if gen == self.chart_generation {
-                        self.is_chart_loading = false;
-                        match result {
-                            Ok(tracks) => {
-                                self.chart_error = None;
-                                match tab {
-                                    ChartTab::Global => self.global_charts = tracks,
-                                    ChartTab::Viral => self.viral_charts = tracks,
-                                    ChartTab::Regional => self.regional_charts = tracks,
-                                }
-                            }
-                            Err(err) => {
-                                self.chart_error = Some(err);
-                            }
-                        }
-                        ctx.request_repaint();
-                    }
-                }
-                Err(oneshot::error::TryRecvError::Empty) => {
-                    self.pending_chart_rx = Some(rx);
-                }
-                Err(oneshot::error::TryRecvError::Closed) => {
-                    self.is_chart_loading = false;
-                    self.chart_error = Some("Chart fetch task terminated unexpectedly.".to_string());
-                    ctx.request_repaint();
+    pub fn apply_chart_loaded(
+        &mut self,
+        tab: ChartTab,
+        gen: u64,
+        result: Result<Vec<TrackResult>, String>,
+    ) {
+        if gen != self.chart_generation {
+            return;
+        }
+        self.is_chart_loading = false;
+        match result {
+            Ok(tracks) => {
+                self.chart_error = None;
+                match tab {
+                    ChartTab::Global => self.global_charts = tracks,
+                    ChartTab::Viral => self.viral_charts = tracks,
+                    ChartTab::Regional => self.regional_charts = tracks,
                 }
             }
+            Err(err) => {
+                self.chart_error = Some(err);
+            }
         }
+    }
 
-        if let Some(mut rx) = self.pending_category_rx.take() {
-            match rx.try_recv() {
-                Ok((gen, result)) => {
-                    if gen == self.category_generation {
-                        self.is_category_loading = false;
-                        match result {
-                            Ok(payload) => {
-                                self.category_error = None;
-                                self.category_shelves = payload.shelves;
-                                self.category_playlists = payload.playlists;
-                                self.category_tracks = payload.tracks;
-                                self.category_albums = payload.albums;
-                            }
-                            Err(err) => {
-                                self.category_error = Some(err);
-                            }
-                        }
-                        ctx.request_repaint();
-                    }
-                }
-                Err(oneshot::error::TryRecvError::Empty) => {
-                    self.pending_category_rx = Some(rx);
-                }
-                Err(oneshot::error::TryRecvError::Closed) => {
-                    self.is_category_loading = false;
-                    self.category_error =
-                        Some("Category fetch task terminated unexpectedly.".to_string());
-                    ctx.request_repaint();
-                }
+    pub fn apply_category_loaded(&mut self, gen: u64, result: Result<CategoryHubPayload, String>) {
+        if gen != self.category_generation {
+            return;
+        }
+        self.is_category_loading = false;
+        match result {
+            Ok(payload) => {
+                self.category_error = None;
+                self.category_shelves = payload.shelves;
+                self.category_playlists = payload.playlists;
+                self.category_tracks = payload.tracks;
+                self.category_albums = payload.albums;
+            }
+            Err(err) => {
+                self.category_error = Some(err);
             }
         }
+    }
 
-        if let Some(mut rx) = self.pending_saved_rx.take() {
-            match rx.try_recv() {
-                Ok((albums, playlists)) => {
-                    self.saved_album_ids = albums;
-                    self.saved_playlist_ids = playlists;
-                    self.saved_state_loaded = true;
-                    ctx.request_repaint();
-                }
-                Err(oneshot::error::TryRecvError::Empty) => {
-                    self.pending_saved_rx = Some(rx);
-                }
-                Err(oneshot::error::TryRecvError::Closed) => {
-                    self.saved_state_loaded = true;
-                }
-            }
-        }
+    pub fn apply_saved_loaded(&mut self, albums: HashSet<String>, playlists: HashSet<String>) {
+        self.saved_in_flight = false;
+        self.saved_album_ids = albums;
+        self.saved_playlist_ids = playlists;
+        self.saved_state_loaded = true;
+    }
 
-        if let Some(mut rx) = self.pending_search_rx.take() {
-            match rx.try_recv() {
-                Ok((gen, result)) => {
-                    if gen == self.search_generation {
-                        self.is_searching = false;
-                        self.loaded_search_categories.clear();
-                        self.loading_search_category = None;
-                        self.category_continuation_tokens.clear();
-                        self.requested_search_category = None;
-                        self.pending_search_category_rx = None;
-                        match result {
-                            Ok(data) => {
-                                self.search_error = None;
-                                self.search_results = Some(data);
-                            }
-                            Err(err) => {
-                                self.search_error = Some(err);
-                                self.search_results = None;
-                            }
-                        }
-                        ctx.request_repaint();
-                    }
-                }
-                Err(oneshot::error::TryRecvError::Empty) => {
-                    self.pending_search_rx = Some(rx);
-                }
-                Err(oneshot::error::TryRecvError::Closed) => {
-                    self.is_searching = false;
-                    self.search_error = Some("Search task terminated unexpectedly.".to_string());
-                    ctx.request_repaint();
-                }
+    pub fn apply_search_loaded(
+        &mut self,
+        gen: u64,
+        result: Result<SearchResultsFeedData, String>,
+    ) {
+        if gen != self.search_generation {
+            return;
+        }
+        self.is_searching = false;
+        self.loaded_search_categories.clear();
+        self.loading_search_category = None;
+        self.category_continuation_tokens.clear();
+        self.requested_search_category = None;
+        match result {
+            Ok(data) => {
+                self.search_error = None;
+                self.search_results = Some(data);
+            }
+            Err(err) => {
+                self.search_error = Some(err);
+                self.search_results = None;
             }
         }
+    }
 
-        if let Some(mut rx) = self.pending_search_category_rx.take() {
-            match rx.try_recv() {
-                Ok((gen, filter, result)) => {
-                    if gen == self.search_generation {
-                        self.loading_search_category = None;
-                        self.loaded_search_categories.insert(filter);
-                        if let (Ok((incoming, next_token)), Some(existing)) =
-                            (result, self.search_results.as_mut())
-                        {
-                            merge_search_category_results(existing, filter, incoming);
-                            apply_category_continuation_token(
-                                &mut self.category_continuation_tokens,
-                                filter,
-                                next_token,
-                            );
-                        } else {
-                            self.category_continuation_tokens.remove(&filter);
-                        }
-                        ctx.request_repaint();
-                    }
-                }
-                Err(oneshot::error::TryRecvError::Empty) => {
-                    self.pending_search_category_rx = Some(rx);
-                }
-                Err(oneshot::error::TryRecvError::Closed) => {
-                    self.loading_search_category = None;
-                    ctx.request_repaint();
-                }
-            }
+    pub fn apply_search_category_loaded(
+        &mut self,
+        gen: u64,
+        filter: SearchFilter,
+        result: Result<(SearchResultsFeedData, Option<String>), String>,
+    ) {
+        if gen != self.search_generation {
+            return;
         }
+        self.loading_search_category = None;
+        self.loaded_search_categories.insert(filter);
+        if let (Ok((incoming, next_token)), Some(existing)) = (result, self.search_results.as_mut())
+        {
+            merge_search_category_results(existing, filter, incoming);
+            apply_category_continuation_token(
+                &mut self.category_continuation_tokens,
+                filter,
+                next_token,
+            );
+        } else {
+            self.category_continuation_tokens.remove(&filter);
+        }
+    }
+
+    pub fn poll(&mut self, _ctx: &Context) {
+        // Explore async results arrive via UiEvent.
     }
 }
 
@@ -1252,6 +1165,8 @@ mod tests {
                 id: id.to_string(),
                 name: id.to_string(),
                 layout: ModuleLayout::Grid,
+                surface: lyria_core::providers::ModuleSurface::Explore,
+                subtitle: None,
             },
         };
 
@@ -1331,6 +1246,8 @@ mod tests {
                 id: "charts_top".to_string(),
                 name: "Charts".to_string(),
                 layout: ModuleLayout::Chart4Row,
+                surface: lyria_core::providers::ModuleSurface::Explore,
+                subtitle: None,
             },
         };
         let res = build_explore_feed_payload(vec![(agg, Err("network down".to_string()))]);
@@ -1340,37 +1257,30 @@ mod tests {
 
     #[test]
     fn test_explore_poll_error_and_closed_channel_clears_loading() {
-        let ctx = Context::default();
-        let mut state = ExploreState::default();
+        let mut state = ExploreState {
+            feed_generation: 1,
+            is_loading: true,
+            ..Default::default()
+        };
 
         // Feed error clears is_loading and records feed_error
-        let (feed_tx, feed_rx) = oneshot::channel();
-        state.feed_generation = 1;
-        state.is_loading = true;
-        state.pending_feed_rx = Some(feed_rx);
-        let _ = feed_tx.send((1, Err("feed failed".to_string())));
-        state.poll(&ctx);
+        state.apply_feed_loaded(1, Err("feed failed".to_string()));
         assert!(!state.is_loading);
         assert!(state.is_initialized);
         assert_eq!(state.feed_error.as_deref(), Some("feed failed"));
 
-        // Closed category channel clears is_category_loading and records category_error
-        let (cat_tx, cat_rx) = oneshot::channel::<(u64, Result<CategoryHubPayload, String>)>();
-        drop(cat_tx);
+        // Category error clears is_category_loading and records category_error
+        state.category_generation = 1;
         state.is_category_loading = true;
-        state.pending_category_rx = Some(cat_rx);
-        state.poll(&ctx);
+        state.apply_category_loaded(1, Err("category failed".to_string()));
         assert!(!state.is_category_loading);
         assert!(state.category_error.is_some());
 
         // Stale generation result is ignored
-        let (cat_tx2, cat_rx2) = oneshot::channel();
         state.category_generation = 5;
         state.is_category_loading = true;
         state.category_error = None;
-        state.pending_category_rx = Some(cat_rx2);
-        let _ = cat_tx2.send((4, Ok(CategoryHubPayload::default())));
-        state.poll(&ctx);
+        state.apply_category_loaded(4, Ok(CategoryHubPayload::default()));
         assert!(state.is_category_loading);
 
         // close_category clears state and bumps generation

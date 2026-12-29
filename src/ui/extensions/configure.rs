@@ -42,6 +42,81 @@ pub fn render_configure_tab(
         .and_then(|s| serde_json::from_str::<Vec<SchemaField>>(s).ok())
         .unwrap_or_default();
 
+    // ── Built-in Home Feed Visibility Toggle ──
+    let has_home_cap = provider
+        .capabilities
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .any(|c| c.eq_ignore_ascii_case("home") || c.eq_ignore_ascii_case("explore"));
+    if has_home_cap {
+        let p = crate::ui::theme::palette();
+        let hidden_cache_id = egui::Id::unique("hidden_home_extensions_cache");
+        let loaded_id = egui::Id::unique("hidden_home_extensions_loaded");
+        if !ui.ctx().data(|d| d.get_temp::<bool>(loaded_id)).unwrap_or(false) {
+            ui.ctx().data_mut(|d| d.insert_temp(loaded_id, true));
+            let sc = state.clone();
+            let ctx = ui.ctx().clone();
+            state.tokio_handle.spawn(async move {
+                if let Ok(raw) = lyria_core::get_setting(&sc, lyria_core::SETTING_HIDDEN_HOME_EXTENSIONS.to_string()).await {
+                    let parsed = lyria_core::parse_hidden_home_extensions(raw.as_deref());
+                    ctx.data_mut(|d| d.insert_temp(hidden_cache_id, parsed));
+                    ctx.request_repaint();
+                }
+            });
+        }
+
+        let mut hidden_set: std::collections::HashSet<String> = ui
+            .ctx()
+            .data(|d| d.get_temp(hidden_cache_id))
+            .unwrap_or_default();
+        let mut show_on_home = !hidden_set.contains(&provider.id);
+
+        egui::Frame::NONE
+            .fill(p.surface_elevated)
+            .stroke(egui::Stroke::new(1.0_f32, p.border_subtle))
+            .corner_radius(egui::CornerRadius::same(8))
+            .inner_margin(egui::Margin::symmetric(14, 10))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(
+                            egui::RichText::new("Show sections on Home")
+                                .size(13.5)
+                                .strong()
+                                .color(p.text_1),
+                        );
+                        ui.label(
+                            egui::RichText::new("Display homepage shelves provided by this extension below your local recommendations.")
+                                .size(12.0)
+                                .color(p.text_2),
+                        );
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if toggle_switch(ui, &mut show_on_home).changed() {
+                            if show_on_home {
+                                hidden_set.remove(&provider.id);
+                            } else {
+                                hidden_set.insert(provider.id.clone());
+                            }
+                            ui.ctx().data_mut(|d| d.insert_temp(hidden_cache_id, hidden_set.clone()));
+                            let serialized = lyria_core::serialize_hidden_home_extensions(&hidden_set);
+                            let sc = state.clone();
+                            state.tokio_handle.spawn(async move {
+                                let _ = lyria_core::set_setting(
+                                    &sc,
+                                    lyria_core::SETTING_HIDDEN_HOME_EXTENSIONS.to_string(),
+                                    serialized,
+                                )
+                                .await;
+                            });
+                        }
+                    });
+                });
+            });
+        ui.add_space(16.0);
+    }
+
     if schema_fields.is_empty() {
         EmptyState::render_large(
             ui,

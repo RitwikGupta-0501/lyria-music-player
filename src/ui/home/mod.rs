@@ -1,4 +1,5 @@
 pub mod cold_start;
+pub mod extension_shelves;
 pub mod header;
 pub mod icons;
 pub mod quick_picks;
@@ -30,6 +31,8 @@ pub fn render_home_view(
 
     // 2. Master View Layout
     ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+
         // Sticky/Top Header with window background matching
         header::render_home_header(ui, state, home_state, icons);
 
@@ -125,6 +128,15 @@ pub fn render_home_view(
                                 );
                             }
 
+                            // Extension Home Sections (rendered below both Cold Start and Zone 3)
+                            extension_shelves::render_extension_shelves(
+                                ui,
+                                state,
+                                home_state,
+                                icons,
+                                image_cache,
+                            );
+
                             // Clearance padding for floating player bar
                             ui.add_space(120.0);
                         });
@@ -162,30 +174,9 @@ pub(crate) fn paint_rounded_texture(
     radius: f32,
     tint: egui::Color32,
 ) {
-    let pts = rounded_rect_points(rect, radius, 8);
-    let w = rect.width().max(1.0);
-    let h = rect.height().max(1.0);
-    let uv_of = |p: egui::Pos2| egui::pos2((p.x - rect.left()) / w, (p.y - rect.top()) / h);
-
-    let mut mesh = egui::Mesh::with_texture(tex_id);
-    let center = rect.center();
-    mesh.vertices.push(egui::epaint::Vertex {
-        pos: center,
-        uv: uv_of(center),
-        color: tint,
-    });
-    for p in &pts {
-        mesh.vertices.push(egui::epaint::Vertex {
-            pos: *p,
-            uv: uv_of(*p),
-            color: tint,
-        });
-    }
-    let count = pts.len() as u32;
-    for i in 0..count {
-        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % count);
-    }
-    painter.add(egui::Shape::mesh(mesh));
+    let r = egui::CornerRadius::same(radius.round().clamp(0.0, 255.0) as u8);
+    let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+    painter.add(egui::epaint::RectShape::filled(rect, r, tint).with_texture(tex_id, uv));
 }
 
 pub(crate) fn paint_rounded_gradient(
