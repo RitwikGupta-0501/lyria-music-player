@@ -578,23 +578,19 @@ pub fn build_audio_load_command(track: &QueueTrack) -> Option<crate::audio::Audi
 
 /// Dispatches an [`AudioCommand::Load`] for `track` onto `audio_tx`.
 pub fn play_queue_track(
-    audio_tx: &std::sync::Mutex<std::sync::mpsc::Sender<crate::audio::AudioCommand>>,
+    audio_tx: &crossbeam_channel::Sender<crate::audio::AudioCommand>,
     track: &QueueTrack,
 ) -> bool {
     let Some(cmd) = build_audio_load_command(track) else {
         return false;
     };
-    if let Ok(tx) = audio_tx.lock() {
-        tx.send(cmd).is_ok()
-    } else {
-        false
-    }
+    audio_tx.send(cmd).is_ok()
 }
 
 /// Advances the queue to the next track and loads it onto the audio thread.
 pub fn skip_next_in_queue(
     queue: &std::sync::Mutex<QueueState>,
-    audio_tx: &std::sync::Mutex<std::sync::mpsc::Sender<crate::audio::AudioCommand>>,
+    audio_tx: &crossbeam_channel::Sender<crate::audio::AudioCommand>,
 ) -> bool {
     let next_track = queue
         .lock()
@@ -610,7 +606,7 @@ pub fn skip_next_in_queue(
 /// Moves the queue to the previous track and loads it onto the audio thread.
 pub fn skip_prev_in_queue(
     queue: &std::sync::Mutex<QueueState>,
-    audio_tx: &std::sync::Mutex<std::sync::mpsc::Sender<crate::audio::AudioCommand>>,
+    audio_tx: &crossbeam_channel::Sender<crate::audio::AudioCommand>,
 ) -> bool {
     let prev_track = queue
         .lock()

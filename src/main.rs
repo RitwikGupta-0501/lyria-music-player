@@ -12,7 +12,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let _tokio_guard = tokio_runtime.enter();
 
-    let state = lyria_core::init_app_state(tokio_runtime.handle().clone())
+    let (state, event_receivers) = lyria_core::init_app_state(tokio_runtime.handle().clone())
         .map_err(|e| format!("Failed to initialize Lyria core: {e}"))?;
 
     let mut viewport = egui::ViewportBuilder::default()
@@ -34,17 +34,45 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    let native_options = eframe::NativeOptions {
-        viewport,
-        multisampling: 4,
+    let mut pending_init = Some((state, event_receivers));
+
+    let wgpu_options = eframe::NativeOptions {
+        viewport: viewport.clone(),
+        renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
 
-    eframe::run_native(
+    let wgpu_result = eframe::run_native(
         "Lyria",
-        native_options,
-        Box::new(|cc| Ok(Box::new(LyriaApp::new(cc, state)))),
-    )?;
+        wgpu_options,
+        Box::new(|cc| {
+            let (state, event_receivers) = pending_init
+                .take()
+                .ok_or("Lyria state was already consumed")?;
+            Ok(Box::new(LyriaApp::new(cc, state, event_receivers)))
+        }),
+    );
+
+    if let Err(wgpu_err) = wgpu_result {
+        if let Some((state, event_receivers)) = pending_init.take() {
+            tracing::warn!(
+                error = %wgpu_err,
+                "wgpu renderer initialization failed; falling back to glow"
+            );
+            let glow_options = eframe::NativeOptions {
+                viewport,
+                renderer: eframe::Renderer::Glow,
+                ..Default::default()
+            };
+            eframe::run_native(
+                "Lyria",
+                glow_options,
+                Box::new(|cc| Ok(Box::new(LyriaApp::new(cc, state, event_receivers)))),
+            )?;
+        } else {
+            return Err(wgpu_err.into());
+        }
+    }
 
     Ok(())
 }

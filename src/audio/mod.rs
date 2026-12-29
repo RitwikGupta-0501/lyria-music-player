@@ -1,6 +1,5 @@
 pub mod opus_decoder;
 use rodio::{OutputStream, OutputStreamHandle, Sink, Source};
-use std::sync::mpsc::Receiver;
 use std::thread;
 use std::time::Duration;
 
@@ -10,7 +9,6 @@ pub mod hls;
 
 use symphonia_source::{SymphoniaSource, TrackedSource};
 use media_controls::OSMediaControls;
-use crate::db::DbRequest;
 use rubato::SincInterpolationType;
 
 #[derive(Debug, Default)]
@@ -38,6 +36,78 @@ pub struct AudioEngineConfig {
     pub output_rate: u32,
     pub interpolation: SincInterpolationType,
     pub sinc_len: usize,
+}
+
+impl Default for AudioEngineConfig {
+    fn default() -> Self {
+        Self {
+            output_rate: 48_000,
+            interpolation: SincInterpolationType::Cubic,
+            sinc_len: 128,
+        }
+    }
+}
+
+impl AudioEngineConfig {
+    /// Reads audio engine settings directly from SQLite before the connection moves into the DB actor.
+    pub fn from_db(conn: &rusqlite::Connection) -> Self {
+        let output_rate = crate::db::queries::get_setting(conn, "output_sample_rate")
+            .ok()
+            .flatten()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(48_000u32);
+        let interpolation = match crate::db::queries::get_setting(conn, "resampling_quality")
+            .ok()
+            .flatten()
+            .as_deref()
+        {
+            Some("linear") => SincInterpolationType::Linear,
+            _ => SincInterpolationType::Cubic,
+        };
+        let sinc_len = crate::db::queries::get_setting(conn, "sinc_len")
+            .ok()
+            .flatten()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(128usize);
+        Self {
+            output_rate,
+            interpolation,
+            sinc_len,
+        }
+    }
+}
+
+fn load_source(
+    source: &TrackSource,
+    reqwest_client: &reqwest::Client,
+    runtime_handle: &tokio::runtime::Handle,
+    audio_config: &AudioEngineConfig,
+) -> Result<SymphoniaSource, String> {
+    match source {
+        TrackSource::Local(path) => {
+            SymphoniaSource::from_path(path, audio_config.clone()).map_err(|e| e.to_string())
+        }
+        TrackSource::Remote(url, headers) => {
+            if url.path().ends_with(".m3u8") {
+                SymphoniaSource::from_hls(
+                    url.clone(),
+                    reqwest_client.clone(),
+                    runtime_handle.clone(),
+                    audio_config.clone(),
+                )
+                .map_err(|e| e.to_string())
+            } else {
+                SymphoniaSource::from_url(
+                    url.clone(),
+                    reqwest_client.clone(),
+                    runtime_handle.clone(),
+                    headers.clone(),
+                    audio_config.clone(),
+                )
+                .map_err(|e| e.to_string())
+            }
+        }
+    }
 }
 
 impl Clone for AudioEngineConfig {
@@ -114,7 +184,7 @@ pub(crate) fn handle_media_control_event(
     shared_audio: &SharedAudioState,
     app_state: Option<&crate::AppState>,
     queue: &std::sync::Mutex<crate::queue::QueueState>,
-    audio_tx: &std::sync::Mutex<std::sync::mpsc::Sender<AudioCommand>>,
+    audio_tx: &crossbeam_channel::Sender<AudioCommand>,
     ui_callback: Option<&MediaUiCallback>,
 ) {
     use souvlaki::{MediaControlEvent, SeekDirection};
@@ -126,14 +196,12 @@ pub(crate) fn handle_media_control_event(
 
     match event {
         MediaControlEvent::Play => {
-            if let Ok(tx) = audio_tx.lock() {
-                let _ = tx.send(AudioCommand::Play);
+            if audio_tx.send(AudioCommand::Play).is_ok() {
                 notify_repaint = true;
             }
         }
         MediaControlEvent::Pause => {
-            if let Ok(tx) = audio_tx.lock() {
-                let _ = tx.send(AudioCommand::Pause);
+            if audio_tx.send(AudioCommand::Pause).is_ok() {
                 notify_repaint = true;
             }
         }
@@ -143,8 +211,7 @@ pub(crate) fn handle_media_control_event(
             } else {
                 AudioCommand::Play
             };
-            if let Ok(tx) = audio_tx.lock() {
-                let _ = tx.send(cmd);
+            if audio_tx.send(cmd).is_ok() {
                 notify_repaint = true;
             }
         }
@@ -152,8 +219,7 @@ pub(crate) fn handle_media_control_event(
             if let Some(state) = app_state {
                 crate::queue::playback::stop_playback(state);
                 notify_repaint = true;
-            } else if let Ok(tx) = audio_tx.lock() {
-                let _ = tx.send(AudioCommand::Stop);
+            } else if audio_tx.send(AudioCommand::Stop).is_ok() {
                 notify_repaint = true;
             }
         }
@@ -171,8 +237,7 @@ pub(crate) fn handle_media_control_event(
             let pos_ms = shared_audio.position_ms.load(Ordering::Relaxed);
             let dur_ms = shared_audio.duration_ms.load(Ordering::Relaxed);
             if pos_ms > PREV_RESTART_THRESHOLD_MS && dur_ms > 0 {
-                if let Ok(tx) = audio_tx.lock() {
-                    let _ = tx.send(AudioCommand::Seek(0.0));
+                if audio_tx.send(AudioCommand::Seek(0.0)).is_ok() {
                     notify_repaint = true;
                 }
             } else {
@@ -181,13 +246,8 @@ pub(crate) fn handle_media_control_event(
                 } else {
                     crate::queue::skip_prev_in_queue(queue, audio_tx)
                 };
-                if skipped {
+                if skipped || (dur_ms > 0 && audio_tx.send(AudioCommand::Seek(0.0)).is_ok()) {
                     notify_repaint = true;
-                } else if dur_ms > 0 {
-                    if let Ok(tx) = audio_tx.lock() {
-                        let _ = tx.send(AudioCommand::Seek(0.0));
-                        notify_repaint = true;
-                    }
                 }
             }
         }
@@ -203,8 +263,7 @@ pub(crate) fn handle_media_control_event(
             } else {
                 raw_target.max(0.0)
             };
-            if let Ok(tx) = audio_tx.lock() {
-                let _ = tx.send(AudioCommand::Seek(target));
+            if audio_tx.send(AudioCommand::Seek(target)).is_ok() {
                 notify_repaint = true;
             }
         }
@@ -216,8 +275,7 @@ pub(crate) fn handle_media_control_event(
             } else {
                 raw_target.max(0.0)
             };
-            if let Ok(tx) = audio_tx.lock() {
-                let _ = tx.send(AudioCommand::Seek(target));
+            if audio_tx.send(AudioCommand::Seek(target)).is_ok() {
                 notify_repaint = true;
             }
         }
@@ -229,8 +287,8 @@ pub(crate) fn handle_media_control_event(
         MediaControlEvent::Quit => {
             if let Some(cb) = ui_callback {
                 cb(MediaUiAction::Close);
-            } else if let Ok(tx) = audio_tx.lock() {
-                let _ = tx.send(AudioCommand::Quit);
+            } else {
+                let _ = audio_tx.send(AudioCommand::Quit);
             }
         }
         _ => {}
@@ -283,12 +341,12 @@ fn recreate_sink(
 
 #[allow(clippy::too_many_arguments)]
 pub fn start_audio_thread(
-    rx: Receiver<AudioCommand>,
+    rx: crossbeam_channel::Receiver<AudioCommand>,
     shared_audio: std::sync::Arc<SharedAudioState>,
     events_tx: Option<crossbeam_channel::Sender<AudioEvent>>,
     reqwest_client: reqwest::Client,
     runtime_handle: tokio::runtime::Handle,
-    db_tx: std::sync::mpsc::Sender<DbRequest>,
+    audio_config: AudioEngineConfig,
     playback_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pending_stop_acks: std::sync::Arc<std::sync::atomic::AtomicU64>,
 ) -> thread::JoinHandle<()> {
@@ -301,41 +359,6 @@ pub fn start_audio_thread(
                 let _ = tx.send(AudioEvent::DeviceDisconnected);
             }
         }
-        
-        let output_rate = runtime_handle.block_on(async {
-            let (tx, rx) = tokio::sync::oneshot::channel();
-            if db_tx.send(DbRequest::GetSetting { key: "output_sample_rate".to_string(), resp: tx }).is_ok() {
-                if let Ok(Ok(Some(val))) = rx.await {
-                    return val.parse().unwrap_or(48000u32);
-                }
-            }
-            48000u32
-        });
-        
-        let interpolation = runtime_handle.block_on(async {
-            let (tx, rx) = tokio::sync::oneshot::channel();
-            if db_tx.send(DbRequest::GetSetting { key: "resampling_quality".to_string(), resp: tx }).is_ok() {
-                if let Ok(Ok(Some(val))) = rx.await {
-                    return match val.as_str() {
-                        "linear" => SincInterpolationType::Linear,
-                        _ => SincInterpolationType::Cubic,
-                    };
-                }
-            }
-            SincInterpolationType::Cubic
-        });
-        
-        let sinc_len = runtime_handle.block_on(async {
-            let (tx, rx) = tokio::sync::oneshot::channel();
-            if db_tx.send(DbRequest::GetSetting { key: "sinc_len".to_string(), resp: tx }).is_ok() {
-                if let Ok(Ok(Some(val))) = rx.await {
-                    return val.parse().unwrap_or(128usize);
-                }
-            }
-            128usize
-        });
-        
-        let audio_config = AudioEngineConfig { output_rate, interpolation, sinc_len };
 
         let mut current_track_source: Option<TrackSource> = None;
         let mut current_track_path = String::new();
@@ -407,37 +430,15 @@ pub fn start_audio_thread(
         let runtime_handle_clone = runtime_handle.clone();
         let audio_config_clone = audio_config.clone();
 
-        thread::spawn(move || {
+        let loader_handle = thread::spawn(move || {
             while let Ok(req) = load_req_rx.recv() {
                 match req {
                     LoadRequest::Load { gen, source, title, artist, album, duration_hint } => {
-                        let res = match &source {
-                            TrackSource::Local(path) => {
-                                SymphoniaSource::from_path(path, audio_config_clone.clone()).map_err(|e| e.to_string())
-                            },
-                            TrackSource::Remote(url, headers) => {
-                                if url.path().ends_with(".m3u8") {
-                                    SymphoniaSource::from_hls(url.clone(), reqwest_client_clone.clone(), runtime_handle_clone.clone(), audio_config_clone.clone()).map_err(|e| e.to_string())
-                                } else {
-                                    SymphoniaSource::from_url(url.clone(), reqwest_client_clone.clone(), runtime_handle_clone.clone(), headers.clone(), audio_config_clone.clone()).map_err(|e| e.to_string())
-                                }
-                            }
-                        };
+                        let res = load_source(&source, &reqwest_client_clone, &runtime_handle_clone, &audio_config_clone);
                         let _ = load_res_tx.send(LoadResponse::Load { gen, source, title, artist, album, duration_hint, res });
                     }
                     LoadRequest::QueueNext { gen, source, title, artist, album, duration_hint } => {
-                        let res = match &source {
-                            TrackSource::Local(path) => {
-                                SymphoniaSource::from_path(path, audio_config_clone.clone()).map_err(|e| e.to_string())
-                            },
-                            TrackSource::Remote(url, headers) => {
-                                if url.path().ends_with(".m3u8") {
-                                    SymphoniaSource::from_hls(url.clone(), reqwest_client_clone.clone(), runtime_handle_clone.clone(), audio_config_clone.clone()).map_err(|e| e.to_string())
-                                } else {
-                                    SymphoniaSource::from_url(url.clone(), reqwest_client_clone.clone(), runtime_handle_clone.clone(), headers.clone(), audio_config_clone.clone()).map_err(|e| e.to_string())
-                                }
-                            }
-                        };
+                        let res = load_source(&source, &reqwest_client_clone, &runtime_handle_clone, &audio_config_clone);
                         let _ = load_res_tx.send(LoadResponse::QueueNext { gen, source, title, artist, album, duration_hint, res });
                     }
                 }
@@ -671,7 +672,6 @@ pub fn start_audio_thread(
                         }
                         Err(e) => {
                             tracing::error!("[SEEK RX] gen={gen} seek decode FAILED: {e}");
-                            eprintln!("Audio seek failed: {e}");
                             if let Some(ref tx) = events_tx {
                                 let _ = tx.send(AudioEvent::Error(e));
                             }
@@ -1000,7 +1000,7 @@ pub fn start_audio_thread(
                         break;
                     }
                 },
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
                     if !sink.as_ref().is_none_or(|s| s.empty()) {
                         let pos = get_active_pos(&sink, sink_pos_baseline, seek_offset);
                         if pos > current_duration && current_duration > 0.0 {
@@ -1018,11 +1018,14 @@ pub fn start_audio_thread(
                         );
                     }
                 }
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
                     break;
                 }
             }
         }
+
+        drop(load_req_tx);
+        let _ = loader_handle.join();
     })
 }
 
@@ -1090,7 +1093,7 @@ mod tests {
 
     #[test]
     fn media_control_previous_restarts_after_three_seconds_and_skips_before() {
-        use std::sync::{atomic::Ordering, mpsc, Arc, Mutex};
+        use std::sync::{atomic::Ordering, Arc, Mutex};
         use souvlaki::MediaControlEvent;
 
         let shared = SharedAudioState::new();
@@ -1101,8 +1104,7 @@ mod tests {
             .unwrap();
         let queue = Arc::new(Mutex::new(q));
 
-        let (tx, rx) = mpsc::channel();
-        let audio_tx = Arc::new(Mutex::new(tx));
+        let (audio_tx, rx) = crossbeam_channel::unbounded();
 
         // > 3.0s into track -> restart current track via Seek(0.0)
         shared.position_ms.store(4_500, Ordering::Relaxed);
@@ -1139,7 +1141,7 @@ mod tests {
 
     #[test]
     fn media_control_toggle_seek_by_and_ui_callbacks() {
-        use std::sync::{atomic::Ordering, mpsc, Arc, Mutex};
+        use std::sync::{atomic::Ordering, Arc, Mutex};
         use souvlaki::{MediaControlEvent, MediaPosition, SeekDirection};
 
         let shared = SharedAudioState::new();
@@ -1148,8 +1150,7 @@ mod tests {
         shared.is_playing.store(true, Ordering::Relaxed);
 
         let queue = Arc::new(Mutex::new(crate::queue::QueueState::new()));
-        let (tx, rx) = mpsc::channel();
-        let audio_tx = Arc::new(Mutex::new(tx));
+        let (audio_tx, rx) = crossbeam_channel::unbounded();
 
         let actions = Arc::new(Mutex::new(Vec::new()));
         let actions_clone = actions.clone();
@@ -1204,7 +1205,8 @@ mod tests {
 
     struct AudioTestEnv {
         state: crate::AppState,
-        audio_rx: Option<std::sync::mpsc::Receiver<AudioCommand>>,
+        event_receivers: crate::AppEventReceivers,
+        audio_rx: Option<crossbeam_channel::Receiver<AudioCommand>>,
         audio_thread: Option<thread::JoinHandle<()>>,
         _temp_dir: tempfile::TempDir,
         rt: Option<tokio::runtime::Runtime>,
@@ -1226,7 +1228,7 @@ mod tests {
             let (db_tx, db_rx) = mpsc::channel();
             let db_thread_handle = crate::db::start_db_thread(conn, db_rx);
 
-            let (audio_tx, audio_rx) = mpsc::channel();
+            let (audio_tx, audio_rx) = crossbeam_channel::unbounded();
             let shared_audio = Arc::new(SharedAudioState::new());
             let playback_generation = Arc::new(AtomicU64::new(0));
             let pending_stop_acks = Arc::new(AtomicU64::new(0));
@@ -1270,7 +1272,7 @@ mod tests {
                     None,
                     reqwest_client.clone(),
                     rt.handle().clone(),
-                    db_tx.clone(),
+                    AudioEngineConfig::default(),
                     playback_generation.clone(),
                     pending_stop_acks.clone(),
                 );
@@ -1280,8 +1282,9 @@ mod tests {
             };
 
             let state = crate::AppState {
-                audio_tx: Arc::new(Mutex::new(audio_tx)),
-                db_tx,
+                audio_tx,
+                db_tx: db_tx.clone(),
+                db_client: crate::db::DbClient::new(db_tx, None),
                 provider_manager,
                 recommendation_compiler,
                 in_flight_recommendation_cancel: Arc::new(Mutex::new(None)),
@@ -1299,15 +1302,23 @@ mod tests {
                 pending_stop_acks,
                 resolving_track_id,
                 playback_event_tx,
-                playback_event_rx,
                 ui_wake_callback,
+                track_click_behavior: Arc::new(std::sync::atomic::AtomicU8::new(0)),
+                autoplay: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+                keep_playing_on_queue_clear: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                queue_completion_behavior: Arc::new(std::sync::atomic::AtomicU8::new(0)),
                 startup_config: crate::StartupConfig::default_with_cache_dir(
                     temp_dir.path().to_path_buf(),
                 ),
             };
+            let event_receivers = crate::AppEventReceivers {
+                playback_event_rx,
+                audio_event_rx: crossbeam_channel::bounded(64).1,
+            };
 
             Self {
                 state,
+                event_receivers,
                 audio_rx: rx_opt,
                 audio_thread,
                 _temp_dir: temp_dir,
@@ -1319,15 +1330,13 @@ mod tests {
     impl Drop for AudioTestEnv {
         fn drop(&mut self) {
             if self.audio_thread.is_some() {
-                if let Ok(tx) = self.state.audio_tx.lock() {
-                    let _ = tx.send(AudioCommand::Quit);
-                }
+                let _ = self.state.audio_tx.send(AudioCommand::Quit);
                 if let Some(handle) = self.audio_thread.take() {
                     let _ = handle.join();
                 }
             }
             drop(self.audio_rx.take());
-            let _ = self.state.db_tx.send(DbRequest::Quit);
+            let _ = self.state.db_tx.send(crate::db::DbRequest::Quit);
             if let Ok(mut lock) = self.state.db_thread.lock() {
                 if let Some(handle) = lock.take() {
                     let _ = handle.join();
@@ -1389,7 +1398,7 @@ mod tests {
         let mut seen_resolving_some = false;
         let mut seen_error = false;
         while start.elapsed() < Duration::from_secs(2) {
-            while let Ok(ev) = env.state.playback_event_rx.try_recv() {
+            while let Ok(ev) = env.event_receivers.playback_event_rx.try_recv() {
                 match ev {
                     crate::PlaybackUiEvent::ResolvingChanged(Some(id)) if id == "rem-next" => {
                         seen_resolving_some = true;
@@ -1463,10 +1472,7 @@ mod tests {
         );
 
         // Raw AudioCommand::Stop with pending_stop_acks == 0 must bump playback_generation once
-        {
-            let tx = env.state.audio_tx.lock().unwrap();
-            tx.send(AudioCommand::Stop).unwrap();
-        }
+        env.state.audio_tx.send(AudioCommand::Stop).unwrap();
         let start2 = std::time::Instant::now();
         while env.state.playback_generation.load(Ordering::SeqCst) < 2 {
             if start2.elapsed() > Duration::from_secs(3) {

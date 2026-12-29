@@ -1,12 +1,130 @@
 pub mod canonical;
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
+use std::path::Path;
 use std::sync::mpsc::Receiver;
+use std::sync::Arc;
 use tokio::sync::oneshot;
 
 pub mod schema;
 pub mod queries;
 
 use crate::{Album, LocalTrack, Playlist};
+
+/// Small WAL-mode read-only SQLite connection pool so UI read queries do not stall behind
+/// background write batches (e.g., folder scans, queue persistence).
+#[derive(Clone)]
+pub struct DbReadPool {
+    idle_tx: crossbeam_channel::Sender<Connection>,
+    idle_rx: crossbeam_channel::Receiver<Connection>,
+    size: usize,
+}
+
+impl DbReadPool {
+    pub const DEFAULT_POOL_SIZE: usize = 3;
+
+    pub fn open(db_path: &Path, pool_size: usize) -> Result<Self, String> {
+        let size = pool_size.max(1);
+        let (idle_tx, idle_rx) = crossbeam_channel::bounded(size);
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        for _ in 0..size {
+            let conn = Connection::open_with_flags(db_path, flags)
+                .map_err(|e| format!("Failed to open read-only SQLite connection: {e}"))?;
+            conn.busy_timeout(std::time::Duration::from_secs(5))
+                .map_err(|e| format!("Failed to configure busy_timeout: {e}"))?;
+            conn.execute_batch("PRAGMA query_only = ON;")
+                .map_err(|e| format!("Failed to enable query_only pragma: {e}"))?;
+            let _ = idle_tx.send(conn);
+        }
+        Ok(Self {
+            idle_tx,
+            idle_rx,
+            size,
+        })
+    }
+
+    pub fn pool_size(&self) -> usize {
+        self.size
+    }
+
+    /// Executes a synchronous read closure on a pooled read-only connection inside `spawn_blocking`.
+    pub async fn read<T, F>(&self, f: F) -> Result<T, String>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Connection) -> Result<T, String> + Send + 'static,
+    {
+        let rx = self.idle_rx.clone();
+        let tx = self.idle_tx.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = rx
+                .recv()
+                .map_err(|_| "Read connection pool closed".to_string())?;
+            let res = f(&conn);
+            let _ = tx.send(conn);
+            res
+        })
+        .await
+        .map_err(|e| format!("Read task panicked or cancelled: {e}"))?
+    }
+}
+
+/// High-level client for the SQLite writer actor and optional WAL read-only connection pool.
+#[derive(Clone)]
+pub struct DbClient {
+    tx: std::sync::mpsc::Sender<DbRequest>,
+    read_pool: Option<Arc<DbReadPool>>,
+}
+
+impl DbClient {
+    pub fn new(tx: std::sync::mpsc::Sender<DbRequest>, read_pool: Option<DbReadPool>) -> Self {
+        Self {
+            tx,
+            read_pool: read_pool.map(Arc::new),
+        }
+    }
+
+    pub fn sender(&self) -> &std::sync::mpsc::Sender<DbRequest> {
+        &self.tx
+    }
+
+    pub fn has_read_pool(&self) -> bool {
+        self.read_pool.is_some()
+    }
+
+    /// Sends a request to the single writer actor and awaits the typed response.
+    pub async fn call<T>(
+        &self,
+        make_req: impl FnOnce(oneshot::Sender<Result<T, String>>) -> DbRequest,
+    ) -> Result<T, String> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(make_req(tx))
+            .map_err(|_| "DB actor stopped".to_string())?;
+        rx.await
+            .map_err(|_| "DB actor dropped response".to_string())?
+    }
+
+    /// Sends a fire-and-forget request without waiting for a response.
+    pub fn fire(&self, req: DbRequest) -> Result<(), String> {
+        self.tx
+            .send(req)
+            .map_err(|_| "DB actor stopped".to_string())
+    }
+
+    /// Runs a read query on the WAL read-only pool when available, otherwise falls back
+    /// to dispatching `fallback` to the writer actor (e.g., for in-memory test DBs).
+    pub async fn read<T, F, M>(&self, pool_fn: F, fallback: M) -> Result<T, String>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Connection) -> Result<T, String> + Send + 'static,
+        M: FnOnce(oneshot::Sender<Result<T, String>>) -> DbRequest,
+    {
+        if let Some(ref pool) = self.read_pool {
+            pool.read(pool_fn).await
+        } else {
+            self.call(fallback).await
+        }
+    }
+}
 
 pub struct TrackData {
     pub title: String,
@@ -15,6 +133,7 @@ pub struct TrackData {
     pub genre: Option<String>,
     pub track_number: Option<i64>,
     pub file_path: String,
+    pub cover_art_path: Option<String>,
 }
 
 pub enum DbRequest {
@@ -489,26 +608,18 @@ pub fn start_db_thread(mut conn: Connection, rx: Receiver<DbRequest>) -> std::th
                     let _ = resp.send(res);
                 }
                 DbRequest::SetDedupOverride { key_a, key_b, should_merge, resp } => {
-                    let k1 = crate::db::canonical::canonical_override_key(&key_a, &key_b).0;
-                    let k2 = crate::db::canonical::canonical_override_key(&key_a, &key_b).1;
-                    let res = conn.execute(
-                        "INSERT INTO dedup_overrides (canonical_key_a, canonical_key_b, should_merge)
-                         VALUES (?1, ?2, ?3)
-                         ON CONFLICT(canonical_key_a, canonical_key_b) DO UPDATE SET should_merge = excluded.should_merge",
-                        rusqlite::params![k1, k2, if should_merge { 1 } else { 0 }],
-                    ).map_err(|e| e.to_string()).map(|_| ());
+                    let res = queries::set_dedup_override(&conn, &key_a, &key_b, should_merge);
                     let _ = resp.send(res);
                 }
                 DbRequest::SaveRecommendationCache { seed_canonical_key, provider_id, shelf_type, payload_json, ttl_seconds, resp } => {
-                    let res = conn.execute(
-                        "INSERT INTO recommendation_cache (seed_canonical_key, provider_id, shelf_type, payload_json, ttl_seconds, fetched_at)
-                         VALUES (?1, ?2, ?3, ?4, ?5, CURRENT_TIMESTAMP)
-                         ON CONFLICT(seed_canonical_key, provider_id, shelf_type) DO UPDATE SET
-                            payload_json = excluded.payload_json,
-                            ttl_seconds = excluded.ttl_seconds,
-                            fetched_at = CURRENT_TIMESTAMP",
-                        rusqlite::params![seed_canonical_key, provider_id, shelf_type, payload_json, ttl_seconds as i64],
-                    ).map_err(|e| e.to_string()).map(|_| ());
+                    let res = queries::save_recommendation_cache(
+                        &conn,
+                        &seed_canonical_key,
+                        &provider_id,
+                        &shelf_type,
+                        &payload_json,
+                        ttl_seconds,
+                    );
                     let _ = resp.send(res);
                 }
                 DbRequest::ClearRecommendationCache { resp } => {
@@ -519,23 +630,11 @@ pub fn start_db_thread(mut conn: Connection, rx: Receiver<DbRequest>) -> std::th
                     let _ = resp.send(res);
                 }
                 DbRequest::RecordProviderSuccess { provider_id, resp } => {
-                    let res = conn.execute(
-                        "INSERT INTO extension_metrics (provider_id, consecutive_failures, backoff_until)
-                         VALUES (?1, 0, NULL)
-                         ON CONFLICT(provider_id) DO UPDATE SET consecutive_failures = 0, backoff_until = NULL",
-                        rusqlite::params![provider_id],
-                    ).map_err(|e| e.to_string()).map(|_| ());
+                    let res = queries::record_provider_success(&conn, &provider_id);
                     let _ = resp.send(res);
                 }
                 DbRequest::RecordProviderFailure { provider_id, cooldown_sec, resp } => {
-                    let res = conn.execute(
-                        "INSERT INTO extension_metrics (provider_id, consecutive_failures, backoff_until)
-                         VALUES (?1, 1, datetime('now', '+' || ?2 || ' seconds'))
-                         ON CONFLICT(provider_id) DO UPDATE SET
-                            consecutive_failures = consecutive_failures + 1,
-                            backoff_until = CASE WHEN consecutive_failures >= 2 THEN datetime('now', '+' || ?2 || ' seconds') ELSE backoff_until END",
-                        rusqlite::params![provider_id, cooldown_sec],
-                    ).map_err(|e| e.to_string()).map(|_| ());
+                    let res = queries::record_provider_failure(&conn, &provider_id, cooldown_sec);
                     let _ = resp.send(res);
                 }
                 DbRequest::SaveQueueState { queue_state, resp } => {
@@ -599,4 +698,71 @@ pub fn start_db_thread(mut conn: Connection, rx: Receiver<DbRequest>) -> std::th
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn test_db_client_call_and_fire() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("client_test.db");
+        let conn = schema::init_db(&db_path).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = start_db_thread(conn, rx);
+        let pool = DbReadPool::open(&db_path, 2).unwrap();
+        let client = DbClient::new(tx, Some(pool));
+
+        client
+            .call(|resp| DbRequest::SetSetting {
+                key: "theme_test".to_string(),
+                value: "paper_light".to_string(),
+                resp,
+            })
+            .await
+            .unwrap();
+
+        let fetched = client
+            .read(
+                |c| queries::get_setting(c, "theme_test"),
+                |resp| DbRequest::GetSetting {
+                    key: "theme_test".to_string(),
+                    resp,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(fetched.as_deref(), Some("paper_light"));
+
+        client.fire(DbRequest::Quit).unwrap();
+        handle.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_db_read_pool_concurrent_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("pool_test.db");
+        let mut writer = schema::init_db(&db_path).unwrap();
+        queries::set_setting(&writer, "k", "v").unwrap();
+
+        let pool = DbReadPool::open(&db_path, 3).unwrap();
+        // Hold an active writer transaction on the writer connection while reading concurrently.
+        let tx = writer.transaction().unwrap();
+        tx.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('uncommitted', '1')",
+            [],
+        )
+        .unwrap();
+
+        let (r1, r2, r3) = tokio::join!(
+            pool.read(|c| queries::get_setting(c, "k")),
+            pool.read(|c| queries::get_setting(c, "uncommitted")),
+            pool.read(|c| queries::get_setting(c, "k")),
+        );
+        assert_eq!(r1.unwrap().as_deref(), Some("v"));
+        assert_eq!(r2.unwrap(), None, "read pool must not see uncommitted writes");
+        assert_eq!(r3.unwrap().as_deref(), Some("v"));
+        tx.commit().unwrap();
+    }
 }

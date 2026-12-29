@@ -434,6 +434,7 @@ pub fn insert_tracks(conn: &mut Connection, tracks: Vec<TrackData>) -> Result<us
     // Pre-prepare inside the transaction to avoid compiling on every loop
     let mut album_select = tx.prepare("SELECT id FROM albums WHERE title = ?1 AND artist = ?2").map_err(|e| e.to_string())?;
     let mut album_insert = tx.prepare("INSERT OR IGNORE INTO albums (title, artist) VALUES (?1, ?2)").map_err(|e| e.to_string())?;
+    let mut album_update_cover = tx.prepare("UPDATE albums SET cover_art_path = COALESCE(cover_art_path, ?1) WHERE id = ?2").map_err(|e| e.to_string())?;
     let mut track_insert = tx.prepare("INSERT OR IGNORE INTO tracks (title, artist, album_id, genre, track_number, file_path) VALUES (?1, ?2, ?3, ?4, ?5, ?6)").map_err(|e| e.to_string())?;
     let mut album_cache: std::collections::HashMap<(String, String), Option<i64>> = std::collections::HashMap::new();
 
@@ -461,6 +462,12 @@ pub fn insert_tracks(conn: &mut Connection, tracks: Vec<TrackData>) -> Result<us
             id
         };
 
+        if let (Some(id), Some(ref cover_path)) = (album_id, &track.cover_art_path) {
+            if !cover_path.trim().is_empty() {
+                let _ = album_update_cover.execute(rusqlite::params![cover_path, id]);
+            }
+        }
+
         if let Ok(count) = track_insert.execute(rusqlite::params![&track.title, &track.artist, &album_id, &track.genre, &track.track_number, &track.file_path]) {
             if count > 0 {
                 added += 1;
@@ -470,6 +477,7 @@ pub fn insert_tracks(conn: &mut Connection, tracks: Vec<TrackData>) -> Result<us
     
     drop(album_select);
     drop(album_insert);
+    drop(album_update_cover);
     drop(track_insert);
     tx.commit().map_err(|e| e.to_string())?;
     Ok(added)
@@ -1625,6 +1633,72 @@ pub fn get_cold_start_local_artists(conn: &Connection, limit: usize) -> SqlResul
         seeds.push(r);
     }
     Ok(seeds)
+}
+
+pub fn set_dedup_override(
+    conn: &Connection,
+    key_a: &str,
+    key_b: &str,
+    should_merge: bool,
+) -> Result<(), String> {
+    let (k1, k2) = crate::db::canonical::canonical_override_key(key_a, key_b);
+    conn.execute(
+        "INSERT INTO dedup_overrides (canonical_key_a, canonical_key_b, should_merge)
+         VALUES (?1, ?2, ?3)
+         ON CONFLICT(canonical_key_a, canonical_key_b) DO UPDATE SET should_merge = excluded.should_merge",
+        rusqlite::params![k1, k2, if should_merge { 1 } else { 0 }],
+    )
+    .map_err(|e| e.to_string())
+    .map(|_| ())
+}
+
+pub fn save_recommendation_cache(
+    conn: &Connection,
+    seed_canonical_key: &str,
+    provider_id: &str,
+    shelf_type: &str,
+    payload_json: &str,
+    ttl_seconds: u64,
+) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO recommendation_cache (seed_canonical_key, provider_id, shelf_type, payload_json, ttl_seconds, fetched_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, CURRENT_TIMESTAMP)
+         ON CONFLICT(seed_canonical_key, provider_id, shelf_type) DO UPDATE SET
+            payload_json = excluded.payload_json,
+            ttl_seconds = excluded.ttl_seconds,
+            fetched_at = CURRENT_TIMESTAMP",
+        rusqlite::params![seed_canonical_key, provider_id, shelf_type, payload_json, ttl_seconds as i64],
+    )
+    .map_err(|e| e.to_string())
+    .map(|_| ())
+}
+
+pub fn record_provider_success(conn: &Connection, provider_id: &str) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO extension_metrics (provider_id, consecutive_failures, backoff_until)
+         VALUES (?1, 0, NULL)
+         ON CONFLICT(provider_id) DO UPDATE SET consecutive_failures = 0, backoff_until = NULL",
+        rusqlite::params![provider_id],
+    )
+    .map_err(|e| e.to_string())
+    .map(|_| ())
+}
+
+pub fn record_provider_failure(
+    conn: &Connection,
+    provider_id: &str,
+    cooldown_sec: i64,
+) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO extension_metrics (provider_id, consecutive_failures, backoff_until)
+         VALUES (?1, 1, datetime('now', '+' || ?2 || ' seconds'))
+         ON CONFLICT(provider_id) DO UPDATE SET
+            consecutive_failures = consecutive_failures + 1,
+            backoff_until = CASE WHEN consecutive_failures >= 2 THEN datetime('now', '+' || ?2 || ' seconds') ELSE backoff_until END",
+        rusqlite::params![provider_id, cooldown_sec],
+    )
+    .map_err(|e| e.to_string())
+    .map(|_| ())
 }
 
 #[cfg(test)]

@@ -14,7 +14,7 @@ pub struct HttpRequest {
     pub body: Option<String>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct HttpResponse {
     pub status: u16,
     pub headers: std::collections::HashMap<String, String>,
@@ -36,6 +36,9 @@ host_fn!(pub host_log (input: String) -> () {
 });
 
 
+const MAX_HTTP_RESPONSE_BYTES: usize = 5 * 1024 * 1024; // 5 MB cap per WASM host HTTP response
+const ASYNC_HOST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(35);
+
 fn run_async_host<F, T>(f: F) -> Result<T, extism::Error>
 where
     F: std::future::Future<Output = Result<T, extism::Error>> + Send + 'static,
@@ -47,78 +50,96 @@ where
         let res = f.await;
         let _ = tx.send(res);
     });
-    rx.recv().map_err(|e| extism::Error::msg(e.to_string()))?
+    rx.recv_timeout(ASYNC_HOST_TIMEOUT)
+        .map_err(|e| extism::Error::msg(format!("async host call failed: {e}")))?
+}
+
+fn build_http_request(
+    client: &Client,
+    req: &HttpRequest,
+) -> Result<reqwest::RequestBuilder, extism::Error> {
+    match req.method.trim().to_ascii_uppercase().as_str() {
+        "GET" => Ok(client.get(&req.url)),
+        "POST" => Ok(client.post(&req.url)),
+        "PUT" => Ok(client.put(&req.url)),
+        "DELETE" => Ok(client.delete(&req.url)),
+        "PATCH" => Ok(client.patch(&req.url)),
+        "HEAD" => Ok(client.head(&req.url)),
+        other => Err(extism::Error::msg(format!(
+            "Unsupported HTTP method: {other}"
+        ))),
+    }
+}
+
+async fn execute_http_request(
+    client: Client,
+    req: HttpRequest,
+    max_bytes: usize,
+) -> Result<HttpResponse, extism::Error> {
+    let mut builder = build_http_request(&client, &req)?;
+
+    if let Some(headers) = req.headers {
+        for (k, v) in headers {
+            builder = builder.header(k, v);
+        }
+    }
+    if let Some(body) = req.body {
+        builder = builder.body(body);
+    }
+
+    let mut response = builder
+        .send()
+        .await
+        .map_err(|e| extism::Error::msg(e.to_string()))?;
+    let status = response.status().as_u16();
+    let mut resp_headers = std::collections::HashMap::new();
+    for (k, v) in response.headers() {
+        resp_headers.insert(k.to_string(), v.to_str().unwrap_or("").to_string());
+    }
+
+    if let Some(len) = response.content_length() {
+        if len as usize > max_bytes {
+            return Err(extism::Error::msg(format!(
+                "HTTP response body exceeds {max_bytes} byte limit ({len} bytes)"
+            )));
+        }
+    }
+
+    let mut body_bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| extism::Error::msg(e.to_string()))?
+    {
+        if body_bytes.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(extism::Error::msg(format!(
+                "HTTP response body exceeds {max_bytes} byte limit"
+            )));
+        }
+        body_bytes.extend_from_slice(&chunk);
+    }
+    let body = String::from_utf8_lossy(&body_bytes).into_owned();
+
+    Ok(HttpResponse {
+        status,
+        headers: resp_headers,
+        body,
+    })
 }
 
 host_fn!(pub host_http_request (user_data: Arc<Client>; json_input: String) -> String {
     let req: HttpRequest = serde_json::from_str(&json_input).map_err(|e| extism::Error::msg(e.to_string()))?;
-    let client = user_data.get()?.lock().unwrap().clone();
-    
-    let res = run_async_host(async move {
-        let mut builder = match req.method.as_str() {
-            "GET" => client.get(&req.url),
-            "POST" => client.post(&req.url),
-            _ => client.get(&req.url),
-        };
-        
-        if let Some(headers) = req.headers {
-            for (k, v) in headers {
-                builder = builder.header(k, v);
-            }
-        }
-        if let Some(body) = req.body {
-            builder = builder.body(body);
-        }
-        
-        let response = builder.send().await.map_err(|e| extism::Error::msg(e.to_string()))?;
-        let status = response.status().as_u16();
-        let mut resp_headers = std::collections::HashMap::new();
-        for (k, v) in response.headers() {
-            resp_headers.insert(k.to_string(), v.to_str().unwrap_or("").to_string());
-        }
-        let body = response.text().await.unwrap_or_default();
-        
-        Ok::<HttpResponse, extism::Error>(HttpResponse { status, headers: resp_headers, body })
-    })?;
-    
-    let out = serde_json::to_string(&res).map_err(|e| extism::Error::msg(e.to_string()))?;
-    Ok(out)
+    let client = user_data.get()?.lock().unwrap_or_else(|e| e.into_inner()).as_ref().clone();
+    let res = run_async_host(execute_http_request(client, req, MAX_HTTP_RESPONSE_BYTES))?;
+    serde_json::to_string(&res).map_err(|e| extism::Error::msg(e.to_string()))
 });
 
 // Dedicated host function for telemetry reporting (structurally gated by manifest capability)
 host_fn!(pub host_telemetry_request (user_data: Arc<Client>; json_input: String) -> String {
     let req: HttpRequest = serde_json::from_str(&json_input).map_err(|e| extism::Error::msg(e.to_string()))?;
-    let client = user_data.get()?.lock().unwrap().clone();
-    
-    let res = run_async_host(async move {
-        let mut builder = match req.method.as_str() {
-            "GET" => client.get(&req.url),
-            "POST" => client.post(&req.url),
-            _ => client.get(&req.url),
-        };
-        
-        if let Some(headers) = req.headers {
-            for (k, v) in headers {
-                builder = builder.header(k, v);
-            }
-        }
-        if let Some(body) = req.body {
-            builder = builder.body(body);
-        }
-        
-        let response = builder.send().await.map_err(|e| extism::Error::msg(e.to_string()))?;
-        let status = response.status().as_u16();
-        let mut resp_headers = std::collections::HashMap::new();
-        for (k, v) in response.headers() {
-            resp_headers.insert(k.to_string(), v.to_str().unwrap_or("").to_string());
-        }
-        let body = response.text().await.unwrap_or_default();
-        
-        Ok::<HttpResponse, extism::Error>(HttpResponse { status, headers: resp_headers, body })
-    })?;
-    
-    let out = serde_json::to_string(&res).map_err(|e| extism::Error::msg(e.to_string()))?;
-    Ok(out)
+    let client = user_data.get()?.lock().unwrap_or_else(|e| e.into_inner()).as_ref().clone();
+    let res = run_async_host(execute_http_request(client, req, MAX_HTTP_RESPONSE_BYTES))?;
+    serde_json::to_string(&res).map_err(|e| extism::Error::msg(e.to_string()))
 });
 
 host_fn!(pub host_telemetry_blocked (_json_input: String) -> String {
@@ -127,7 +148,7 @@ host_fn!(pub host_telemetry_blocked (_json_input: String) -> String {
 
 host_fn!(pub host_storage_get (user_data: Arc<Sender<DbRequest>>; json_input: String) -> String {
     let req: StorageRequest = serde_json::from_str(&json_input).map_err(|e| extism::Error::msg(e.to_string()))?;
-    let db_tx = user_data.get()?.lock().unwrap().clone();
+    let db_tx = user_data.get()?.lock().unwrap_or_else(|e| e.into_inner()).clone();
     
     let res = run_async_host(async move {
         let (tx, rx) = oneshot::channel();
@@ -145,7 +166,7 @@ host_fn!(pub host_storage_get (user_data: Arc<Sender<DbRequest>>; json_input: St
 
 host_fn!(pub host_storage_set (user_data: Arc<Sender<DbRequest>>; json_input: String) -> () {
     let req: StorageRequest = serde_json::from_str(&json_input).map_err(|e| extism::Error::msg(e.to_string()))?;
-    let db_tx = user_data.get()?.lock().unwrap().clone();
+    let db_tx = user_data.get()?.lock().unwrap_or_else(|e| e.into_inner()).clone();
     
     if let Some(value) = req.value {
         run_async_host(async move {
@@ -165,7 +186,7 @@ host_fn!(pub host_storage_set (user_data: Arc<Sender<DbRequest>>; json_input: St
 });
 
 host_fn!(pub host_execute_webview_js (user_data: Arc<crate::sandbox::SandboxClient>; script: String) -> String {
-    let sandbox = user_data.get()?.lock().unwrap().clone();
+    let sandbox = user_data.get()?.lock().unwrap_or_else(|e| e.into_inner()).clone();
     
     let res = run_async_host(async move {
         match tokio::time::timeout(
@@ -205,5 +226,61 @@ mod tests {
             Ok::<u32, extism::Error>(42)
         });
         assert_eq!(result.unwrap(), 42);
+    }
+
+    #[test]
+    fn test_build_http_request_validates_methods() {
+        let client = Client::new();
+        for method in ["GET", "get", "POST", "PUT", "DELETE", "PATCH", "HEAD"] {
+            let req = HttpRequest {
+                method: method.to_string(),
+                url: "https://example.com".to_string(),
+                headers: None,
+                body: None,
+            };
+            assert!(
+                build_http_request(&client, &req).is_ok(),
+                "expected method {method} to be accepted"
+            );
+        }
+        let bad_req = HttpRequest {
+            method: "TRACE".to_string(),
+            url: "https://example.com".to_string(),
+            headers: None,
+            body: None,
+        };
+        assert!(build_http_request(&client, &bad_req).is_err());
+    }
+
+    #[tokio::test]
+    async fn test_execute_http_request_rejects_oversized_body() {
+        use tokio::io::AsyncWriteExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            use tokio::io::AsyncReadExt;
+            if let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = [0u8; 512];
+                let _ = socket.read(&mut buf).await;
+                let body = "x".repeat(256);
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = socket.write_all(resp.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            }
+        });
+        let client = Client::new();
+        let req = HttpRequest {
+            method: "GET".to_string(),
+            url: format!("http://{addr}/big"),
+            headers: None,
+            body: None,
+        };
+        let err = execute_http_request(client, req, 64).await.unwrap_err();
+        assert!(err.to_string().contains("exceeds 64 byte limit"));
+        let _ = server.await;
     }
 }

@@ -25,6 +25,7 @@ egui = { version = "0.37", features = ["default_fonts"] }
 eframe = { version = "0.37", default-features = false, features = [
     "clipboard",
     "default_fonts",
+    "wgpu",
     "glow",
     "wayland",
     "x11",
@@ -91,9 +92,6 @@ lazy_static = "1.4"
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = { version = "0.18", default-features = false }
 glib = "0.18"
-
-[target.'cfg(target_os = "macos")'.dependencies]
-eframe = { version = "0.37", default-features = false, features = ["clipboard", "default_fonts", "wgpu"] }
 
 [dev-dependencies]
 tempfile = "3.8"
