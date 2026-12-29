@@ -148,26 +148,27 @@ impl<'a> AlbumCard<'a> {
             let art_rect = Rect::from_min_size(rect.min, vec2(card_w, card_w));
 
             let card_hovered = response.hovered();
-            let hover_anim = ui.ctx().animate_bool_with_time_and_easing(
+            let hover_anim = crate::ui::motion::spring_bool(
+                ui.ctx(),
                 self.id_source.with("hover"),
                 card_hovered,
-                0.20,
-                egui::emath::easing::cubic_out,
+                crate::ui::motion::FAST_SPATIAL,
             );
+            let hover_alpha = hover_anim.clamp(0.0, 1.0);
 
-            // ── 1. Drop Shadow & Border (SvelteKit .art-container) ──
+            // ── 1. Soft Drop Shadow & Border ──
+            let is_light = crate::ui::theme::active_theme_id() == crate::ui::theme::ThemeId::PaperLight;
             if self.selected {
-                // SvelteKit: border-color: var(--echo-primary); box-shadow: 0 0 0 2px var(--echo-primary), 0 10px 15px -3px rgba(0,0,0,0.5);
-                let shadow_rect = art_rect.expand(2.0_f32).translate(vec2(0.0_f32, 4.0_f32));
+                let shadow_rect = art_rect.expand(1.5_f32).translate(vec2(0.0_f32, 3.0_f32));
                 painter.rect_filled(
                     shadow_rect,
-                    CornerRadius::same(14),
-                    Color32::from_rgba_unmultiplied(0, 0, 0, 130),
+                    CornerRadius::same(13),
+                    Color32::from_rgba_unmultiplied(0, 0, 0, if is_light { 32 } else { 80 }),
                 );
-            } else if hover_anim > 0.0_f32 {
-                // SvelteKit: box-shadow: 0 10px 24px -6px rgba(0, 0, 0, 0.6);
-                let shadow_alpha = (150.0_f32 * hover_anim) as u8;
-                let shadow_rect = art_rect.translate(vec2(0.0_f32, 6.0_f32 * hover_anim));
+            } else if hover_alpha > 0.0_f32 {
+                let max_alpha = if is_light { 26.0_f32 } else { 64.0_f32 };
+                let shadow_alpha = (max_alpha * hover_alpha) as u8;
+                let shadow_rect = art_rect.translate(vec2(0.0_f32, 3.0_f32 * hover_anim.max(0.0)));
                 painter.rect_filled(
                     shadow_rect,
                     CornerRadius::same(12),
@@ -207,7 +208,7 @@ impl<'a> AlbumCard<'a> {
                     icons.disc_regular,
                     art_rect.center(),
                     disc_size,
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 90), // ~35% white
+                    crate::ui::theme::palette().text_3,
                     false,
                 );
             }
@@ -215,13 +216,12 @@ impl<'a> AlbumCard<'a> {
             // ── 4. Outer Container Border Stroke ──
             let border_stroke = if self.selected {
                 Stroke::new(2.0_f32, crate::ui::theme::palette().primary)
-            } else if hover_anim > 0.0_f32 {
+            } else if hover_alpha > 0.0_f32 {
                 // SvelteKit: border-color: rgba(181, 142, 98, 0.35);
-                let alpha = (90.0_f32 * hover_anim) as u8;
+                let alpha = (90.0_f32 * hover_alpha) as u8;
                 Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(crate::ui::theme::palette().primary_dark.r(), crate::ui::theme::palette().primary_dark.g(), crate::ui::theme::palette().primary_dark.b(), alpha))
             } else {
-                // SvelteKit: border: 1px solid rgba(255, 255, 255, 0.08);
-                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 20))
+                Stroke::new(1.0_f32, crate::ui::theme::palette().border_subtle)
             };
             let stroke_inset = border_stroke.width * 0.5_f32;
             let stroke_rect = art_rect.shrink(stroke_inset);
@@ -267,22 +267,23 @@ impl<'a> AlbumCard<'a> {
             );
             let play_btn_hovered = ui.rect_contains_pointer(play_btn_rect) && card_hovered;
 
-            if hover_anim > 0.0_f32 {
+            if hover_alpha > 0.0_f32 {
                 // SvelteKit play-overlay: background: rgba(0, 0, 0, 0.35); backdrop-filter: blur(2px);
-                let overlay_alpha = (90.0_f32 * hover_anim) as u8;
+                let overlay_alpha = (60.0_f32 * hover_alpha) as u8;
                 painter.rect_filled(
                     art_rect,
                     CornerRadius::same(12),
                     Color32::from_rgba_unmultiplied(0, 0, 0, overlay_alpha),
                 );
 
-                // Button Scale: 1.0 normal hover, 1.08 on button hover
-                let btn_scale = if play_btn_hovered { 1.08_f32 } else { 1.0_f32 };
+                // Button Scale: spring bounce-in from hover_anim, 1.08x on direct hover
+                let btn_scale = (if play_btn_hovered { 1.08_f32 } else { 1.0_f32 })
+                    * (0.85_f32 + 0.15_f32 * hover_anim).max(0.5);
                 let r = play_btn_radius * btn_scale;
 
                 // Play Button Drop Shadow: 0 4px 16px rgba(0, 0, 0, 0.5)
                 let shadow_center = pos2(play_btn_center.x, play_btn_center.y + 3.0_f32);
-                let shadow_alpha = (130.0_f32 * hover_anim) as u8;
+                let shadow_alpha = (130.0_f32 * hover_alpha) as u8;
                 painter.circle_filled(
                     shadow_center,
                     r + 2.0_f32,
@@ -322,7 +323,7 @@ impl<'a> AlbumCard<'a> {
             );
             let like_btn_hovered = ui.rect_contains_pointer(like_btn_rect) && card_hovered;
 
-            if self.is_saved || hover_anim > 0.0_f32 {
+            if self.is_saved || hover_alpha > 0.0_f32 {
                 // Button Scale: 1.12 on button hover, 1.0 when saved, lerp when card hovered
                 let like_scale = if like_btn_hovered {
                     1.12_f32

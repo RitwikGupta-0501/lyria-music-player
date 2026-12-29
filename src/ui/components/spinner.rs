@@ -31,7 +31,9 @@ pub fn render_spinner(ui: &mut Ui, size: f32, color: Color32) {
     }
 
     let time = ui.input(|i| i.time);
-    ui.ctx().request_repaint();
+    if ui.ctx().input(|i| i.focused) {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+    }
 
     paint_spinner(ui.painter(), rect.center(), size, color, time);
 }

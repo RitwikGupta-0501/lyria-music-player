@@ -188,7 +188,9 @@ impl LaunchAnimationState {
                 }
             });
 
-        ctx.request_repaint();
+        if ctx.input(|i| i.focused) {
+            ctx.request_repaint();
+        }
     }
 }
 

@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::time::Instant;
-use tokio::sync::oneshot;
 
 use lyria_core::providers::TrackResult;
 use lyria_core::{AppState, ProviderInfo};
@@ -56,21 +55,16 @@ pub struct ExtensionsViewState {
     pub integrity_status: IntegrityStatus,
     pub is_dragging_over: bool,
 
-    // Async task receivers
-    pub pending_providers_rx: Option<oneshot::Receiver<Result<Vec<ProviderInfo>, String>>>,
-    pub pending_sync_rx: Option<oneshot::Receiver<Result<(), String>>>,
-    pub pending_pick_rx: Option<oneshot::Receiver<Option<String>>>,
-    pub pending_import_rxs: Vec<oneshot::Receiver<Result<ProviderInfo, String>>>,
-    pub pending_delete_rx: Option<oneshot::Receiver<Result<(), String>>>,
-    pub pending_save_rx: Option<oneshot::Receiver<Result<(), String>>>,
-    pub pending_search_rx: Option<oneshot::Receiver<Result<Vec<TrackResult>, String>>>,
-
-    // Feedback toast
-    pub toast: Option<(String, Instant, bool)>,
+    // Async task state & event bus
+    pub providers_in_flight: bool,
+    pub sync_in_flight: bool,
+    pub pick_in_flight: bool,
+    pub import_in_flight_count: usize,
+    ui_events: Option<crate::ui::events::UiEventSender>,
 }
 
 impl ExtensionsViewState {
-    pub fn new(state: &AppState) -> Self {
+    pub fn new(state: &AppState, ui_events: &crate::ui::events::UiEventSender) -> Self {
         let mut this = Self {
             providers: Vec::new(),
             active_provider_path: None,
@@ -91,22 +85,29 @@ impl ExtensionsViewState {
             show_delete_modal: false,
             integrity_status: IntegrityStatus::Idle,
             is_dragging_over: false,
-            pending_providers_rx: None,
-            pending_sync_rx: None,
-            pending_pick_rx: None,
-            pending_import_rxs: Vec::new(),
-            pending_delete_rx: None,
-            pending_save_rx: None,
-            pending_search_rx: None,
-            toast: None,
+            providers_in_flight: false,
+            sync_in_flight: false,
+            pick_in_flight: false,
+            import_in_flight_count: 0,
+            ui_events: Some(ui_events.clone()),
         };
 
         this.load_providers(state);
         this
     }
 
-    pub fn show_toast(&mut self, message: impl Into<String>, is_error: bool) {
-        self.toast = Some((message.into(), Instant::now(), is_error));
+    pub fn show_toast(
+        &mut self,
+        kind: crate::ui::components::ToastKind,
+        message: impl Into<String>,
+    ) {
+        if let Some(ref ev_tx) = self.ui_events {
+            ev_tx.send(crate::ui::events::UiEvent::ShowToast {
+                kind,
+                message: message.into(),
+                action: None,
+            });
+        }
     }
 
     pub fn active_provider(&self) -> Option<&ProviderInfo> {
@@ -138,51 +139,60 @@ impl ExtensionsViewState {
     }
 
     pub fn load_providers(&mut self, state: &AppState) {
+        let Some(ev_tx) = self.ui_events.clone() else {
+            return;
+        };
         self.is_scanning = true;
-        let (tx, rx) = oneshot::channel();
+        self.providers_in_flight = true;
         let state_clone = state.clone();
-        tokio::spawn(async move {
+        state.tokio_handle.spawn(async move {
             let res = lyria_core::get_providers(&state_clone).await;
-            let _ = tx.send(res);
+            ev_tx.send(crate::ui::events::UiEvent::ExtensionsLoaded(res));
         });
-        self.pending_providers_rx = Some(rx);
     }
 
     pub fn sync_providers(&mut self, state: &AppState) {
+        let Some(ev_tx) = self.ui_events.clone() else {
+            return;
+        };
         self.is_scanning = true;
-        let (tx, rx) = oneshot::channel();
+        self.sync_in_flight = true;
         let state_clone = state.clone();
-        tokio::spawn(async move {
+        state.tokio_handle.spawn(async move {
             let res = lyria_core::sync_providers(&state_clone).await;
-            let _ = tx.send(res);
+            ev_tx.send(crate::ui::events::UiEvent::ExtensionsSynced(res));
         });
-        self.pending_sync_rx = Some(rx);
     }
 
     pub fn has_in_flight(&self) -> bool {
-        self.pending_providers_rx.is_some()
-            || self.pending_sync_rx.is_some()
-            || self.pending_pick_rx.is_some()
-            || !self.pending_import_rxs.is_empty()
-            || self.pending_delete_rx.is_some()
-            || self.pending_save_rx.is_some()
-            || self.pending_search_rx.is_some()
+        self.providers_in_flight
+            || self.sync_in_flight
+            || self.pick_in_flight
+            || self.import_in_flight_count > 0
+            || self.is_deleting
+            || self.is_saving_settings
+            || self.is_searching
     }
 
     pub fn import_path(&mut self, state: &AppState, path: String) {
+        let Some(ev_tx) = self.ui_events.clone() else {
+            return;
+        };
         self.is_importing = true;
         self.import_error = None;
-        let (tx, rx) = oneshot::channel();
+        self.import_in_flight_count += 1;
         let state_clone = state.clone();
-        tokio::spawn(async move {
+        state.tokio_handle.spawn(async move {
             let res = lyria_core::import_extension(&state_clone, path).await;
-            let _ = tx.send(res);
+            ev_tx.send(crate::ui::events::UiEvent::ExtensionImported(res));
         });
-        self.pending_import_rxs.push(rx);
     }
 
     pub fn pick_and_import_archive(&mut self) {
-        let (tx, rx) = oneshot::channel();
+        let Some(ev_tx) = self.ui_events.clone() else {
+            return;
+        };
+        self.pick_in_flight = true;
         tokio::spawn(async move {
             let path = rfd::AsyncFileDialog::new()
                 .add_filter("Extensions", &["zip", "wasm"])
@@ -190,22 +200,23 @@ impl ExtensionsViewState {
                 .pick_file()
                 .await
                 .map(|file| file.path().to_string_lossy().to_string());
-            let _ = tx.send(path);
+            ev_tx.send(crate::ui::events::UiEvent::ExtensionPathPicked(path));
         });
-        self.pending_pick_rx = Some(rx);
     }
 
     pub fn pick_and_import_folder(&mut self) {
-        let (tx, rx) = oneshot::channel();
+        let Some(ev_tx) = self.ui_events.clone() else {
+            return;
+        };
+        self.pick_in_flight = true;
         tokio::spawn(async move {
             let path = rfd::AsyncFileDialog::new()
                 .set_title("Import Extension Folder")
                 .pick_folder()
                 .await
                 .map(|folder| folder.path().to_string_lossy().to_string());
-            let _ = tx.send(path);
+            ev_tx.send(crate::ui::events::UiEvent::ExtensionPathPicked(path));
         });
-        self.pending_pick_rx = Some(rx);
     }
 
     pub fn toggle_provider(&mut self, state: &AppState, provider_id: String, enabled: bool) {
@@ -217,7 +228,7 @@ impl ExtensionsViewState {
         }
 
         let state_clone = state.clone();
-        tokio::spawn(async move {
+        state.tokio_handle.spawn(async move {
             let _ = lyria_core::toggle_provider(provider_id, enabled, &state_clone).await;
         });
     }
@@ -227,16 +238,17 @@ impl ExtensionsViewState {
             Some(a) => a.clone(),
             None => return,
         };
+        let Some(ev_tx) = self.ui_events.clone() else {
+            return;
+        };
 
         self.is_deleting = true;
         let provider_id = active.id.clone();
-        let (tx, rx) = oneshot::channel();
         let state_clone = state.clone();
-        tokio::spawn(async move {
+        state.tokio_handle.spawn(async move {
             let res = lyria_core::delete_provider(&state_clone, provider_id).await;
-            let _ = tx.send(res);
+            ev_tx.send(crate::ui::events::UiEvent::ExtensionDeleted(res));
         });
-        self.pending_delete_rx = Some(rx);
     }
 
     pub fn save_settings(&mut self, state: &AppState) {
@@ -244,18 +256,19 @@ impl ExtensionsViewState {
             Some(a) => a.clone(),
             None => return,
         };
+        let Some(ev_tx) = self.ui_events.clone() else {
+            return;
+        };
 
         self.is_saving_settings = true;
         let provider_id = active.id.clone();
         let settings_json = serde_json::to_string(&self.draft_settings).unwrap_or_else(|_| "{}".to_string());
 
-        let (tx, rx) = oneshot::channel();
         let state_clone = state.clone();
-        tokio::spawn(async move {
+        state.tokio_handle.spawn(async move {
             let res = lyria_core::save_provider_settings(provider_id, settings_json, &state_clone).await;
-            let _ = tx.send(res);
+            ev_tx.send(crate::ui::events::UiEvent::ExtensionSettingsSaved(res));
         });
-        self.pending_save_rx = Some(rx);
     }
 
     pub fn test_search(&mut self, state: &AppState) {
@@ -268,177 +281,149 @@ impl ExtensionsViewState {
             Some(a) => a.clone(),
             None => return,
         };
+        let Some(ev_tx) = self.ui_events.clone() else {
+            return;
+        };
 
         self.is_searching = true;
         self.search_error = None;
         self.search_results.clear();
 
-        let (tx, rx) = oneshot::channel();
         let state_clone = state.clone();
-        tokio::spawn(async move {
+        state.tokio_handle.spawn(async move {
             let res = lyria_core::search_provider(&state_clone, active.id, query).await;
-            let _ = tx.send(res);
+            ev_tx.send(crate::ui::events::UiEvent::ExtensionSearchLoaded(res));
         });
-        self.pending_search_rx = Some(rx);
     }
 
-    pub fn poll_pending_tasks(&mut self, state: &AppState) {
-        // 1. Providers load
-        if let Some(mut rx) = self.pending_providers_rx.take() {
-            match rx.try_recv() {
-                Ok(Ok(providers)) => {
-                    self.providers = providers;
-                    self.is_scanning = false;
-                    // Auto-select first enabled provider if none active
-                    if self.active_provider_path.is_none() && !self.providers.is_empty() {
-                        if let Some(first_enabled) = self.providers.iter().find(|p| p.status == "enabled") {
-                            self.set_active_provider(first_enabled.file_path.clone());
-                        } else if let Some(first) = self.providers.first() {
-                            self.set_active_provider(first.file_path.clone());
-                        }
+    pub fn apply_providers_loaded(&mut self, res: Result<Vec<ProviderInfo>, String>) {
+        self.providers_in_flight = false;
+        self.is_scanning = false;
+        match res {
+            Ok(providers) => {
+                self.providers = providers;
+                if self.active_provider_path.is_none() && !self.providers.is_empty() {
+                    if let Some(first_enabled) = self.providers.iter().find(|p| p.status == "enabled") {
+                        self.set_active_provider(first_enabled.file_path.clone());
+                    } else if let Some(first) = self.providers.first() {
+                        self.set_active_provider(first.file_path.clone());
                     }
                 }
-                Ok(Err(e)) => {
-                    self.is_scanning = false;
-                    self.show_toast(format!("Failed to load providers: {e}"), true);
-                }
-                Err(oneshot::error::TryRecvError::Empty) => {
-                    self.pending_providers_rx = Some(rx);
-                }
-                Err(oneshot::error::TryRecvError::Closed) => {
-                    self.is_scanning = false;
-                }
+            }
+            Err(e) => {
+                self.show_toast(
+                    crate::ui::components::ToastKind::Error,
+                    format!("Failed to load providers: {e}"),
+                );
             }
         }
+    }
 
-        // 2. Sync providers
-        if let Some(mut rx) = self.pending_sync_rx.take() {
-            match rx.try_recv() {
-                Ok(Ok(())) => {
-                    self.is_scanning = false;
-                    self.show_toast("Extensions synchronized", false);
-                    self.load_providers(state);
-                }
-                Ok(Err(e)) => {
-                    self.is_scanning = false;
-                    self.show_toast(format!("Failed to sync extensions: {e}"), true);
-                }
-                Err(oneshot::error::TryRecvError::Empty) => {
-                    self.pending_sync_rx = Some(rx);
-                }
-                Err(oneshot::error::TryRecvError::Closed) => {
-                    self.is_scanning = false;
-                }
-            }
-        }
-
-        // 3. File / folder picker result
-        if let Some(mut rx) = self.pending_pick_rx.take() {
-            match rx.try_recv() {
-                Ok(Some(path)) => {
-                    self.import_path(state, path);
-                }
-                Ok(None) | Err(oneshot::error::TryRecvError::Closed) => {}
-                Err(oneshot::error::TryRecvError::Empty) => {
-                    self.pending_pick_rx = Some(rx);
-                }
-            }
-        }
-
-        // 4. Import provider(s)
-        if !self.pending_import_rxs.is_empty() {
-            let mut still_pending = Vec::new();
-            let mut any_succeeded = false;
-            for mut rx in std::mem::take(&mut self.pending_import_rxs) {
-                match rx.try_recv() {
-                    Ok(Ok(imported)) => {
-                        any_succeeded = true;
-                        self.show_toast(format!("Imported \"{}\" successfully!", imported.name), false);
-                        self.set_active_provider(imported.file_path.clone());
-                    }
-                    Ok(Err(e)) => {
-                        self.import_error = Some(e.clone());
-                        self.show_toast(format!("Failed to import extension: {e}"), true);
-                    }
-                    Err(oneshot::error::TryRecvError::Empty) => {
-                        still_pending.push(rx);
-                    }
-                    Err(oneshot::error::TryRecvError::Closed) => {}
-                }
-            }
-            self.pending_import_rxs = still_pending;
-            self.is_importing = !self.pending_import_rxs.is_empty();
-            if any_succeeded {
+    pub fn apply_providers_synced(&mut self, state: &AppState, res: Result<(), String>) {
+        self.sync_in_flight = false;
+        self.is_scanning = false;
+        match res {
+            Ok(()) => {
+                self.show_toast(
+                    crate::ui::components::ToastKind::Success,
+                    "Extensions synchronized",
+                );
                 self.load_providers(state);
             }
-        }
-
-        // 4. Delete provider
-        if let Some(mut rx) = self.pending_delete_rx.take() {
-            match rx.try_recv() {
-                Ok(Ok(())) => {
-                    self.is_deleting = false;
-                    self.show_delete_modal = false;
-                    self.active_provider_path = None;
-                    self.show_toast("Deleted extension successfully", false);
-                    self.load_providers(state);
-                }
-                Ok(Err(e)) => {
-                    self.is_deleting = false;
-                    self.show_toast(format!("Failed to delete extension: {e}"), true);
-                }
-                Err(oneshot::error::TryRecvError::Empty) => {
-                    self.pending_delete_rx = Some(rx);
-                }
-                Err(oneshot::error::TryRecvError::Closed) => {
-                    self.is_deleting = false;
-                }
+            Err(e) => {
+                self.show_toast(
+                    crate::ui::components::ToastKind::Error,
+                    format!("Failed to sync extensions: {e}"),
+                );
             }
         }
+    }
 
-        // 5. Save settings
-        if let Some(mut rx) = self.pending_save_rx.take() {
-            match rx.try_recv() {
-                Ok(Ok(())) => {
-                    self.is_saving_settings = false;
-                    let name = self.active_provider().map(|p| p.name.as_str()).unwrap_or("Extension");
-                    self.show_toast(format!("Saved settings for {name}"), false);
-                    self.load_providers(state);
-                }
-                Ok(Err(e)) => {
-                    self.is_saving_settings = false;
-                    self.show_toast(format!("Failed to save settings: {e}"), true);
-                }
-                Err(oneshot::error::TryRecvError::Empty) => {
-                    self.pending_save_rx = Some(rx);
-                }
-                Err(oneshot::error::TryRecvError::Closed) => {
-                    self.is_saving_settings = false;
-                }
+    pub fn apply_path_picked(&mut self, state: &AppState, path: Option<String>) {
+        self.pick_in_flight = false;
+        if let Some(path) = path {
+            self.import_path(state, path);
+        }
+    }
+
+    pub fn apply_imported(&mut self, state: &AppState, res: Result<ProviderInfo, String>) {
+        self.import_in_flight_count = self.import_in_flight_count.saturating_sub(1);
+        self.is_importing = self.import_in_flight_count > 0;
+        match res {
+            Ok(imported) => {
+                self.show_toast(
+                    crate::ui::components::ToastKind::Success,
+                    format!("Imported \"{}\" successfully!", imported.name),
+                );
+                self.set_active_provider(imported.file_path.clone());
+                self.load_providers(state);
+            }
+            Err(e) => {
+                self.import_error = Some(e.clone());
+                self.show_toast(
+                    crate::ui::components::ToastKind::Error,
+                    format!("Failed to import extension: {e}"),
+                );
             }
         }
+    }
 
-        // 6. Search provider
-        if let Some(mut rx) = self.pending_search_rx.take() {
-            match rx.try_recv() {
-                Ok(Ok(results)) => {
-                    self.is_searching = false;
-                    self.search_results = results;
-                }
-                Ok(Err(e)) => {
-                    self.is_searching = false;
-                    self.search_error = Some(e);
-                }
-                Err(oneshot::error::TryRecvError::Empty) => {
-                    self.pending_search_rx = Some(rx);
-                }
-                Err(oneshot::error::TryRecvError::Closed) => {
-                    self.is_searching = false;
-                }
+    pub fn apply_deleted(&mut self, state: &AppState, res: Result<(), String>) {
+        self.is_deleting = false;
+        match res {
+            Ok(()) => {
+                self.show_delete_modal = false;
+                self.active_provider_path = None;
+                self.show_toast(
+                    crate::ui::components::ToastKind::Success,
+                    "Deleted extension successfully",
+                );
+                self.load_providers(state);
+            }
+            Err(e) => {
+                self.show_toast(
+                    crate::ui::components::ToastKind::Error,
+                    format!("Failed to delete extension: {e}"),
+                );
             }
         }
+    }
 
-        // 7. Integrity status timer
+    pub fn apply_settings_saved(&mut self, state: &AppState, res: Result<(), String>) {
+        self.is_saving_settings = false;
+        match res {
+            Ok(()) => {
+                let name = self.active_provider().map(|p| p.name.as_str()).unwrap_or("Extension");
+                self.show_toast(
+                    crate::ui::components::ToastKind::Success,
+                    format!("Saved settings for {name}"),
+                );
+                self.load_providers(state);
+            }
+            Err(e) => {
+                self.show_toast(
+                    crate::ui::components::ToastKind::Error,
+                    format!("Failed to save settings: {e}"),
+                );
+            }
+        }
+    }
+
+    pub fn apply_search_loaded(&mut self, res: Result<Vec<TrackResult>, String>) {
+        self.is_searching = false;
+        match res {
+            Ok(results) => {
+                self.search_results = results;
+            }
+            Err(e) => {
+                self.search_error = Some(e);
+            }
+        }
+    }
+
+    pub fn poll_pending_tasks(&mut self, _state: &AppState) {
+        // Extensions async results arrive via UiEvent.
+        // Integrity status timer:
         match self.integrity_status {
             IntegrityStatus::Verifying(start) => {
                 if start.elapsed().as_millis() > 800 {
@@ -543,14 +528,11 @@ mod tests {
             show_delete_modal: false,
             integrity_status: IntegrityStatus::Idle,
             is_dragging_over: false,
-            pending_providers_rx: None,
-            pending_sync_rx: None,
-            pending_pick_rx: None,
-            pending_import_rxs: Vec::new(),
-            pending_delete_rx: None,
-            pending_save_rx: None,
-            pending_search_rx: None,
-            toast: None,
+            providers_in_flight: false,
+            sync_in_flight: false,
+            pick_in_flight: false,
+            import_in_flight_count: 0,
+            ui_events: None,
         };
 
         state.set_active_provider("/path/to/ext1.wasm".to_string());
@@ -562,6 +544,7 @@ mod tests {
 
     #[test]
     fn test_toast_notification_set() {
+        let bus = crate::ui::events::UiEventBus::new(std::sync::Arc::new(std::sync::Mutex::new(None)));
         let mut state = ExtensionsViewState {
             providers: vec![],
             active_provider_path: None,
@@ -582,21 +565,21 @@ mod tests {
             show_delete_modal: false,
             integrity_status: IntegrityStatus::Idle,
             is_dragging_over: false,
-            pending_providers_rx: None,
-            pending_sync_rx: None,
-            pending_pick_rx: None,
-            pending_import_rxs: Vec::new(),
-            pending_delete_rx: None,
-            pending_save_rx: None,
-            pending_search_rx: None,
-            toast: None,
+            providers_in_flight: false,
+            sync_in_flight: false,
+            pick_in_flight: false,
+            import_in_flight_count: 0,
+            ui_events: Some(bus.tx),
         };
 
-        state.show_toast("Extensions synchronized", false);
-        assert!(state.toast.is_some());
-        let (msg, _, is_err) = state.toast.unwrap();
-        assert_eq!(msg, "Extensions synchronized");
-        assert!(!is_err);
+        state.show_toast(crate::ui::components::ToastKind::Success, "Extensions synchronized");
+        match bus.rx.try_recv().expect("expected ShowToast event") {
+            crate::ui::events::UiEvent::ShowToast { kind, message, .. } => {
+                assert_eq!(kind, crate::ui::components::ToastKind::Success);
+                assert_eq!(message, "Extensions synchronized");
+            }
+            _ => panic!("unexpected UiEvent variant"),
+        }
     }
 
     #[test]
@@ -621,28 +604,23 @@ mod tests {
             show_delete_modal: false,
             integrity_status: IntegrityStatus::Idle,
             is_dragging_over: false,
-            pending_providers_rx: None,
-            pending_sync_rx: None,
-            pending_pick_rx: None,
-            pending_import_rxs: Vec::new(),
-            pending_delete_rx: None,
-            pending_save_rx: None,
-            pending_search_rx: None,
-            toast: None,
+            providers_in_flight: false,
+            sync_in_flight: false,
+            pick_in_flight: false,
+            import_in_flight_count: 0,
+            ui_events: None,
         };
 
         assert!(!state.has_in_flight());
 
-        let (_tx1, rx1) = oneshot::channel();
-        state.pending_pick_rx = Some(rx1);
+        state.pick_in_flight = true;
         assert!(state.has_in_flight());
-        state.pending_pick_rx = None;
+        state.pick_in_flight = false;
         assert!(!state.has_in_flight());
 
-        let (_tx2, rx2) = oneshot::channel();
-        state.pending_import_rxs.push(rx2);
+        state.import_in_flight_count += 1;
         assert!(state.has_in_flight());
-        state.pending_import_rxs.clear();
+        state.import_in_flight_count = 0;
         assert!(!state.has_in_flight());
     }
 }

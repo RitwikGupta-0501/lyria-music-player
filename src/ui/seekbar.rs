@@ -50,9 +50,10 @@ pub fn audio_seekbar(
         )
     });
 
-    // Keyboard navigation (Left/Right arrows: +-5s, Shift: +-15s)
-    if response.has_focus() {
-        let step = if ui.input(|i| i.modifiers.shift) { 15.0 } else { 5.0 };
+    // Keyboard navigation when focused: Shift+Left/Right coarse seek (±15s).
+    // Plain Left/Right (±5s) is handled centrally by the global keymap dispatcher.
+    if response.has_focus() && ui.input(|i| i.modifiers.shift) {
+        let step = 15.0;
         if ui.input(|i| i.key_pressed(egui::Key::ArrowLeft)) {
             let target = (current_time_secs - step).max(0.0);
             committed_seek = Some(target);

@@ -142,14 +142,12 @@ pub const PURGE_CATEGORY_SPECS: [PurgeCategorySpec; PURGE_CATEGORY_COUNT] = [
     },
 ];
 
-type PurgeResultReceiver =
-    tokio::sync::oneshot::Receiver<(Vec<DataCategory>, Result<(), String>)>;
-
 pub struct SettingsViewState {
     pub active_tab: SettingsTab,
     pub settings_cache: HashMap<String, String>,
     pub loaded: bool,
-    pending_load_rx: Option<tokio::sync::oneshot::Receiver<Result<HashMap<String, String>, String>>>,
+    load_in_flight: bool,
+    ui_events: Option<crate::ui::events::UiEventSender>,
     // Modal state for Data Deletion / Purge
     pub show_purge_modal: bool,
     pub purge_selected: [bool; PURGE_CATEGORY_COUNT],
@@ -157,11 +155,8 @@ pub struct SettingsViewState {
     pub purge_in_progress: bool,
     pub purge_status: Option<String>,
     pub clear_cache_in_progress: bool,
-    pending_purge_rx: Option<PurgeResultReceiver>,
-    pending_clear_cache_rx: Option<tokio::sync::oneshot::Receiver<Result<(), String>>>,
     pub completed_purges: Vec<Vec<DataCategory>>,
-    // Feedback / toast
-    pub toast: Option<(String, Instant, bool)>,
+    // Feedback
     pub copied_logs_instant: Option<Instant>,
     // Cached downloads dir
     pub downloads_dir: Option<PathBuf>,
@@ -169,42 +164,44 @@ pub struct SettingsViewState {
     pub preview_launch_animation: Option<crate::ui::launch_animation::LaunchAnimationPreset>,
     pub reopen_onboarding_requested: bool,
     pub appearance_preview_started_at: Instant,
+    // Shortcuts / keymap rebinding state
+    pub recording_shortcut: Option<crate::ui::keymap::KeyAction>,
+    pub keymap_dirty: bool,
 }
 
 impl SettingsViewState {
-    pub fn new(state: &AppState) -> Self {
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        let _ = state.db_tx.send(DbRequest::GetAllSettings { resp: tx });
-
+    pub fn new(state: &AppState, ui_events: &crate::ui::events::UiEventSender) -> Self {
         let downloads_dir = lyria_core::download::storage::get_default_downloads_dir().ok();
 
-        Self {
+        let mut view = Self {
             active_tab: SettingsTab::Playback,
             settings_cache: HashMap::new(),
             loaded: false,
-            pending_load_rx: Some(rx),
+            load_in_flight: false,
+            ui_events: Some(ui_events.clone()),
             show_purge_modal: false,
             purge_selected: [false; PURGE_CATEGORY_COUNT],
             purge_step: PurgeModalStep::Select,
             purge_in_progress: false,
             purge_status: None,
             clear_cache_in_progress: false,
-            pending_purge_rx: None,
-            pending_clear_cache_rx: None,
             completed_purges: Vec::new(),
-            toast: None,
             copied_logs_instant: None,
             downloads_dir,
             preview_launch_animation: None,
             reopen_onboarding_requested: false,
             appearance_preview_started_at: Instant::now(),
-        }
+            recording_shortcut: None,
+            keymap_dirty: false,
+        };
+        view.reload_settings(state);
+        view
     }
 
     pub fn has_in_flight(&self) -> bool {
-        self.pending_load_rx.is_some()
-            || self.pending_purge_rx.is_some()
-            || self.pending_clear_cache_rx.is_some()
+        self.load_in_flight
+            || self.purge_in_progress
+            || self.clear_cache_in_progress
     }
 
     pub fn select_all_purge(&mut self) {
@@ -246,14 +243,14 @@ impl SettingsViewState {
         if self.clear_cache_in_progress {
             return;
         }
+        let Some(ev_tx) = self.ui_events.clone() else {
+            return;
+        };
         self.clear_cache_in_progress = true;
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        self.pending_clear_cache_rx = Some(rx);
         let state_clone = state.clone();
         state.tokio_handle.spawn(async move {
             let res = lyria_core::clear_recommendations_cache(&state_clone).await;
-            let _ = tx.send(res);
-            state_clone.wake_ui();
+            ev_tx.send(crate::ui::events::UiEvent::SettingsCacheCleared(res));
         });
     }
 
@@ -261,31 +258,49 @@ impl SettingsViewState {
         if self.purge_in_progress || categories.is_empty() {
             return;
         }
+        let Some(ev_tx) = self.ui_events.clone() else {
+            return;
+        };
         self.purge_in_progress = true;
         self.purge_status = Some(format!(
             "Deleting {} selected {}...",
             categories.len(),
             if categories.len() == 1 { "category" } else { "categories" }
         ));
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        self.pending_purge_rx = Some(rx);
         let state_clone = state.clone();
         state.tokio_handle.spawn(async move {
-            let res = lyria_core::purge_data(&state_clone, categories.clone()).await;
-            let _ = tx.send((categories, res));
-            state_clone.wake_ui();
+            let result = lyria_core::purge_data(&state_clone, categories.clone()).await;
+            ev_tx.send(crate::ui::events::UiEvent::SettingsPurgeFinished { categories, result });
         });
     }
 
     pub fn reload_settings(&mut self, state: &AppState) {
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        if state.db_tx.send(DbRequest::GetAllSettings { resp: tx }).is_ok() {
-            self.pending_load_rx = Some(rx);
+        if self.load_in_flight {
+            return;
         }
+        let Some(ev_tx) = self.ui_events.clone() else {
+            return;
+        };
+        self.load_in_flight = true;
+        let state_clone = state.clone();
+        state.tokio_handle.spawn(async move {
+            let res = lyria_core::get_all_settings(&state_clone).await;
+            ev_tx.send(crate::ui::events::UiEvent::SettingsLoaded(res));
+        });
     }
 
-    pub fn show_toast(&mut self, message: impl Into<String>, is_error: bool) {
-        self.toast = Some((message.into(), Instant::now(), is_error));
+    pub fn show_toast(
+        &mut self,
+        kind: crate::ui::components::ToastKind,
+        message: impl Into<String>,
+    ) {
+        if let Some(ref ev_tx) = self.ui_events {
+            ev_tx.send(crate::ui::events::UiEvent::ShowToast {
+                kind,
+                message: message.into(),
+                action: None,
+            });
+        }
     }
 
     pub fn get_setting(&self, key: &str, default: &str) -> String {
@@ -319,81 +334,69 @@ impl SettingsViewState {
         self.set_setting(state, key, val_str);
     }
 
+    pub fn apply_settings_loaded(&mut self, res: Result<HashMap<String, String>, String>) {
+        self.load_in_flight = false;
+        self.loaded = true;
+        match res {
+            Ok(settings) => {
+                self.settings_cache = settings;
+            }
+            Err(e) => {
+                tracing::warn!("Failed to load settings: {}", e);
+            }
+        }
+    }
+
+    pub fn apply_cache_cleared(&mut self, res: Result<(), String>) {
+        self.clear_cache_in_progress = false;
+        match res {
+            Ok(()) => {
+                self.completed_purges
+                    .push(vec![DataCategory::RecommendationAndFeedCache]);
+                self.show_toast(
+                    crate::ui::components::ToastKind::Success,
+                    "Recommendation & feed caches cleared.",
+                );
+            }
+            Err(e) => {
+                self.show_toast(
+                    crate::ui::components::ToastKind::Error,
+                    format!("Failed to clear recommendation cache: {e}"),
+                );
+            }
+        }
+    }
+
+    pub fn apply_purge_finished(&mut self, cats: Vec<DataCategory>, res: Result<(), String>) {
+        self.purge_in_progress = false;
+        match res {
+            Ok(()) => {
+                let count = cats.len();
+                self.purge_status = None;
+                self.show_purge_modal = false;
+                self.purge_step = PurgeModalStep::Select;
+                self.clear_purge_selection();
+                self.completed_purges.push(cats);
+                self.show_toast(
+                    crate::ui::components::ToastKind::Success,
+                    format!(
+                        "Deleted {count} data {}.",
+                        if count == 1 { "category" } else { "categories" }
+                    ),
+                );
+            }
+            Err(e) => {
+                self.purge_status = Some(format!("Delete failed: {e}"));
+                self.show_toast(
+                    crate::ui::components::ToastKind::Error,
+                    format!("Failed to delete data: {e}"),
+                );
+            }
+        }
+    }
+
     pub fn poll_pending(&mut self) {
-        if let Some(mut rx) = self.pending_load_rx.take() {
-            match rx.try_recv() {
-                Ok(Ok(settings)) => {
-                    self.settings_cache = settings;
-                    self.loaded = true;
-                }
-                Ok(Err(e)) => {
-                    tracing::warn!("Failed to load settings: {}", e);
-                    self.loaded = true;
-                }
-                Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {
-                    self.pending_load_rx = Some(rx);
-                }
-                Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
-                    self.loaded = true;
-                }
-            }
-        }
-
-        if let Some(mut rx) = self.pending_clear_cache_rx.take() {
-            match rx.try_recv() {
-                Ok(Ok(())) => {
-                    self.clear_cache_in_progress = false;
-                    self.completed_purges
-                        .push(vec![DataCategory::RecommendationAndFeedCache]);
-                    self.show_toast("Recommendation & feed caches cleared.", false);
-                }
-                Ok(Err(e)) => {
-                    self.clear_cache_in_progress = false;
-                    self.show_toast(format!("Failed to clear recommendation cache: {e}"), true);
-                }
-                Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {
-                    self.pending_clear_cache_rx = Some(rx);
-                }
-                Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
-                    self.clear_cache_in_progress = false;
-                    self.show_toast("Cache clear task terminated unexpectedly.", true);
-                }
-            }
-        }
-
-        if let Some(mut rx) = self.pending_purge_rx.take() {
-            match rx.try_recv() {
-                Ok((cats, Ok(()))) => {
-                    let count = cats.len();
-                    self.purge_in_progress = false;
-                    self.purge_status = None;
-                    self.show_purge_modal = false;
-                    self.purge_step = PurgeModalStep::Select;
-                    self.clear_purge_selection();
-                    self.completed_purges.push(cats);
-                    self.show_toast(
-                        format!(
-                            "Deleted {count} data {}.",
-                            if count == 1 { "category" } else { "categories" }
-                        ),
-                        false,
-                    );
-                }
-                Ok((_, Err(e))) => {
-                    self.purge_in_progress = false;
-                    self.purge_status = Some(format!("Delete failed: {e}"));
-                    self.show_toast(format!("Failed to delete data: {e}"), true);
-                }
-                Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {
-                    self.pending_purge_rx = Some(rx);
-                }
-                Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
-                    self.purge_in_progress = false;
-                    self.purge_status = Some("Delete task terminated unexpectedly.".to_string());
-                    self.show_toast("Delete task terminated unexpectedly.", true);
-                }
-            }
-        }
+        // Settings results are delivered via UiEvent.
     }
 
     pub fn render(&mut self, ui: &mut Ui, state: &AppState, open_diagnostics: &mut bool) {
@@ -474,12 +477,11 @@ impl SettingsViewState {
         }
 
         // ── Ephemeral Toast Feedback ──
-        self.render_toast(ui);
     }
 
     fn render_navigation_pane(&mut self, ui: &mut Ui) {
         ui.vertical(|ui| {
-            ui.add_space(32.0);
+            ui.add_space(crate::ui::components::page_header::PAGE_HEADER_PAD_TOP as f32);
 
             // Settings Heading
             ui.horizontal(|ui| {
@@ -513,14 +515,15 @@ impl SettingsViewState {
 
                 let painter = ui.painter();
 
+                let p = crate::ui::theme::palette();
                 if is_active {
-                    // Soft amber background tint
+                    // Soft theme-aware accent background tint
                     painter.rect_filled(
                         rect,
                         CornerRadius::same(6),
-                        Color32::from_rgba_premultiplied(19, 14, 10, 22),
+                        p.primary_tint(24),
                     );
-                    // Left amber active vertical indicator pill (3px wide)
+                    // Left accent active vertical indicator pill (3px wide)
                     let pill_rect = Rect::from_min_max(
                         pos2(rect.min.x, rect.min.y + rect.height() * 0.2),
                         pos2(rect.min.x + 3.0, rect.max.y - rect.height() * 0.2),
@@ -528,24 +531,22 @@ impl SettingsViewState {
                     painter.rect_filled(
                         pill_rect,
                         CornerRadius { nw: 0, sw: 0, ne: 3, se: 3 },
-                        crate::ui::theme::palette().primary,
+                        p.primary,
                     );
                 } else if response.hovered() {
-                    // Soft matte gray hover highlight (no harsh solid white)
+                    // Theme-aware hover surface (works in both dark and PaperLight)
                     painter.rect_filled(
                         rect,
                         CornerRadius::same(6),
-                        crate::ui::theme::palette().surface_elevated,
+                        p.surface_hover,
                     );
                 }
 
                 // Text label
-                let text_color = if is_active {
-                    crate::ui::theme::palette().text_1
-                } else if response.hovered() {
-                    Color32::from_rgb(215, 215, 225)
+                let text_color = if is_active || response.hovered() {
+                    p.text_1
                 } else {
-                    crate::ui::theme::palette().text_2
+                    p.text_2
                 };
 
                 let text_pos = pos2(rect.min.x + 22.0, rect.center().y - 7.0);
@@ -578,6 +579,7 @@ impl SettingsViewState {
             "Continuously discover and play similar music when the queue finishes (remote radio stream with local library fallback).",
             |ui| toggle_switch(ui, &mut autoplay),
         ).changed() {
+            state.set_autoplay(autoplay);
             self.set_bool_setting(state, "autoplay", autoplay);
         }
 
@@ -600,6 +602,7 @@ impl SettingsViewState {
             "Allow the current song to finish even if the upcoming queue is wiped.",
             |ui| toggle_switch(ui, &mut keep_playing),
         ).changed() {
+            state.set_keep_playing_on_queue_clear(keep_playing);
             self.set_bool_setting(state, "keep_playing_on_queue_clear", keep_playing);
         }
 
@@ -617,6 +620,7 @@ impl SettingsViewState {
             "Behavior when playing a single track while an active queue exists.",
             |ui| custom_select(ui, "track_click_behavior_select", &mut selected_click, &track_click_options, 195.0),
         ).changed() {
+            state.set_track_click_behavior(&selected_click);
             self.set_setting(state, "track_click_behavior", &selected_click);
         }
 
@@ -634,6 +638,7 @@ impl SettingsViewState {
             "Behavior when the queue finishes playing all tracks.",
             |ui| custom_select(ui, "queue_completion_select", &mut selected_comp, &queue_comp_options, 195.0),
         ).changed() {
+            state.set_queue_completion_behavior(&selected_comp);
             self.set_setting(state, "queue_completion_behavior", &selected_comp);
         }
 
@@ -733,7 +738,10 @@ impl SettingsViewState {
             "Prune cached lyrics stored in the local SQLite database to force re-fetching from providers.",
             |ui| action_button(ui, "Clear Cache", ButtonStyle::Secondary),
         ).clicked() {
-            self.show_toast("Lyrics cache pruned successfully.", false);
+            self.show_toast(
+                crate::ui::components::ToastKind::Success,
+                "Lyrics cache pruned successfully.",
+            );
         }
     }
 
@@ -789,11 +797,7 @@ impl SettingsViewState {
                             ui.set_width(card_w - 28.0);
                             ui.vertical(|ui| {
                                 ui.horizontal(|ui| {
-                                    let theme_title = if theme_id == crate::ui::theme::ThemeId::PaperLight {
-                                        format!("{} (Beta)", theme_id.display_name())
-                                    } else {
-                                        theme_id.display_name().to_string()
-                                    };
+                                    let theme_title = theme_id.display_name().to_string();
                                     ui.label(
                                         RichText::new(theme_title)
                                             .size(14.0)
@@ -964,37 +968,129 @@ impl SettingsViewState {
 
         ui.add_space(16.0);
 
-        // Typography Card
-        egui::Frame::NONE
-            .fill(active_palette.surface_elevated)
-            .stroke(Stroke::new(1.0_f32, active_palette.border_subtle))
-            .corner_radius(CornerRadius::same(8))
-            .inner_margin(16)
-            .show(ui, |ui| {
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new("Typography Engine")
-                            .size(14.0)
-                            .strong()
-                            .color(active_palette.text_1),
-                    );
-                    ui.add_space(4.0);
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new("Headings & UI: Inter Tight\nMonospace Telemetry: JetBrains Mono\nSubpixel Hinting: Enabled via egui font rasterizer")
-                                .size(12.0)
-                                .color(active_palette.text_2),
-                        )
-                        .wrap(),
-                    );
-                });
-            });
+        // Sidebar Motion Section (matching Launch Animation style with animated previews)
+        ui.label(
+            RichText::new("Sidebar Motion")
+                .size(16.0)
+                .strong()
+                .color(active_palette.text_1),
+        );
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new("Choose the spring animation style when switching pages in the navigation rail.")
+                .size(12.5)
+                .color(active_palette.text_2),
+        );
+        ui.add_space(8.0);
+
+        let active_sidebar_motion = crate::ui::sidebar::SidebarMotionStyle::from_key(
+            &self.get_setting(
+                lyria_core::SETTING_SIDEBAR_MOTION,
+                lyria_core::DEFAULT_SIDEBAR_MOTION,
+            ),
+        );
+        let motion_card_w = ((ui.available_width() - 24.0) / 3.0).max(120.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            for style in crate::ui::sidebar::SidebarMotionStyle::ALL {
+                let is_selected = style == active_sidebar_motion;
+                let resp = egui::Frame::NONE
+                    .fill(active_palette.surface_elevated)
+                    .stroke(Stroke::new(
+                        if is_selected { 1.5_f32 } else { 1.0_f32 },
+                        if is_selected {
+                            active_palette.primary
+                        } else {
+                            active_palette.border_subtle
+                        },
+                    ))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(10)
+                    .show(ui, |ui| {
+                        ui.set_width(motion_card_w - 20.0);
+                        ui.vertical_centered(|ui| {
+                            let (prev_rect, _) =
+                                ui.allocate_exact_size(vec2(motion_card_w - 24.0, 48.0), Sense::hover());
+                            crate::ui::sidebar::paint_motion_mini_preview(
+                                ui.painter(),
+                                prev_rect,
+                                style,
+                                t,
+                                active_palette,
+                            );
+                            ui.add_space(6.0);
+                            ui.label(
+                                RichText::new(style.display_name())
+                                    .size(12.5)
+                                    .strong()
+                                    .color(if is_selected {
+                                        active_palette.primary
+                                    } else {
+                                        active_palette.text_1
+                                    }),
+                            );
+                            ui.label(
+                                RichText::new(style.description())
+                                    .size(10.5)
+                                    .color(active_palette.text_2),
+                            );
+                        });
+                    })
+                    .response
+                    .interact(Sense::click());
+                if resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if resp.clicked() && !is_selected {
+                    self.set_setting(state, lyria_core::SETTING_SIDEBAR_MOTION, style.key());
+                }
+            }
+        });
     }
 
     // ─────────────────────────────────────────────────────────────────────────────
     // TAB: Shortcuts & Keybinds
     // ─────────────────────────────────────────────────────────────────────────────
     fn render_shortcuts_tab(&mut self, ui: &mut Ui, state: &AppState) {
+        use crate::ui::keymap::{CaptureResult, KeyCategory, Keymap};
+
+        let raw_keymap = self.get_setting("custom_keymap", "");
+        let mut keymap = Keymap::from_json(&raw_keymap);
+
+        // Process active click-to-rebind capture before rendering rows
+        if let Some(recording_action) = self.recording_shortcut {
+            match Keymap::poll_capture(ui.ctx()) {
+                CaptureResult::Pending => {}
+                CaptureResult::Cancelled => {
+                    self.recording_shortcut = None;
+                }
+                CaptureResult::Captured(binding) => {
+                    let conflict = keymap.set_binding(recording_action, binding.clone());
+                    if let Ok(json) = keymap.to_json() {
+                        self.set_setting(state, "custom_keymap", &json);
+                        self.keymap_dirty = true;
+                        if let Some(other) = conflict {
+                            let (other_label, _, _) = crate::ui::keymap::action_metadata(other);
+                            self.show_toast(
+                                crate::ui::components::ToastKind::Warning,
+                                format!(
+                                    "Bound to {} (conflicts with {})",
+                                    binding.format_parts().join(" + "),
+                                    other_label
+                                ),
+                            );
+                        } else {
+                            self.show_toast(
+                                crate::ui::components::ToastKind::Info,
+                                format!("Updated shortcut to {}", binding.format_parts().join(" + ")),
+                            );
+                        }
+                    }
+                    self.recording_shortcut = None;
+                }
+            }
+        }
+
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.label(
@@ -1004,15 +1100,20 @@ impl SettingsViewState {
                         .color(crate::ui::theme::palette().text_1),
                 );
                 ui.label(
-                    RichText::new("Global keyboard shortcuts for rapid playback and discovery control.")
+                    RichText::new("Global keyboard shortcuts. Click any binding pill to rebind, or Esc to cancel.")
                         .size(12.0)
                         .color(crate::ui::theme::palette().text_2),
                 );
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if action_button(ui, "Reset Defaults", ButtonStyle::Secondary).clicked() {
+                    self.recording_shortcut = None;
                     self.set_setting(state, "custom_keymap", "");
-                    self.show_toast("Restored factory default shortcuts", false);
+                    self.keymap_dirty = true;
+                    self.show_toast(
+                        crate::ui::components::ToastKind::Info,
+                        "Restored factory default shortcuts",
+                    );
                 }
             });
         });
@@ -1025,39 +1126,42 @@ impl SettingsViewState {
         );
         ui.add_space(16.0);
 
-        // Discovery & Navigation Group
-        ui.label(
-            RichText::new("DISCOVERY & NAVIGATION")
-                .size(11.0)
-                .strong()
-                .color(crate::ui::theme::palette().primary),
-        );
-        ui.add_space(8.0);
+        let entries = keymap.entries();
+        let groups = [
+            ("DISCOVERY & NAVIGATION", &[KeyCategory::Discovery, KeyCategory::Navigation][..]),
+            ("PLAYBACK & AUDIO CONTROLS", &[KeyCategory::Playback][..]),
+        ];
 
-        keybind_row(ui, "Refresh Recommendations", "Reload recommendation feeds, radios, and algorithmic shelves", &["R"]);
-        keybind_row(ui, "Global Search", "Focus search bar across local library and streaming providers", &["Ctrl", "K"]);
-        keybind_row(ui, "Close / Back", "Close active drawer, modal dialogs, or full-screen view", &["Esc"]);
+        for (group_idx, (heading, cats)) in groups.iter().enumerate() {
+            if group_idx > 0 {
+                ui.add_space(24.0);
+            }
+            ui.label(
+                RichText::new(*heading)
+                    .size(11.0)
+                    .strong()
+                    .color(crate::ui::theme::palette().primary),
+            );
+            ui.add_space(8.0);
 
-        ui.add_space(24.0);
-
-        // Playback & Audio Controls Group
-        ui.label(
-            RichText::new("PLAYBACK & AUDIO CONTROLS")
-                .size(11.0)
-                .strong()
-                .color(crate::ui::theme::palette().primary),
-        );
-        ui.add_space(8.0);
-
-        keybind_row(ui, "Play / Pause", "Toggle playback state for the active track", &["Space"]);
-        keybind_row(ui, "Previous Track", "Skip to previous track in queue", &["Ctrl", "Left"]);
-        keybind_row(ui, "Next Track", "Skip to next track in queue", &["Ctrl", "Right"]);
-        keybind_row(ui, "Seek Back 5s", "Rewind current playback by 5 seconds", &["Left"]);
-        keybind_row(ui, "Seek Forward 5s", "Fast-forward current playback by 5 seconds", &["Right"]);
-        keybind_row(ui, "Volume Up", "Increase master output volume by 5%", &["Ctrl", "Up"]);
-        keybind_row(ui, "Volume Down", "Decrease master output volume by 5%", &["Ctrl", "Down"]);
-        keybind_row(ui, "Toggle Shuffle", "Toggle shuffle order on current playback queue", &["Ctrl", "S"]);
-        keybind_row(ui, "Cycle Repeat", "Cycle repeat modes (Off, All, One)", &["Ctrl", "R"]);
+            for entry in entries.iter().filter(|e| cats.contains(&e.category)) {
+                let is_recording = self.recording_shortcut == Some(entry.action);
+                let parts = entry.binding.format_parts();
+                let part_refs: Vec<&str> = parts.iter().map(|s| s.as_str()).collect();
+                let display_keys: Vec<&str> = if is_recording {
+                    vec!["Press key..."]
+                } else {
+                    part_refs
+                };
+                if keybind_row(ui, entry.label, entry.description, &display_keys, is_recording) {
+                    self.recording_shortcut = if is_recording {
+                        None
+                    } else {
+                        Some(entry.action)
+                    };
+                }
+            }
+        }
     }
 
     // ─────────────────────────────────────────────────────────────────────────────
@@ -1081,7 +1185,6 @@ impl SettingsViewState {
             |ui| custom_select(ui, "download_provider_select", &mut selected_pref, &download_options, 195.0),
         ).changed() {
             self.set_setting(state, "preferred_download_provider", &selected_pref);
-            self.show_toast(format!("Default download provider set to {}", selected_pref), false);
         }
 
         // Storage Location
@@ -1120,7 +1223,10 @@ impl SettingsViewState {
             "Remove finished items from the active downloads monitor. Downloaded music files on your disk and in your library will not be affected.",
             |ui| action_button(ui, "Clear Completed", ButtonStyle::Secondary),
         ).clicked() {
-            self.show_toast("Cleared completed download history", false);
+            self.show_toast(
+                crate::ui::components::ToastKind::Success,
+                "Cleared completed download history",
+            );
         }
     }
 
@@ -1256,7 +1362,10 @@ impl SettingsViewState {
             let logs = lyria_core::logger::copy_debug_log_to_clipboard();
             ui.ctx().copy_text(logs);
             self.copied_logs_instant = Some(Instant::now());
-            self.show_toast("Debug logs copied to clipboard.", false);
+            self.show_toast(
+                crate::ui::components::ToastKind::Success,
+                "Debug logs copied to clipboard.",
+            );
         }
 
         // Open Log Directory
@@ -1293,7 +1402,6 @@ impl SettingsViewState {
                         enabled,
                         resp: tx,
                     });
-                    self.show_toast(format!("Feature flag '{}' updated", key), false);
                 }
             }
         }
@@ -1648,47 +1756,6 @@ impl SettingsViewState {
             });
         });
     }
-
-    // ─────────────────────────────────────────────────────────────────────────────
-    // Ephemeral Toast
-    // ─────────────────────────────────────────────────────────────────────────────
-    fn render_toast(&mut self, ui: &mut Ui) {
-        if let Some((msg, instant, is_error)) = &self.toast {
-            if instant.elapsed().as_secs_f32() < 3.0 {
-                let screen_rect = ui.ctx().viewport_rect();
-                let toast_w = 320.0;
-                let toast_h = 36.0;
-                let toast_rect = Rect::from_min_size(
-                    pos2(screen_rect.max.x - toast_w - 24.0, screen_rect.max.y - toast_h - 80.0),
-                    vec2(toast_w, toast_h),
-                );
-
-                let bg_color = if *is_error {
-                    Color32::from_rgb(180, 30, 30)
-                } else {
-                    crate::ui::theme::palette().surface_hover
-                };
-                let stroke_color = if *is_error {
-                    DANGER_RED
-                } else {
-                    crate::ui::theme::palette().primary
-                };
-
-                let painter = ui.painter();
-                painter.rect_filled(toast_rect, CornerRadius::same(6), bg_color);
-                painter.rect_stroke(toast_rect, CornerRadius::same(6), Stroke::new(1.0_f32, stroke_color), egui::StrokeKind::Inside);
-                painter.text(
-                    toast_rect.center(),
-                    Align2::CENTER_CENTER,
-                    msg,
-                    FontId::proportional(12.0),
-                    crate::ui::theme::palette().text_1,
-                );
-            } else {
-                self.toast = None;
-            }
-        }
-    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1976,7 +2043,19 @@ pub fn toggle_switch(ui: &mut Ui, on: &mut bool) -> Response {
         response.mark_changed();
     }
 
-    let how_on = ui.ctx().animate_bool_responsive(response.id, *on);
+    let pos_t = crate::ui::motion::spring_bool(
+        ui.ctx(),
+        response.id.with("pos"),
+        *on,
+        crate::ui::motion::FAST_SPATIAL,
+    );
+    let how_on = crate::ui::motion::spring_bool(
+        ui.ctx(),
+        response.id.with("col"),
+        *on,
+        crate::ui::motion::FAST_EFFECTS,
+    )
+    .clamp(0.0, 1.0);
     let painter = ui.painter();
 
     // Track colors:
@@ -1995,11 +2074,11 @@ pub fn toggle_switch(ui: &mut Ui, on: &mut bool) -> Response {
     );
 
     // Thumb:
-    // Unchecked: muted gray thumb, checked: deep void thumb
+    // Unchecked: muted gray thumb, checked: deep void thumb (M3 Fast Spatial overshoot on position)
     let radius = (rect.height() - 8.0) / 2.0;
     let min_x = rect.min.x + 4.0 + radius;
     let max_x = rect.max.x - 4.0 - radius;
-    let center_x = egui::lerp(min_x..=max_x, how_on);
+    let center_x = egui::lerp(min_x..=max_x, pos_t);
     let center = pos2(center_x, rect.center().y);
     let thumb_color = lerp_color(
         Color32::from_rgb(150, 150, 160),
@@ -2078,11 +2157,18 @@ pub fn action_button(ui: &mut Ui, text: &str, style: ButtonStyle) -> Response {
     response
 }
 
-fn keybind_row(ui: &mut Ui, label: &str, desc: &str, keys: &[&str]) {
+fn keybind_row(
+    ui: &mut Ui,
+    label: &str,
+    desc: &str,
+    keys: &[&str],
+    is_recording: bool,
+) -> bool {
+    let mut clicked = false;
     ui.add_space(6.0);
     let total_w = ui.available_width();
     ui.horizontal_top(|ui| {
-        let keys_w = (keys.len() as f32 * 46.0).max(90.0);
+        let keys_w = (keys.len() as f32 * 46.0).max(110.0);
         let text_w = (total_w - keys_w - 16.0).max(80.0);
 
         ui.allocate_ui_with_layout(
@@ -2112,31 +2198,40 @@ fn keybind_row(ui: &mut Ui, label: &str, desc: &str, keys: &[&str]) {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             // Render key badges in reverse order for right_to_left layout
             for key in keys.iter().rev() {
-                render_key_badge(ui, key);
+                if render_key_badge(ui, key, is_recording) {
+                    clicked = true;
+                }
             }
         });
     });
     ui.add_space(6.0);
+    clicked
 }
 
-fn render_key_badge(ui: &mut Ui, key: &str) {
+fn render_key_badge(ui: &mut Ui, key: &str, is_recording: bool) -> bool {
     let font_id = FontId::monospace(12.0);
     let padding = vec2(10.0, 4.0);
-    let text_size = ui.painter().layout_no_wrap(key.to_string(), font_id.clone(), crate::ui::theme::palette().text_1).size();
+    let palette = crate::ui::theme::palette();
+    let text_size = ui
+        .painter()
+        .layout_no_wrap(key.to_string(), font_id.clone(), palette.text_1)
+        .size();
     let badge_size = vec2((text_size.x + padding.x * 2.0).max(28.0), 24.0);
 
-    let (rect, response) = ui.allocate_exact_size(badge_size, Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(badge_size, Sense::click());
     let painter = ui.painter();
 
-    let bg_color = if response.hovered() {
-        crate::ui::theme::palette().surface_active
+    let bg_color = if is_recording {
+        palette.primary.gamma_multiply(0.22)
+    } else if response.hovered() {
+        palette.surface_active
     } else {
-        crate::ui::theme::palette().surface_elevated
+        palette.surface_elevated
     };
-    let border_color = if response.hovered() {
-        Color32::from_rgb(60, 60, 74)
+    let border_color = if is_recording {
+        palette.primary
     } else {
-        Color32::from_rgb(44, 44, 52)
+        palette.border_subtle
     };
 
     painter.rect_filled(rect, CornerRadius::same(4), bg_color);
@@ -2147,10 +2242,11 @@ fn render_key_badge(ui: &mut Ui, key: &str) {
         Align2::CENTER_CENTER,
         key,
         font_id,
-        crate::ui::theme::palette().text_1,
+        palette.text_1,
     );
 
     ui.add_space(4.0);
+    response.clicked()
 }
 
 fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
@@ -2164,14 +2260,7 @@ fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
 }
 
 fn open_directory(path: &std::path::Path) {
-    let _ = std::fs::create_dir_all(path);
-    let path_str = path.to_string_lossy().to_string();
-    #[cfg(target_os = "linux")]
-    let _ = std::process::Command::new("xdg-open").arg(&path_str).spawn();
-    #[cfg(target_os = "windows")]
-    let _ = std::process::Command::new("explorer").arg(&path_str).spawn();
-    #[cfg(target_os = "macos")]
-    let _ = std::process::Command::new("open").arg(&path_str).spawn();
+    lyria_core::open_directory_bg(path.to_path_buf());
 }
 
 #[cfg(test)]
@@ -2193,22 +2282,22 @@ pub mod tests {
             active_tab: SettingsTab::Playback,
             settings_cache: cache,
             loaded: true,
-            pending_load_rx: None,
+            load_in_flight: false,
+            ui_events: None,
             show_purge_modal: false,
             purge_selected: [false; PURGE_CATEGORY_COUNT],
             purge_step: PurgeModalStep::Select,
             purge_in_progress: false,
             purge_status: None,
             clear_cache_in_progress: false,
-            pending_purge_rx: None,
-            pending_clear_cache_rx: None,
             completed_purges: Vec::new(),
-            toast: None,
             copied_logs_instant: None,
             downloads_dir: None,
             preview_launch_animation: None,
             reopen_onboarding_requested: false,
             appearance_preview_started_at: Instant::now(),
+            recording_shortcut: None,
+            keymap_dirty: false,
         }
     }
 
@@ -2229,13 +2318,18 @@ pub mod tests {
 
     #[test]
     fn test_settings_toast() {
+        let bus = crate::ui::events::UiEventBus::new(std::sync::Arc::new(std::sync::Mutex::new(None)));
         let mut state = dummy_settings_state(HashMap::new());
+        state.ui_events = Some(bus.tx);
 
-        state.show_toast("Operation successful", false);
-        assert!(state.toast.is_some());
-        let (msg, _, is_error) = state.toast.unwrap();
-        assert_eq!(msg, "Operation successful");
-        assert!(!is_error);
+        state.show_toast(crate::ui::components::ToastKind::Success, "Operation successful");
+        match bus.rx.try_recv().expect("expected ShowToast event") {
+            crate::ui::events::UiEvent::ShowToast { kind, message, .. } => {
+                assert_eq!(kind, crate::ui::components::ToastKind::Success);
+                assert_eq!(message, "Operation successful");
+            }
+            _ => panic!("unexpected UiEvent variant"),
+        }
     }
 
     #[test]
@@ -2266,28 +2360,27 @@ pub mod tests {
 
     #[test]
     fn test_purge_and_clear_cache_poll_updates_state() {
+        let bus = crate::ui::events::UiEventBus::new(std::sync::Arc::new(std::sync::Mutex::new(None)));
         let mut state = dummy_settings_state(HashMap::new());
+        state.ui_events = Some(bus.tx);
 
-        // Clear cache completion populates completed_purges and toast
-        let (clear_tx, clear_rx) = tokio::sync::oneshot::channel();
+        // Clear cache completion populates completed_purges and emits ShowToast
         state.clear_cache_in_progress = true;
-        state.pending_clear_cache_rx = Some(clear_rx);
-        let _ = clear_tx.send(Ok(()));
-        state.poll_pending();
+        state.apply_cache_cleared(Ok(()));
         assert!(!state.clear_cache_in_progress);
         assert_eq!(
             state.completed_purges,
             vec![vec![DataCategory::RecommendationAndFeedCache]]
         );
-        assert!(state.toast.is_some());
+        assert!(matches!(
+            bus.rx.try_recv(),
+            Ok(crate::ui::events::UiEvent::ShowToast { .. })
+        ));
 
         // Purge failure keeps modal open and records error status
-        let (purge_tx, purge_rx) = tokio::sync::oneshot::channel();
         state.show_purge_modal = true;
         state.purge_in_progress = true;
-        state.pending_purge_rx = Some(purge_rx);
-        let _ = purge_tx.send((vec![DataCategory::LikedSongs], Err("disk locked".to_string())));
-        state.poll_pending();
+        state.apply_purge_finished(vec![DataCategory::LikedSongs], Err("disk locked".to_string()));
         assert!(!state.purge_in_progress);
         assert!(state.show_purge_modal);
         assert!(state.purge_status.as_deref().unwrap().contains("disk locked"));
@@ -2295,11 +2388,8 @@ pub mod tests {
         // Purge success closes modal, resets selections, and emits completed_purges
         state.select_all_purge();
         state.purge_step = PurgeModalStep::Confirm;
-        let (purge_tx2, purge_rx2) = tokio::sync::oneshot::channel();
         state.purge_in_progress = true;
-        state.pending_purge_rx = Some(purge_rx2);
-        let _ = purge_tx2.send((vec![DataCategory::LikedSongs, DataCategory::ArtworkCache], Ok(())));
-        state.poll_pending();
+        state.apply_purge_finished(vec![DataCategory::LikedSongs, DataCategory::ArtworkCache], Ok(()));
         assert!(!state.purge_in_progress);
         assert!(!state.show_purge_modal);
         assert_eq!(state.purge_step, PurgeModalStep::Select);

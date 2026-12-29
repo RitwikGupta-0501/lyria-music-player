@@ -6,11 +6,9 @@ use egui::{
 };
 use lyria_core::queue::QueueTrack;
 use lyria_core::AppState;
-use tokio::sync::oneshot;
 
 use crate::ui::components::ConfirmationModal;
 use crate::ui::library::LibraryViewState;
-use crate::ui::player_bar::play_queue_track;
 use crate::ui::theme;
 
 #[derive(Default)]
@@ -21,46 +19,25 @@ pub struct QueueDrawerState {
     pub is_saving: bool,
     pub save_error: Option<String>,
     pub just_reordered_index: Option<(usize, Instant)>,
-    pending_save_rx: Option<oneshot::Receiver<Result<i64, String>>>,
+    ui_events: Option<crate::ui::events::UiEventSender>,
 }
 
 impl QueueDrawerState {
-    pub fn poll(&mut self, ctx: &egui::Context, state: &AppState, library_state: &mut LibraryViewState) {
+    pub fn set_ui_events(&mut self, ui_events: &crate::ui::events::UiEventSender) {
+        self.ui_events = Some(ui_events.clone());
+    }
+
+    pub fn poll(&mut self, _ctx: &egui::Context, _state: &AppState, _library_state: &mut LibraryViewState) {
         if let Some((_, at)) = self.just_reordered_index {
             if at.elapsed().as_secs_f32() >= 0.4 {
                 self.just_reordered_index = None;
             }
         }
-
-        if let Some(mut rx) = self.pending_save_rx.take() {
-            match rx.try_recv() {
-                Ok(Ok(_playlist_id)) => {
-                    self.is_saving = false;
-                    self.show_save_modal = false;
-                    self.save_error = None;
-                    library_state.refresh(state);
-                    library_state.show_toast("Queue saved as playlist", false);
-                    ctx.request_repaint();
-                }
-                Ok(Err(err)) => {
-                    self.is_saving = false;
-                    self.save_error = Some(err);
-                    ctx.request_repaint();
-                }
-                Err(oneshot::error::TryRecvError::Empty) => {
-                    self.pending_save_rx = Some(rx);
-                }
-                Err(oneshot::error::TryRecvError::Closed) => {
-                    self.is_saving = false;
-                    self.save_error = Some("Save task terminated unexpectedly.".to_string());
-                    ctx.request_repaint();
-                }
-            }
-        }
+        // Save playlist results arrive via UiEvent::QueueSaved.
     }
 
     pub fn needs_repaint(&self) -> bool {
-        self.just_reordered_index.is_some() || self.pending_save_rx.is_some()
+        self.just_reordered_index.is_some() || self.is_saving
     }
 
     pub fn open_save_modal(&mut self) {
@@ -85,16 +62,16 @@ impl QueueDrawerState {
             return;
         }
 
+        let Some(ev_tx) = self.ui_events.clone() else {
+            return;
+        };
         self.is_saving = true;
         self.save_error = None;
-        let (tx, rx) = oneshot::channel();
-        self.pending_save_rx = Some(rx);
 
         let state_clone = state.clone();
         state.tokio_handle.spawn(async move {
             let res = lyria_core::save_queue_as_playlist(&state_clone, trimmed, tracks).await;
-            let _ = tx.send(res);
-            state_clone.wake_ui();
+            ev_tx.send(crate::ui::events::UiEvent::QueueSaved(res));
         });
     }
 }
@@ -273,6 +250,9 @@ pub fn render_queue_pane(
                 );
                 if is_current {
                     if is_playing_audio {
+                        if ui.ctx().input(|i| i.focused) {
+                            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+                        }
                         paint_equalizer_wave(painter, num_rect.center(), now, palette.primary);
                     } else {
                         painter.text(
@@ -391,17 +371,15 @@ pub fn render_queue_pane(
     }
 
     if let Some(track) = track_to_play {
-        play_queue_track(state, &track);
+        lyria_core::playback::play_at_instance_id(state, &track.instance_id);
     }
 
     if let Some((from_idx, to_idx)) = reorder_action {
         let clamped_to = to_idx.min(tracks.len().saturating_sub(1));
-        if from_idx != clamped_to {
-            if let Ok(mut q) = state.queue.lock() {
-                if q.reorder(from_idx, clamped_to).is_ok() {
-                    queue_state.just_reordered_index = Some((clamped_to, Instant::now()));
-                }
-            }
+        if from_idx != clamped_to
+            && lyria_core::playback::reorder_queue(state, from_idx, clamped_to).is_ok()
+        {
+            queue_state.just_reordered_index = Some((clamped_to, Instant::now()));
         }
     }
 }
@@ -425,9 +403,7 @@ pub fn render_queue_modals(
         );
 
         if confirmed {
-            if let Ok(mut q) = state.queue.lock() {
-                let _ = q.clear();
-            }
+            lyria_core::playback::clear_queue(state);
             queue_state.show_clear_confirm = false;
         } else if !open {
             queue_state.show_clear_confirm = false;
